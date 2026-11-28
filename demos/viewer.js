@@ -38,7 +38,7 @@ const MODELS = [
   // a skeleton moving the mesh: three clips on the same joints - switching crossfades
   { name: 'fox', url: `${KHRONOS}Fox/glTF-Binary/Fox.glb`, compression: 'skinned',
     credit: '"Fox" by PixelMannen - CC0; rigged and animated by tomkranis - CC BY 4.0; glTF by AsoboStudio and scurest' },
-  // eight blend shapes, each with its own normals: a slider each in the controls
+  // eight blend shapes, each with its own normals, its animation mixing them in turn
   { name: 'morph targets', url: `${KHRONOS}MorphStressTest/glTF-Binary/MorphStressTest.glb`, compression: 'morphs',
     credit: '"Morph Stress Test" © 2019 Analytical Graphics, Inc., by Ed Mackey - CC BY 4.0' },
 ]
@@ -49,9 +49,9 @@ const COMPRESSION = {
   meshopt: 'meshopt geometry, quantized',
   WebP: 'WebP textures',
   KTX2: 'KTX2 (Basis Universal) textures',
-  instanced: 'meshopt geometry and KTX2 textures, 49 parts drawn as 15 meshes, the repeated pieces instanced (EXT_mesh_gpu_instancing)',
-  skinned: 'a skin of 24 joints - its clips crossfade as you switch',
-  morphs: 'eight morph targets, posed on the GPU - a slider each in the controls',
+  instanced: 'meshopt geometry and KTX2 textures, 49 parts drawn as 15 meshes, trepeated pieces instanced (EXT_mesh_gpu_instancing)',
+  skinned: 'a skin of 24 joints - with crossfade between forms',
+  morphs: 'eight morph targets, posed on the GPU',
 }
 const HDR = 'hdr/studio_small_09_1k.hdr'
 const TURN = 0.20
@@ -65,7 +65,7 @@ const FRONT = [2.4, 1.6, 3.2]
 // glass. A model with material variants - the lamp on or off, the dragon's body tinted or coloured -
 // gets a button for each over its caption, as a configurator would. The fox is skinned - a skeleton
 // moving its mesh - with a button for each of its clips, crossfading as you switch; the morph test
-// blends eight shapes, a slider each. With the turntable off and nothing moving, the picture refines.
+// blends eight shapes in turn. With the turntable off and nothing moving, the picture refines.
 export default function run({ canvas, gui }) {
   // a slow turntable: a quarter of a radian a second
   const view = new View({ canvas, orbit: { autoRotate: TURN }, refine: { samples: 128 }, camera: { position: FRONT, fov: 35 } })
@@ -183,7 +183,6 @@ export default function run({ canvas, gui }) {
     for (const mesh of model.meshes) mesh.castShadow = mesh.receiveShadow = true
     scene.add(model)
     if (model.animations.length) model.play()
-    showMorphs()
     // its variants, if it has any - shown in the first
     model.variant = model.variants[0] ?? null
     showChoices()
@@ -213,22 +212,6 @@ export default function run({ canvas, gui }) {
     const drop = (below * 0.33 * perPixel) / Math.max(level, 0.2)
     p.set(p[0], p[1] - drop, p[2])
     t.set(0, t[1] - drop, 0)
-  }
-  // a slider for each of the model's morph targets - moving one takes over from its animation
-  const morphFolder = gui.addFolder('Morph targets')
-  const showMorphs = () => {
-    morphFolder.body.replaceChildren()
-    morphFolder.children = []
-    const meshes = (model?.meshes ?? []).filter((m) => /** @type {any} */ (m).morphs && Object.keys(/** @type {any} */ (m).morphs).length)
-    morphFolder.root.style.display = meshes.length ? '' : 'none'
-    const weights = /** @type {Record<string, number>} */ ({})
-    for (const mesh of meshes) Object.assign(weights, /** @type {any} */ (mesh).morphs)
-    for (const name of Object.keys(weights)) {
-      morphFolder.add(weights, name, 0, 1, 0.01).onChange((/** @type {number} */ v) => {
-        for (const a of model?.animations ?? []) a.pause()
-        for (const mesh of meshes) if (name in /** @type {any} */ (mesh).morphs) /** @type {any} */ (mesh).morphs = { [name]: v }
-      })
-    }
   }
   // the model the address names (?model=fox, as its name with dashes for spaces), or the first
   const asked = new URLSearchParams(location.search).get('model')?.toLowerCase()
