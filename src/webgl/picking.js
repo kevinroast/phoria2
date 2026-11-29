@@ -135,7 +135,6 @@ export class Picker {
     const region = this.#drawRegion(frame, x, y, width, height, pixelRatio)
     if (!region) return Promise.resolve(null)
     const buffer = this.#readBuffer()
-    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, buffer)
     gl.readPixels(0, 0, REGION, REGION, gl.RGBA_INTEGER, gl.UNSIGNED_INT, 0)
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null)
     gl.bindFramebuffer(gl.FRAMEBUFFER, null)
@@ -236,13 +235,18 @@ export class Picker {
     return { item: items[p[best] - 1], element: p[best + 1], ndc }
   }
 
+  /**
+   * The buffer an asynchronous read-back lands in, left bound for readPixels, with new storage for
+   * each read-back. Chrome keeps a copy of a read-back buffer's contents once a fence follows the
+   * write, and warns in the console - at every pick - when the same storage is written again. A
+   * context shows only so many warnings, so real GL errors would go unreported after them.
+   * @returns {WebGLBuffer}
+   */
   #readBuffer() {
-    if (this.#pack) return this.#pack
     const gl = this.gl
-    this.#pack = /** @type {WebGLBuffer} */ (gl.createBuffer())
+    this.#pack ??= /** @type {WebGLBuffer} */ (gl.createBuffer())
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER, this.#pack)
     gl.bufferData(gl.PIXEL_PACK_BUFFER, this.#pixels.byteLength, gl.STREAM_READ)
-    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null)
     return this.#pack
   }
 

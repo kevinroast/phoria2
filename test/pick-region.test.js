@@ -95,3 +95,44 @@ describe('the pick pass', () => {
     renderer.dispose(scene)
   })
 })
+
+describe('a pick that does not wait', () => {
+  it('reads back into new storage each time - one buffer, never written twice before it is read', async () => {
+    const { gl } = fakeGL()
+    /** @type {any[][]} */
+    const calls = []
+    const recording = new Proxy(gl, {
+      get: (target, key) => {
+        const value = target[key]
+        return typeof value === 'function' ? (...args) => { calls.push([key, ...args]); return value.apply(target, args) } : value
+      },
+    })
+    const renderer = new WebGLRenderer({ canvas: fakeCanvas(/** @type {any} */ (recording)) })
+    renderer.setSize(640, 640)
+    const scene = new Scene()
+    scene.add(new Mesh({ geometry: box(1) }))
+    let loaded = 0
+    renderer.onReady = () => loaded++
+    let frame = renderer.render(scene, camera())
+    // the first pick loads the picking code
+    renderer.pick(frame, 320, 320)
+    await vi.waitFor(() => expect(loaded).toBeGreaterThan(0))
+    frame = renderer.render(scene, camera())
+    calls.length = 0
+    for (let i = 0; i < 3; i++) await renderer.pickAsync(frame, 320, 320)
+    const pack = gl.PIXEL_PACK_BUFFER
+    // what happens to the read-back buffer, in order: new storage, written, read - three times over.
+    // Written again with the storage it had, Chrome warns in the console at every pick
+    const steps = calls.filter(([call, target]) => (call === 'bufferData' && target === pack) || call === 'readPixels' || (call === 'getBufferSubData' && target === pack)).map(([call]) => call)
+    expect(steps).toEqual(Array(3).fill(['bufferData', 'readPixels', 'getBufferSubData']).flat())
+    // the one buffer throughout, and nothing left bound for the next readPixels to land in
+    const bound = calls.filter(([call, target]) => call === 'bindBuffer' && target === pack).map(([, , buffer]) => buffer)
+    expect(new Set(bound.filter(Boolean)).size).toBe(1)
+    expect(bound.at(-1)).toBeNull()
+    // and a pick while one is out is refused, not started on the same buffer
+    const first = renderer.pickAsync(frame, 320, 320)
+    expect(renderer.pickAsync(frame, 320, 320)).toBeNull()
+    await first
+    renderer.dispose(scene)
+  })
+})
