@@ -400,6 +400,18 @@ export class Node {
     return own ? [own, ...more] : [...more]
   }
 
+  /**
+   * @internal What of the pointer this node asks for, as bits - 1 a click handler, 2 a hover handler
+   * (each its own or a listener's), 4 a tooltip, 8 a drag handler, 16 highlightWhole. Asked of every
+   * node at every frame (the redraw check, the frame's walk), so without handlersFor's lists.
+   * @returns {number}
+   */
+  get pointerBits() {
+    const more = this.#listeners
+    return (this.onClick || (more && more.click.size) ? 1 : 0) | (this.onHover || (more && more.hover.size) ? 2 : 0) |
+      (this.tooltip ? 4 : 0) | (this.onDrag ? 8 : 0) | (this.highlightWhole ? 16 : 0)
+  }
+
   /** @internal Run this node's update handlers. @param {number} dt @param {number} t */
   runHandlers(dt, t) {
     for (const fn of this.#handlers) fn(this, dt, t)

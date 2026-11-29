@@ -31,6 +31,12 @@ const slotOf = (slot) => {
   return n
 }
 
+// the most numbers a node adds by itself with nothing unusual about it - which it is, its overlay, no
+// clip, its pointer bits, no highlight, no outline, where it is (3 + 4 + 3) - and a drawable on top:
+// its geometry (3), order, shadow bits, arrows (2), labels, data, instances (2), material
+const NODE = 17
+const DRAWABLE = 12
+
 export class ChangeWatch {
   #values = new Float64Array(256)
   #previous = new Float64Array(256)
@@ -41,6 +47,12 @@ export class ChangeWatch {
   #time = 0
   /** Render textures' own scenes being walked now - two scenes showing each other's are walked once each. @type {Set<object>} */ #walking = new Set()
   /** Materials already laid out in this signature: shared by thousands of parts, each is laid out once. @type {Set<object>} */ #materials = new Set()
+  // the last drawable's geometry and material, with their numbers: runs of parts share them (a rack's
+  // beams, a stack of cartons), and the next part's are found without looking either up
+  /** @type {object | null} */ #geometry = null
+  #geometryId = 0
+  /** @type {object | null} */ #material = null
+  #materialId = 0
 
   /**
    * Has anything that affects the picture changed since the last call? The first call says yes.
@@ -54,12 +66,25 @@ export class ChangeWatch {
     this.#count = 0
     this.#strings = []
     this.#materials.clear()
+    // the last geometry and material start empty. They are cleared after the walk too (below), but a
+    // check that threw part way never got that far - and a material left set here would be taken as
+    // already laid out in this signature, its values missed
+    this.#geometry = this.#material = null
     this.#camera(camera)
     this.#scene(scene, camera)
+    // cleared after the walk as well, so nothing of the scene's is held on to between checks
+    this.#geometry = this.#material = null
 
-    let changed = this.#count !== this.#previousCount || this.#strings.length !== this.#previousStrings.length
-    for (let i = 0; !changed && i < this.#count; i++) changed = this.#values[i] !== this.#previous[i]
-    for (let i = 0; !changed && i < this.#strings.length; i++) changed = this.#strings[i] !== this.#previousStrings[i]
+    // the two signatures as locals, not read from private fields at each number: the loop runs to the
+    // first difference, which is most of a hundred thousand numbers when what moved was walked last
+    const values = this.#values, previous = this.#previous, count = this.#count, strings = this.#strings, previousStrings = this.#previousStrings
+    let changed = count !== this.#previousCount || strings.length !== previousStrings.length
+    if (!changed) {
+      let i = 0
+      while (i < count && values[i] === previous[i]) i++
+      changed = i < count
+    }
+    for (let i = 0; !changed && i < strings.length; i++) changed = strings[i] !== previousStrings[i]
 
     // keep this signature as the one to compare against next time
     ;[this.#previous, this.#values] = [this.#values, this.#previous]
@@ -73,9 +98,9 @@ export class ChangeWatch {
     this.#previousCount = -1
   }
 
-  /** Room for n more numbers. @param {number} n */
+  /** Room for n more numbers: the signature, to write them into. @param {number} n @returns {Float64Array} */
   #reserve(n) {
-    if (this.#count + n <= this.#values.length) return
+    if (this.#count + n <= this.#values.length) return this.#values
     let size = this.#values.length * 2
     while (size < this.#count + n) size *= 2
     const grown = new Float64Array(size)
@@ -84,6 +109,7 @@ export class ChangeWatch {
     const previous = new Float64Array(size)
     previous.set(this.#previous)
     this.#previous = previous
+    return grown
   }
 
   /** @param {number} v */
@@ -137,72 +163,115 @@ export class ChangeWatch {
     this.#node(scene, camera)
   }
 
-  /** @param {any} node @param {any} camera */
+  /**
+   * A node and its subtree. Every node of the scene comes through here at every check, so its own
+   * numbers are written straight into the signature - room made once for the usual run of them - and
+   * only what few nodes have (a clip, a highlight, an outline, a matrix of its own) goes the long way.
+   * @param {any} node @param {any} camera
+   */
   #node(node, camera) {
-    this.#push(idOf(node))
+    let v = this.#reserve(NODE), c = this.#count
+    v[c++] = idOf(node)
     const shown = node.shownTo(camera)
-    this.#push(shown ? 1 : 0)
+    v[c++] = shown ? 1 : 0
     // subtrees this camera doesn't draw don't matter until they show again
-    if (!shown) return
-    this.#push(node.overlay ? idOf(node.overlay) : 0)
+    if (!shown) {
+      this.#count = c
+      return
+    }
+    v[c++] = node.overlay ? idOf(node.overlay) : 0
     // a section plane moving or changing colour
     const clip = node.clip
     if (clip) {
+      this.#count = c
       this.#pushAll(clip.normal)
       this.#push(clip.offset)
       this.#push(clip.cap ? clip.cap.getHex() : -1)
-    } else this.#push(-2)
+      v = this.#reserve(NODE)
+      c = this.#count
+    } else v[c++] = -2
     // which pointer handlers it has: the frame says whether anything can be clicked or dragged
-    this.#push((node.handlersFor('click').length ? 1 : 0) | (node.handlersFor('hover').length ? 2 : 0) | (node.tooltip ? 4 : 0) | (node.onDrag ? 8 : 0) | (node.highlightWhole ? 16 : 0))
+    v[c++] = node.pointerBits
     // what hovering tints it with - a different colour shows straight away on what is hovered
-    if (node.highlight) this.#pushAll(node.highlight)
-    else this.#push(node.highlight === false ? -5 : -4)
+    const highlight = node.highlight
+    if (highlight) {
+      this.#count = c
+      this.#pushAll(highlight)
+      v = this.#reserve(NODE)
+      c = this.#count
+    } else v[c++] = highlight === false ? -5 : -4
     const outline = node.outline
     if (outline) {
+      this.#count = c
       this.#pushAll(outline.color)
       this.#push(outline.width)
-    } else this.#push(-3)
-    this.#pushAll(node.position)
-    this.#pushAll(node.quaternion)
-    this.#pushAll(node.scale)
+      v = this.#reserve(NODE)
+      c = this.#count
+    } else v[c++] = -3
+    const p = node.position, q = node.quaternion, s = node.scale
+    v[c++] = p[0]
+    v[c++] = p[1]
+    v[c++] = p[2]
+    v[c++] = q[0]
+    v[c++] = q[1]
+    v[c++] = q[2]
+    v[c++] = q[3]
+    v[c++] = s[0]
+    v[c++] = s[1]
+    v[c++] = s[2]
+    this.#count = c
     // a node that keeps its own matrix is moved by editing it
     if (!node.matrixAutoUpdate) this.#pushAll(node.matrix)
     if (node.isDrawable) this.#drawable(node)
     else if (node.isLabel) this.#label(node)
     else if (node.lightKind) this.#light(node)
-    for (const child of node.children) this.#node(child, camera)
+    const children = node.children
+    for (let i = 0; i < children.length; i++) this.#node(children[i], camera)
   }
 
   /** @param {any} node */
   #drawable(node) {
     const g = node.geometry, m = node.material
-    this.#push(idOf(g))
-    this.#push(g.version)
-    this.#push(g.drawCount ?? -1)
-    this.#push(node.renderOrder)
-    this.#push((node.castShadow ? 1 : 0) | (node.receiveShadow ? 2 : 0) | (node.sort ? 4 : 0))
+    const v = this.#reserve(DRAWABLE)
+    let c = this.#count
+    if (g !== this.#geometry) {
+      this.#geometry = g
+      this.#geometryId = idOf(g)
+    }
+    v[c++] = this.#geometryId
+    v[c++] = g.version
+    v[c++] = g.drawCount ?? -1
+    v[c++] = node.renderOrder
+    v[c++] = (node.castShadow ? 1 : 0) | (node.receiveShadow ? 2 : 0) | (node.sort ? 4 : 0)
     if ('arrowBits' in node) {
-      this.#push(node.arrowBits)
-      this.#push(node.arrowSize)
+      v[c++] = node.arrowBits
+      v[c++] = node.arrowSize
     }
     // per-instance labels come from these, so swapping either redraws
-    this.#push(node.labels ? idOf(node.labels) : 0)
-    this.#push(node.data && typeof node.data === 'object' ? idOf(node.data) : 0)
+    v[c++] = node.labels ? idOf(node.labels) : 0
+    const data = node.data
+    v[c++] = data && typeof data === 'object' ? idOf(data) : 0
     if (isInstanced(node)) {
-      this.#push(node.count)
-      this.#push(node.version)
+      v[c++] = node.count
+      v[c++] = node.version
     }
+    const same = m === this.#material
+    if (!same) {
+      this.#material = m
+      this.#materialId = idOf(m)
+    }
+    v[c++] = this.#materialId
+    this.#count = c
     // a blend shape's weights - a skin's joints are nodes of their own, watched as any node is
-    if (node.morphWeights) for (const w of node.morphWeights) this.#push(w)
-    this.#push(idOf(m))
+    if (node.morphWeights) this.#pushAll(node.morphWeights)
     // its values where it first appears; later parts with it add only its id
-    if (this.#materials.has(m)) return
+    if (same || this.#materials.has(m)) return
     this.#materials.add(m)
-    this.#material(m)
+    this.#layOutMaterial(m)
   }
 
-  /** @param {any} m */
-  #material(m) {
+  /** A material's own values. @param {any} m */
+  #layOutMaterial(m) {
     this.#pushAll(m.color)
     this.#pushAll(m.emissive)
     this.#push(m.emissiveIntensity)

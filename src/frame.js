@@ -336,7 +336,7 @@ export function collect(scene, camera, { display = true, labels = display, light
       if (node.overlay) frame.overlays.push(node.overlay)
       if (node.onDrag) frame.interactive = frame.draggable = true
       if (node.tooltip) frame.interactive = frame.tooltips = true
-      else if (node.highlight || node.handlersFor('hover').length || node.handlersFor('click').length) frame.interactive = true
+      else if (node.highlight || node.pointerBits & 3) frame.interactive = true
     }
     if (node.isDrawable) {
       const item = drawItem(node, view, planes, clip)

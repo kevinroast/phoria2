@@ -103,6 +103,121 @@ describe('outlines', () => {
     }
   })
 
+  it('see a shape swapped, changed or drawn less anywhere in a run of parts that share it', async () => {
+    const { sphere } = await import('../src/index.js')
+    const scene = new Scene()
+    const shared = box(), other = box(), round = sphere()
+    const parts = Array.from({ length: 30 }, (_, i) => scene.add(new Mesh({ geometry: i < 20 ? shared : round, position: [i, 0, 0] })))
+    const cam = camera(), watch = new ChangeWatch()
+    watch.changed(scene, cam)
+    expect(watch.changed(scene, cam)).toBe(false)
+    const changes = [
+      // another shape just like it, in the middle of the run, at its start and at its end
+      () => { parts[10].geometry = other },
+      () => { parts[0].geometry = other },
+      () => { parts[19].geometry = other },
+      // one of the next run's taking this run's, and giving it back
+      () => { parts[20].geometry = shared },
+      () => { parts[20].geometry = round },
+      () => shared.needsUpdate(),
+      () => { shared.drawCount = 6 },
+      () => { parts[5].renderOrder = 2 },
+      () => { parts[29].castShadow = true },
+    ]
+    for (const change of changes) {
+      change()
+      expect(watch.changed(scene, cam), String(change)).toBe(true)
+      expect(watch.changed(scene, cam), 'then still: ' + String(change)).toBe(false)
+    }
+  })
+
+  it('see what few nodes have - a clip, a highlight, an outline, a matrix of its own - and everything walked after such a node', async () => {
+    const { Group, InstancedMesh, Lines, Geometry } = await import('../src/index.js')
+    const scene = new Scene()
+    const before = scene.add(new Mesh({ geometry: box() }))
+    const group = scene.add(new Group())
+    const odd = group.add(new Mesh({ geometry: box(), clip: { normal: [0, 1, 0], offset: 0.2, cap: 'red' }, highlight: 'yellow', outline: { color: 'blue', width: 3 }, matrixAutoUpdate: false }))
+    const copies = group.add(new InstancedMesh({ geometry: box(0.2), instances: [{ position: [1, 0, 0] }, { position: [2, 0, 0] }] }))
+    const arrows = group.add(new Lines({ geometry: new Geometry({ positions: [0, 0, 0, 1, 1, 1] }), arrows: 'end' }))
+    const after = scene.add(new Mesh({ geometry: box(), position: [3, 0, 0] }))
+    const cam = camera(), watch = new ChangeWatch()
+    watch.changed(scene, cam)
+    expect(watch.changed(scene, cam)).toBe(false)
+    const changes = [
+      () => { /** @type {any} */ (odd.clip).offset = 0.3 },
+      () => /** @type {any} */ (odd.clip).cap.set('green'),
+      () => /** @type {any} */ (odd.highlight).set('orange'),
+      () => { odd.highlight = false },
+      () => { odd.highlight = null },
+      () => { /** @type {any} */ (odd.outline).width = 5 },
+      () => { odd.matrix[12] = 4 },
+      () => { odd.outline = null },
+      () => { odd.clip = null },
+      () => { copies.setPositionAt?.(0, [5, 0, 0]) ?? copies.needsUpdate() },
+      () => { copies.count = 1 },
+      () => { arrows.arrows = 'both' },
+      // and the plain nodes either side of them, in every number of where they are
+      () => { before.position.x = 1 },
+      () => { after.position.z = -1 },
+      () => { after.quaternion.set(0, 0.6, 0, 0.8) },
+      () => { after.scale.y = 2 },
+      () => { after.visible = false },
+      () => { after.visible = true },
+      () => { group.position.y = 1 },
+    ]
+    for (const change of changes) {
+      change()
+      expect(watch.changed(scene, cam), String(change)).toBe(true)
+      expect(watch.changed(scene, cam), 'then still: ' + String(change)).toBe(false)
+    }
+  })
+
+  it('see a pointer handler or a listener come and go, as the bits a node answers with', () => {
+    const scene = new Scene()
+    const mesh = scene.add(new Mesh({ geometry: box() }))
+    const cam = camera(), watch = new ChangeWatch()
+    watch.changed(scene, cam)
+    expect(mesh.pointerBits).toBe(0)
+    /** @type {(() => void)[]} */
+    const off = []
+    const steps = /** @type {[() => void, number][]} */ ([
+      [() => { mesh.onClick = () => {} }, 1],
+      [() => { mesh.onHover = () => {} }, 3],
+      [() => { mesh.tooltip = () => 'x' }, 7],
+      [() => { mesh.onDrag = () => {} }, 15],
+      [() => { mesh.highlightWhole = true }, 31],
+      [() => { mesh.onClick = null }, 30],
+      // a listener counts as the handler does - and stops counting once it has stopped listening
+      [() => off.push(mesh.on('click', () => {})), 31],
+      [() => { mesh.onHover = null }, 29],
+      [() => off.push(mesh.on('hover', () => {})), 31],
+      [() => off[0](), 30],
+      [() => off[1](), 28],
+    ])
+    for (const [step, bits] of steps) {
+      step()
+      expect(mesh.pointerBits, String(step)).toBe(bits)
+      expect(watch.changed(scene, cam), String(step)).toBe(true)
+      expect(watch.changed(scene, cam), 'then still: ' + String(step)).toBe(false)
+    }
+  })
+
+  it('lay a material out again after a check that threw part way through', async () => {
+    const { Material } = await import('../src/index.js')
+    const scene = new Scene(), only = new Material({ color: '#888888' })
+    const parts = Array.from({ length: 4 }, (_, i) => scene.add(new Mesh({ geometry: box(), material: only, position: [i, 0, 0] })))
+    const cam = camera(), watch = new ChangeWatch()
+    watch.changed(scene, cam)
+    parts[2].showFrom = () => { throw new Error('once') }
+    expect(() => watch.changed(scene, cam)).toThrow('once')
+    parts[2].showFrom = null
+    watch.changed(scene, cam)
+    expect(watch.changed(scene, cam)).toBe(false)
+    // every part shares the one material: its values are in the signature, so a change to them shows
+    only.roughness = 0.1
+    expect(watch.changed(scene, cam)).toBe(true)
+  })
+
   /** Draw an outlined box twice (the passes load after the first), recording shaders and GL calls. @param {object} [options] */
   const drawOutlined = async (options = {}) => {
     const { gl, count, sources } = fakeGL()
