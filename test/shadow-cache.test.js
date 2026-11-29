@@ -157,6 +157,11 @@ describe('a shadow map', () => {
     expect(draw()).toEqual(DRAWN)
     crate.material.alphaTest = 0.3
     expect(draw()).toEqual(DRAWN)
+    // faded below its threshold without a map: all hole
+    crate.material.opacity = 0.2
+    expect(draw()).toEqual(DRAWN)
+    crate.material.opacity = 1
+    expect(draw()).toEqual(DRAWN)
     crate.material.map = new Texture({ image })
     expect(draw()).toEqual(DRAWN)
     expect(draw()).toEqual(KEPT)

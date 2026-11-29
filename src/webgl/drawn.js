@@ -99,10 +99,11 @@ export class DrawnFrom {
       if (clip) r.push(1, clip.plane[0], clip.plane[1], clip.plane[2], clip.plane[3])
       else r.push(0)
       // a cut-out's holes: its threshold, its opacity and its map, where the map is read
-      r.push(material.alphaTest)
+      // - the opacity with or without a map: a cut-out below its threshold is all hole
+      r.push(material.alphaTest, material.alphaTest > 0 ? material.opacity : 1)
       const map = material.alphaTest > 0 ? material.map : null
       if (map) {
-        r.push(material.opacity, idOf(map), map.version, map.uvSet, material.triplanar)
+        r.push(idOf(map), map.version, map.uvSet, material.triplanar)
         const m = uvMatrix(map)
         for (let i = 0; i < m.length; i++) r.push(m[i])
       } else r.push(0)

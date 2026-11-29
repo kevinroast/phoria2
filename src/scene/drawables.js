@@ -138,6 +138,8 @@ function instanceLabels(owner, v) {
 
 /** Scratch for a drawable's world box, unioned into the caller's at once. */
 const OWN = new Box3()
+// a morphed instanced mesh's one copy, posed, before its instances place it
+const INSTANCE_LOCAL = new Box3()
 
 const DRAWABLE_OPTIONS = [...NODE_OPTIONS, 'geometry', 'material', 'castShadow', 'receiveShadow', 'renderOrder', 'frustumCulled', 'data']
 
@@ -506,6 +508,15 @@ export class InstancedMesh extends Mesh {
   /** The instances' world box as last found, and what it was found for. @type {{ box: Box3, version: number, count: number, geometry: Geometry, geometryVersion: number, pad: number, world: Float32Array } | null} */
   #bounds = null
 
+  /**
+   * @internal Every copy, as expandBounds finds them - not the one mesh's posed vertices a Mesh's
+   * exact bounds are, which would leave the copies out.
+   * @param {Box3} box
+   */
+  expandExactBounds(box) {
+    return this.expandBounds(box)
+  }
+
   /** @internal @param {Box3} box */
   expandBounds(box) {
     // as far as a shader hook can move a vertex, round each copy
@@ -513,7 +524,8 @@ export class InstancedMesh extends Mesh {
     // O(instances), and asked for several times a frame (each shadow-casting light's fit, the
     // effects' size) - so kept until the instances, their geometry or the node's place change
     let b = this.#bounds
-    if (!b || b.version !== this.version || b.count !== this.count || b.geometry !== this.geometry || b.geometryVersion !== this.geometry.version || b.pad !== pad || !sameMatrix(b.world, this.worldMatrix)) {
+    // morphed copies reshape as their weights move: found again each time then
+    if (!b || isDeformed(this) || b.version !== this.version || b.count !== this.count || b.geometry !== this.geometry || b.geometryVersion !== this.geometry.version || b.pad !== pad || !sameMatrix(b.world, this.worldMatrix)) {
       b = this.#bounds ??= { box: new Box3(), version: 0, count: 0, geometry: this.geometry, geometryVersion: 0, pad: 0, world: new Float32Array(16) }
       const own = b.box.makeEmpty()
       this.eachInstanceBox((x0, y0, z0, x1, y1, z1) => {
@@ -533,7 +545,9 @@ export class InstancedMesh extends Mesh {
    */
   eachInstanceBox(fn) {
     if (!this.count || !this.geometry.vertexCount) return
-    const local = this.geometry.bounds
+    // as the copies are posed now: morphed (EXT_mesh_gpu_instancing with morph targets), as far as
+    // their weights reach
+    const local = isDeformed(this) ? deformedBounds(/** @type {any} */ (this), INSTANCE_LOCAL) : this.geometry.bounds
     // each instance's box from the geometry's centre and half size: the centre moves with the
     // matrix, and the half size grows by the matrix's absolute values - no allocation per instance
     const cx = (local.min[0] + local.max[0]) / 2, cy = (local.min[1] + local.max[1]) / 2, cz = (local.min[2] + local.max[2]) / 2

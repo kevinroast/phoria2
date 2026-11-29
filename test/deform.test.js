@@ -223,6 +223,22 @@ describe('glTF morph targets', () => {
     expect(source).toContain('#define MORPH_STRIDE 1')
   })
 
+  it('bound every copy of a morphed instanced mesh, as far as its weights reach', async () => {
+    const { InstancedMesh, Geometry } = await import('../src/index.js')
+    const geometry = new Geometry({ positions: [0, 0, 0, 1, 0, 0, 0, 1, 0], indices: [0, 1, 2] })
+    // its one target lifts the top corner by 1 in z
+    geometry.deform = { joints: null, weights: null, targets: [{ positions: new Float32Array([0, 0, 0, 0, 0, 0, 0, 0, 1]), normals: null, reach: 1 }] }
+    const mesh = new InstancedMesh({ geometry, count: 2 })
+    mesh.setInstance(0, { position: [0, 0, 0] })
+    mesh.setInstance(1, { position: [10, 0, 0] })
+    ;/** @type {any} */ (mesh).morphWeights = new Float32Array([1])
+    mesh.updateWorld()
+    // both copies - not the one mesh's posed vertices at the node's origin
+    expect(mesh.bounds.max[0]).toBeGreaterThanOrEqual(11)
+    // and the morph's lift, in the loose bounds the frame uses too
+    expect(mesh.bounds.max[2]).toBeGreaterThanOrEqual(1)
+  })
+
   it("keep the draw's own settings apart in the program's signature - a clipped copy of a mesh whose targets move normals gets its own", async () => {
     // targets that move normals made the signature's high part pass 2^53, where its low bits were lost
     const withNormals = () => gltf([

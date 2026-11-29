@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   DirectionalLight, Group, InstancedMesh, Label, Lines, Mesh, OrthographicCamera, PerspectiveCamera, Points, Raycaster,
-  Box3, Scene, Vec3, box, cameraPreset, grid, plane,
+  Box3, Scene, Texture, Vec3, box, cameraPreset, grid, plane,
 } from '../src/index.js'
 import { collect } from '../src/frame.js'
 import { mat4, vec4 } from '../src/math.js'
@@ -12,6 +12,7 @@ import { OrbitControl } from '../src/OrbitControl.js'
 import { ChangeWatch } from '../src/watch.js'
 
 const camera = () => new PerspectiveCamera({ position: [0, 0, 10], target: [0, 0, 0], aspect: 1 })
+const PIXEL = new Texture({ image: { width: 1, height: 1, data: new Uint8Array(4) } })
 
 describe('data binding', () => {
   it('hands back the row for the instance, point or node that was hit', () => {
@@ -200,6 +201,9 @@ describe('ChangeWatch', () => {
       () => { cube.position.x = 1 },
       () => cube.material.color.set('blue'),
       () => { cube.material.roughness = 0.9 },
+      () => { cube.material.map = PIXEL },
+      // the same texture, moved to another slot
+      () => { cube.material.map = null; cube.material.emissiveMap = PIXEL },
       () => cube.geometry.needsUpdate(),
       () => bars.setColor(0, 'green'),
       () => { light.intensity = 2 },

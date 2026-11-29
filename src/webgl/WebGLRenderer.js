@@ -1158,6 +1158,9 @@ export class WebGLRenderer {
       chosen = { defines, program: this.#gpu.programs.get(kind, defines, undefined, hook?.source) }
       memo.programs.set(signature, chosen)
     }
+    if (!this.#settled(chosen, kind, hook, state)) return
+    // whether it has too many textures is known only once it has compiled - in the background, where
+    // the browser compiles that way, so frames after it was asked for
     if (chosen.program.tooManyTextures && !chosen.stripped) {
       // more textures than the device can sample in one draw: drawn without the extensions' maps -
       // their effects kept, at their factors - said once
@@ -1166,20 +1169,12 @@ export class WebGLRenderer {
       warnOnce(material, `material '${material.name}' samples more textures than this device can in one draw - drawn without ${left.join(', ')}`)
       chosen = { defines: kept, program: this.#gpu.programs.get(kind, kept, undefined, hook?.source), stripped: true }
       memo.programs.set(signature, chosen)
+      if (!this.#settled(chosen, kind, hook, state)) return
     }
-    const { program, defines } = chosen
-    const programs = this.#gpu.programs
-    if (!programs.isReady(program)) {
-      if (!state.wait) {
-        // still compiling: drawn once it's done, rather than holding up everything else
-        this.info.compiling++
-        return
-      }
-      programs.ready(kind, defines, undefined, hook?.source)
-    }
+    const program = chosen.program
     if (program.failed) {
-      // reported once; drawn without the hooks from the next frame
-      hookFailed(material, /** @type {import('./hooks.js').Hook} */ (hook), program.failed)
+      // a hook that doesn't compile: reported once; drawn without the hooks from the next frame
+      if (hook) hookFailed(material, hook, program.failed)
       // counted as still compiling, so the View draws again - with the material's plain program
       this.info.compiling++
       return
@@ -1420,6 +1415,24 @@ export class WebGLRenderer {
     const s = cap.radius * 1.05, c = cap.center
     const worldMatrix = /** @type {any} */ (new Float32Array([ax * s, ay * s, az * s, 0, nx, ny, nz, 0, bx * s, by * s, bz * s, 0, c[0], c[1], c[2], 1]))
     return { node: CAP_NODE, geometry: CAP_SQUARE, material, worldMatrix, instances: null, depth: 0, clip: null }
+  }
+
+  /**
+   * Whether a draw's program has compiled - finishing it when it has. Still compiling, it is counted
+   * and drawn once done, rather than holding up everything else; a frame that must be whole (toImage)
+   * waits for it.
+   * @param {{ program: import('./programs.js').Program, defines: string[] }} chosen @param {'mesh' | 'points' | 'lines'} kind
+   * @param {import('./hooks.js').Hook | null} hook @param {FrameState} state
+   */
+  #settled(chosen, kind, hook, state) {
+    const programs = this.#gpu.programs
+    if (programs.isReady(chosen.program)) return true
+    if (!state.wait) {
+      this.info.compiling++
+      return false
+    }
+    programs.ready(kind, chosen.defines, undefined, hook?.source)
+    return true
   }
 
   /**

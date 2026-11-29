@@ -112,6 +112,23 @@ describe('a program\'s uniforms', () => {
     const said = warn.mock.calls.map((c) => String(c[0])).filter((w) => w.includes("material 'heavy' samples more textures"))
     expect(said).toHaveLength(1)
     expect(said[0]).toContain('drawn without transmissionMap, clearcoatMap')
+    // compiled in the background, as Chrome does: too many is known only frames later, once done -
+    // and drawn stripped then, its hooks (when it has them) kept
+    for (const shader of [null, { fragment: 'base.rgb *= 0.9;' }]) {
+      warn.mockClear()
+      const fake = fakeGL({ parallel: true })
+      const later = new WebGLRenderer({ canvas: fakeCanvas(fake.gl) })
+      later.setSize(10, 10)
+      const own = new Scene()
+      own.add(new Mesh({ geometry: box(1), material: { name: 'later', shader, ...effects, ...Object.fromEntries(slots.map((s) => [s, pixels()])) } }))
+      later.render(own, camera())
+      fake.compiled.done = true
+      expect(() => { later.render(own, camera()); later.render(own, camera()); later.render(own, camera()) }).not.toThrow()
+      const words = warn.mock.calls.map((c) => String(c[0]))
+      expect(words.filter((w) => w.includes("material 'later' samples more textures"))).toHaveLength(1)
+      expect(words.filter((w) => /hook/i.test(w))).toEqual([])
+      expect(later.info.compiling).toBe(0)
+    }
     // every slot the one texture: one unit, no warning
     warn.mockClear()
     const one = pixels()

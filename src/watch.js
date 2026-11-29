@@ -20,6 +20,17 @@ const idOf = (o) => {
   return id
 }
 
+// a texture's slot as a number (map, emissiveMap, shader.uTex...), so moving a texture to another
+// slot counts as a change
+/** @type {Map<string, number>} */
+const slots = new Map()
+/** @param {string} slot */
+const slotOf = (slot) => {
+  let n = slots.get(slot)
+  if (n === undefined) slots.set(slot, n = slots.size)
+  return n
+}
+
 export class ChangeWatch {
   #values = new Float64Array(256)
   #previous = new Float64Array(256)
@@ -235,7 +246,10 @@ export class ChangeWatch {
     this.#pushAll(m.translucencyColor)
     this.#push((m.unlit ? 1 : 0) | (m.flatShading ? 2 : 0) | (m.doubleSided ? 4 : 0) | (m.vertexColors ? 8 : 0) |
       (m.depthWrite ? 16 : 0) | (m.depthTest ? 32 : 0) | (m.sizeAttenuation ? 64 : 0) | (m.blending === 'additive' ? 128 : m.blending === 'multiply' ? 1024 : 0) | (m.transparent ? 256 : 0) | (m.fog ? 512 : 0) | (m.thinWalled ? 2048 : 0))
-    for (const [, texture] of m.allTextures) this.#texture(texture)
+    for (const [slot, texture] of m.allTextures) {
+      this.#push(slotOf(slot))
+      this.#texture(texture)
+    }
     const hooks = m.shader
     if (hooks) {
       this.#push(idOf(hooks))

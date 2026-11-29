@@ -178,6 +178,16 @@ export class Programs {
     const gl = this.gl
     const { program, key, shaders, sources } = p
     if (!gl.getProgramParameter(program, gl.LINK_STATUS) && !gl.isContextLost()) {
+      const compiled = shaders.every((s) => gl.getShaderParameter(s, gl.COMPILE_STATUS))
+      // compiled, but too much for the device to link - a material sampling more textures than it has
+      // units, its extensions' maps among them: drawn without those (WebGLRenderer), not a bug - and
+      // not its hooks' fault, when it has hooks
+      if (compiled && extensionMapped(key)) {
+        p.failed = gl.getProgramInfoLog(program) || 'failed to link'
+        p.tooManyTextures = true
+        p.ready = true
+        return
+      }
       // a material's own code failing is its problem, not the frame's: kept to be reported
       if (p.hooked) {
         p.failed = shaders.map((s) => gl.getShaderParameter(s, gl.COMPILE_STATUS) ? '' : gl.getShaderInfoLog(s) ?? '').join('\n') || (gl.getProgramInfoLog(program) ?? 'failed to link')
@@ -189,14 +199,6 @@ export class Programs {
         if (gl.getShaderParameter(s, gl.COMPILE_STATUS)) return
         throw new Error(`phoria2: ${i ? 'fragment' : 'vertex'} shader '${key}' failed to compile:\n${gl.getShaderInfoLog(s)}\n${numbered(sources[i])}`)
       })
-      // compiled, but too much for the device to link - a material sampling more textures than it has
-      // units, its extensions' maps among them: drawn without those (WebGLRenderer), not a bug
-      if (extensionMapped(key)) {
-        p.failed = gl.getProgramInfoLog(program) || 'failed to link'
-        p.tooManyTextures = true
-        p.ready = true
-        return
-      }
       throw new Error(`phoria2: shader program '${key}' failed to link: ${gl.getProgramInfoLog(program)}`)
     }
     for (const s of shaders) gl.deleteShader(s)
