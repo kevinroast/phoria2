@@ -962,6 +962,138 @@
             }
           ]
         },
+        "transmissionMap": {
+          "description": "How much passes through across the surface, in its red channel, scaling transmission - glass panes in their lead, a window in its frame.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/texture"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "clearcoatMap": {
+          "description": "The coat across the surface, in its red channel, scaling clearcoat - lacquered panels, bare trim.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/texture"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "clearcoatRoughnessMap": {
+          "description": "The coat's roughness across the surface, in its green channel, scaling clearcoatRoughness.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/texture"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "clearcoatNormalMap": {
+          "description": "The coat's own normal map (tangent space, +Y up), as strong as clearcoatNormalScale.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/texture"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sheenColorMap": {
+          "description": "The sheen's colour across the surface, multiplying sheenColor - a fabric's woven pattern.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/texture"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sheenRoughnessMap": {
+          "description": "The sheen's roughness across the surface, in its alpha channel, scaling sheenRoughness.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/texture"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "iridescenceMap": {
+          "description": "Where the film is, in its red channel, scaling iridescence.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/texture"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "specularIntensityMap": {
+          "description": "A non-metal's reflections across the surface, in its alpha channel, scaling specularIntensity.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/texture"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "specularColorMap": {
+          "description": "The tint of a non-metal's reflections across the surface, multiplying specularColor.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/texture"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "anisotropyMap": {
+          "description": "The brushing across the surface: its direction in red and green (0-1 for -1-1, before anisotropyRotation turns it), its strength in blue, scaling anisotropy.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/texture"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "translucencyMap": {
+          "description": "How much comes through across the surface, in its alpha channel, scaling translucency.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/texture"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "translucencyColorMap": {
+          "description": "The colour of what comes through across the surface, multiplying translucencyColor.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/texture"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "matcap": {
           "description": "A picture of a lit sphere that gives the whole look - clay, wax, chrome - picked by which way the surface faces the camera; lights are ignored.",
           "anyOf": [
@@ -1143,6 +1275,10 @@
           "description": "How glossy the coat is, 0 a mirror.",
           "minimum": 0,
           "maximum": 1
+        },
+        "clearcoatNormalScale": {
+          "type": "number",
+          "description": "Strength of the coat's normal map (default 1)."
         },
         "sheen": {
           "type": "number",

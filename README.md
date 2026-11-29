@@ -32,7 +32,7 @@ product viewers. The [demo gallery](https://kevs3d.co.uk/phoria2/).
   increase quality further and allow depth of field.
 - **Real-world glTF**: models load as exporters and optimisers write them - Draco and meshopt
   geometry, KTX2 textures transcoded to the GPU's own compressed formats, WebP and AVIF, and instanced
-  meshes - with their materials, variants, skins, morph targets and animations. The decoders load only for the files that
+  meshes - with their materials (their KHR_materials extensions' textures too), variants, skins, morph targets and animations. The decoders load only for the files that
   need them.
 - **Render textures**: a `RenderTexture` is what a camera sees, as any material's texture - live
   camera feeds on monitors, a minimap, a second view beside a product.

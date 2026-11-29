@@ -6,7 +6,7 @@ import { ACCUMULATE_FRAGMENT, CLIP_ONLY_FRAGMENT, ENCODE_FRAGMENT, FULLSCREEN_VE
 import { hookFailed, hookFor, hooksLoading, setHookUniforms } from './hooks.js'
 import { hasParts } from './parts.js'
 import { placementDefines, setPlacementUniforms, setShapeUniforms, shapeDefines } from './shape.js'
-import { definesOf, featuresOf, featuresOfMask, isGlass, secondUvDefines, setUniformsOf } from '../material/features.js'
+import { EXTENSION_MAP_DEFINES, definesOf, featuresOf, featuresOfMask, isGlass, secondUvDefines, setUniformsOf, sharedSamplers } from '../material/features.js'
 import { GLState } from './glstate.js'
 import { collect, solidItems } from '../frame.js'
 import { Box3 } from '../value/Box3.js'
@@ -74,7 +74,7 @@ const hookId = (hook) => {
  * hooks, and its programs by what else decides one - the draw's signature (see #draw).
  * `own` is the material's part of a draw's signature: its fog, the maps it reads from a second UV set
  * and its hooks.
- * @typedef {{ features: import('../material/features.js').MaterialFeatures, hook: import('./hooks.js').Hook | null, own: number, programs: Map<number, { program: import('./programs.js').Program, defines: string[] }>, loading: boolean }} DrawMemo
+ * @typedef {{ features: import('../material/features.js').MaterialFeatures, hook: import('./hooks.js').Hook | null, own: number, programs: Map<number, { program: import('./programs.js').Program, defines: string[], stripped?: boolean }>, loading: boolean }} DrawMemo
  */
 
 /**
@@ -240,6 +240,15 @@ const ENCODE = /** @type {[string, string]} */ ([FULLSCREEN_VERTEX, ENCODE_FRAGM
 // a refine sample into the running average
 const ACCUMULATE = /** @type {[string, string]} */ ([FULLSCREEN_VERTEX, ACCUMULATE_FRAGMENT])
 // counting a cap's faces into the stencil: the solids' surfaces, colour and depth left alone
+/** Each material's own part of a program's signature, as a small number - the same for the same. @type {Map<string, number>} */
+const OWN_NUMBERS = new Map()
+/** @param {string} key */
+const ownNumber = (key) => {
+  let n = OWN_NUMBERS.get(key)
+  if (n === undefined) OWN_NUMBERS.set(key, n = OWN_NUMBERS.size)
+  return n
+}
+
 /**
  * A skinned or morphed mesh's part of its program's signature - skinned or not, its number of morph
  * targets and whether they move normals - as placementDefines (shape.js) makes its defines.
@@ -1061,7 +1070,10 @@ export class WebGLRenderer {
       let second = 0
       const maps = material.mapEntries
       for (let i = 0; i < maps.length; i++) if (maps[i][1].uvSet === 1) second |= 1 << i
-      const own = (material.fog ? 256 : 0) + second * 512 + (hook ? hookId(hook) * 2 ** 20 : 0)
+      // and the maps that share one texture unit, reading the same texture (sharedSamplers) - all of it
+      // as one small number, above the draw's own bits
+      const shared = kind === 'mesh' ? sharedSamplers(material, features).join() : ''
+      const own = ownNumber(`${material.fog ? 1 : 0}|${second}|${hook ? hookId(hook) : 0}|${shared}`) * 512
       let programs = state.programs.get(features.key)
       if (!programs) state.programs.set(features.key, programs = new Map())
       // GLSL of its features or its hooks still loading (parts.js): left out until it arrives
@@ -1129,6 +1141,15 @@ export class WebGLRenderer {
       // a material's own GLSL, spliced into this program
       if (hook) defines.push(...hook.defines)
       chosen = { defines, program: this.#gpu.programs.get(kind, defines, undefined, hook?.source) }
+      memo.programs.set(signature, chosen)
+    }
+    if (chosen.program.tooManyTextures && !chosen.stripped) {
+      // more textures than the device can sample in one draw: drawn without the extensions' maps -
+      // their effects kept, at their factors - said once
+      const kept = chosen.defines.filter((d) => !EXTENSION_MAP_DEFINES.has(d.split(' ')[0].replace(/_FROM$/, '')))
+      const left = chosen.defines.filter((d) => EXTENSION_MAP_DEFINES.has(d)).map((d) => d.toLowerCase().replace(/_(\w)/g, (_, c) => c.toUpperCase()))
+      warnOnce(material, `material '${material.name}' samples more textures than this device can in one draw - drawn without ${left.join(', ')}`)
+      chosen = { defines: kept, program: this.#gpu.programs.get(kind, kept, undefined, hook?.source), stripped: true }
       memo.programs.set(signature, chosen)
     }
     const { program, defines } = chosen
@@ -1405,6 +1426,8 @@ export class WebGLRenderer {
       }
       // maps on the second UV set read it - where the geometry has one
       d.push(...secondUvDefines(material, geometry, material.mapEntries.map(([slot]) => slot)))
+      // maps of the same texture read through one sampler
+      d.push(...sharedSamplers(material, features))
     }
     // (points drawn as squares add SPRITES - see #draw, which knows the node)
     return d

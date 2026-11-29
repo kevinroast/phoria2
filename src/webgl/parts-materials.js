@@ -119,7 +119,7 @@ vec3 sheenShade(vec3 n, vec3 v, vec3 l, vec3 radiance, float a) {
   float sin2h = max(1.0 - NoH * NoH, 0.0078125);
   float D = (2.0 + invA) * pow(sin2h, invA * 0.5) / (2.0 * PI);
   float V = clamp(1.0 / (4.0 * (NoL + NoV - NoL * NoV)), 0.0, 1.0);
-  return uSheenColor * D * V * PI * radiance * NoL;
+  return sheenTint * D * V * PI * radiance * NoL;
 }
 
 // how much of the surroundings' light the sheen sends back: a fit to its integral (from three.js)

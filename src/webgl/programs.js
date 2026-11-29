@@ -2,11 +2,14 @@
 // most of a first frame, so it runs in parallel where the browser can (KHR_parallel_shader_compile):
 // programs are started without waiting, drawing skips the ones still compiling, and the renderer
 // draws again when they are done. Nothing waits on a status check until a program is used.
+import { EXTENSION_MAP_DEFINES } from '../material/features.js'
 import { shaderSource } from './shaders.js'
 
 // textures a program can sample: WebGL 2 guarantees 16 units, and the last is kept for uploads and
 // making targets (resources.js, TEXTURE15), so a draw's samplers never have it taken from under them
 export const SAMPLER_UNITS = 15
+/** Whether a program's key - its kind, then its defines - has any of the extensions' maps. @param {string} key */
+const extensionMapped = (key) => key.split(/[|,]/).some((d) => EXTENSION_MAP_DEFINES.has(d))
 
 /** @import { HookSource, ShaderKind } from './shaders.js' */
 
@@ -19,6 +22,8 @@ export const SAMPLER_UNITS = 15
  * @property {boolean} ready compiled, linked and its uniforms found
  * @property {string} [failed] the compiler's log, for a program with a material's shader hooks that
  *   failed - those are reported and drawn without, rather than thrown
+ * @property {boolean} [tooManyTextures] it samples more textures than the device has units for, the
+ *   extensions' maps among them: drawn without those maps instead (WebGLRenderer)
  */
 
 /**
@@ -184,6 +189,14 @@ export class Programs {
         if (gl.getShaderParameter(s, gl.COMPILE_STATUS)) return
         throw new Error(`phoria2: ${i ? 'fragment' : 'vertex'} shader '${key}' failed to compile:\n${gl.getShaderInfoLog(s)}\n${numbered(sources[i])}`)
       })
+      // compiled, but too much for the device to link - a material sampling more textures than it has
+      // units, its extensions' maps among them: drawn without those (WebGLRenderer), not a bug
+      if (extensionMapped(key)) {
+        p.failed = gl.getProgramInfoLog(program) || 'failed to link'
+        p.tooManyTextures = true
+        p.ready = true
+        return
+      }
       throw new Error(`phoria2: shader program '${key}' failed to link: ${gl.getProgramInfoLog(program)}`)
     }
     for (const s of shaders) gl.deleteShader(s)
@@ -208,8 +221,12 @@ export class Programs {
     // without them, as a hook that doesn't compile is; one of phoria2's own is a bug, said at once
     if (unit > SAMPLER_UNITS) {
       const why = `shader '${key}' samples ${unit} textures, more than the ${SAMPLER_UNITS} a draw can have`
-      if (!p.hooked) throw new Error(`phoria2: ${why}`)
-      p.failed = `${why} - give its hooks fewer texture uniforms`
+      if (extensionMapped(key)) {
+        // the extensions' maps' textures, more than a draw has: drawn without them (WebGLRenderer)
+        p.failed = why
+        p.tooManyTextures = true
+      } else if (!p.hooked) throw new Error(`phoria2: ${why}`)
+      else p.failed = `${why} - give its hooks fewer texture uniforms`
     }
     p.set = (name, value) => setters.get(name)?.(value)
     p.ready = true

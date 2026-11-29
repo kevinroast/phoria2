@@ -39,7 +39,8 @@ const ALL = /** @type {const} */ (['mesh', 'points', 'lines'])
 
 /**
  * The maps a mesh reads - their material slot, sampler, define, and whether only lit materials read
- * them. The matcap last: it takes no UVs.
+ * them. A map that scales an effect (`needs`) is read only when the material has that effect - a
+ * clearcoat map without a coat reads nothing. The matcap last: it takes no UVs.
  */
 export const MAPS = /** @type {const} */ ([
   { slot: 'map', uniform: 'uMap', define: 'MAP', lit: false },
@@ -52,10 +53,62 @@ export const MAPS = /** @type {const} */ ([
   { slot: 'lightMap', uniform: 'uLightMap', define: 'LIGHT_MAP', lit: true },
   { slot: 'iridescenceThicknessMap', uniform: 'uIridescenceThicknessMap', define: 'IRIDESCENCE_THICKNESS_MAP', lit: true },
   { slot: 'thicknessMap', uniform: 'uThicknessMap', define: 'THICKNESS_MAP', lit: true },
+  // the extensions' maps (glTF's KHR_materials_*): each scales or tints its effect across the surface
+  { slot: 'transmissionMap', uniform: 'uTransmissionMap', define: 'TRANSMISSION_MAP', lit: true, needs: 'transmission' },
+  { slot: 'clearcoatMap', uniform: 'uClearcoatMap', define: 'CLEARCOAT_MAP', lit: true, needs: 'clearcoat' },
+  { slot: 'clearcoatRoughnessMap', uniform: 'uClearcoatRoughnessMap', define: 'CLEARCOAT_ROUGHNESS_MAP', lit: true, needs: 'clearcoat' },
+  { slot: 'clearcoatNormalMap', uniform: 'uClearcoatNormalMap', define: 'CLEARCOAT_NORMAL_MAP', lit: true, needs: 'clearcoat' },
+  { slot: 'sheenColorMap', uniform: 'uSheenColorMap', define: 'SHEEN_COLOR_MAP', lit: true, needs: 'sheen' },
+  { slot: 'sheenRoughnessMap', uniform: 'uSheenRoughnessMap', define: 'SHEEN_ROUGHNESS_MAP', lit: true, needs: 'sheen' },
+  { slot: 'iridescenceMap', uniform: 'uIridescenceMap', define: 'IRIDESCENCE_MAP', lit: true, needs: 'iridescence' },
+  { slot: 'specularIntensityMap', uniform: 'uSpecularIntensityMap', define: 'SPECULAR_INTENSITY_MAP', lit: true },
+  { slot: 'specularColorMap', uniform: 'uSpecularColorMap', define: 'SPECULAR_COLOR_MAP', lit: true },
+  { slot: 'anisotropyMap', uniform: 'uAnisotropyMap', define: 'ANISOTROPY_MAP', lit: true, needs: 'anisotropy' },
+  { slot: 'translucencyMap', uniform: 'uTranslucencyMap', define: 'TRANSLUCENCY_MAP', lit: true, needs: 'translucency' },
+  { slot: 'translucencyColorMap', uniform: 'uTranslucencyColorMap', define: 'TRANSLUCENCY_COLOR_MAP', lit: true, needs: 'translucency' },
   { slot: 'matcap', uniform: 'uMatcap', define: 'MATCAP', lit: true },
 ])
 /** A map slot's sampler. */
 export const MAP_UNIFORMS = Object.fromEntries(MAPS.map((m) => [m.slot, m.uniform]))
+const MAP_DEFINES = Object.fromEntries(MAPS.map((m) => [m.slot, m.define]))
+/**
+ * The extensions' maps' defines (glTF's KHR_materials_* textures): what a material too heavily mapped
+ * for the device's texture units is drawn without - its effects kept, at their factors.
+ */
+export const EXTENSION_MAP_DEFINES = /** @type {Set<string>} */ (new Set(['transmissionMap', 'clearcoatMap', 'clearcoatRoughnessMap', 'clearcoatNormalMap', 'sheenColorMap',
+  'sheenRoughnessMap', 'iridescenceMap', 'specularIntensityMap', 'specularColorMap', 'anisotropyMap', 'translucencyMap',
+  'translucencyColorMap'].map((slot) => MAP_DEFINES[slot])))
+// the order the lit shader declares its maps' samplers in: a map can borrow one declared before it
+const SAMPLER_ORDER = ['map', 'emissiveMap', 'roughnessMap', 'metalnessMap', 'normalMap', 'bumpMap', 'aoMap', 'lightMap',
+  'iridescenceThicknessMap', 'thicknessMap', 'transmissionMap', 'clearcoatMap', 'clearcoatRoughnessMap', 'clearcoatNormalMap',
+  'sheenColorMap', 'sheenRoughnessMap', 'iridescenceMap', 'specularIntensityMap', 'specularColorMap', 'anisotropyMap',
+  'translucencyMap', 'translucencyColorMap']
+
+/**
+ * The maps a material reads that are the same texture as one it reads already - glTF packs several in
+ * one image: roughness and metalness, a sheen's colour and its roughness, a coat and its roughness -
+ * as defines for the lit shader: `METALNESS_MAP_FROM uRoughnessMap`, one texture unit for both (see
+ * sampler() in webgl/shaders.js). A draw has 16 units; a heavily mapped material in a frame with
+ * shadows and glass would run out without this.
+ * @param {Material} m @param {MaterialFeatures} features
+ * @returns {string[]}
+ */
+export function sharedSamplers(m, features) {
+  /** @type {string[]} */
+  const out = []
+  if (m.mapEntries.length < 2) return out
+  const on = new Set(features.all.map((f) => f.slot).filter(Boolean))
+  /** @type {Map<object, string>} */
+  const first = new Map()
+  for (const slot of SAMPLER_ORDER) {
+    const texture = /** @type {any} */ (m)[slot]
+    if (!texture || !on.has(slot)) continue
+    const owner = first.get(texture)
+    if (owner) out.push(`${MAP_DEFINES[slot]}_FROM ${owner}`)
+    else first.set(texture, MAP_UNIFORMS[slot])
+  }
+  return out
+}
 // the maps read through UVs - or projected, for triplanar
 const UV_MAPS = MAPS.filter((m) => m.slot !== 'matcap').map((m) => m.slot)
 
@@ -95,10 +148,21 @@ export const FEATURES = [
     },
   },
   // each map: its sampler, and - read through UVs - its own repeat, rotation and offset
-  ...MAPS.map(({ slot, uniform, define, lit }) => /** @type {Feature} */ ({
-    name: slot, define, kinds: MESH, lit, slot, when: (m) => !!m[slot],
-    uniforms: (m, { map }) => map(uniform, /** @type {Texture} */ (m[slot]), slot !== 'matcap'),
+  ...MAPS.map((entry) => /** @type {Feature} */ ({
+    name: entry.slot, define: entry.define, kinds: MESH, lit: entry.lit, slot: entry.slot,
+    when: (m) => !!m[entry.slot] && (!('needs' in entry) || m[entry.needs] > 0),
+    uniforms: (m, { map }) => map(entry.uniform, /** @type {Texture} */ (m[entry.slot]), entry.slot !== 'matcap'),
   })),
+  { name: null, define: null, kinds: MESH, when: (m) => !!m.clearcoatNormalMap && m.clearcoat > 0, uniforms: (m, { set }) => set('uClearcoatNormalScale', m.clearcoatNormalScale) },
+  // with a specular map, its parts before they are put together - the reflectance from the ior and
+  // colour (unclamped) and the intensity - for the maps to tint and scale at each pixel first
+  {
+    name: null, define: null, kinds: MESH, lit: true, when: (m) => !!(m.specularIntensityMap || m.specularColorMap),
+    uniforms: (m, { set }) => {
+      const ior = (m.ior - 1) / (m.ior + 1), sc = m.specularColor
+      set('uSpecularParts', [ior * ior * sc[0], ior * ior * sc[1], ior * ior * sc[2], m.specularIntensity])
+    },
+  },
   { name: null, define: null, kinds: MESH, when: (m) => !!m.bumpMap, uniforms: (m, { set }) => set('uBumpScale', m.bumpScale) },
   { name: null, define: null, kinds: MESH, when: (m) => !!m.lightMap, uniforms: (m, { set }) => set('uLightMapIntensity', m.lightMapIntensity) },
   { name: 'cutout', define: 'ALPHA_TEST', kinds: MESH, when: (m) => m.alphaTest > 0 },

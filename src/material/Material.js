@@ -74,6 +74,8 @@ import { Texture } from './Texture.js'
  * @property {number} [transmission] 0-1: how much light passes through, as through glass (default 0). Unlike
  *   opacity, which fades the whole surface, glass keeps its reflections, and shows less of what is behind it
  *   towards its edges. Its colour tints what shows through, as coloured glass does
+ * @property {MapInput | null} [transmissionMap] how much passes through across the surface, in its red channel,
+ *   scaling `transmission` - glass panes in their lead, a window in its frame
  * @property {number} [thickness] how thick glass is, in its own units - what is behind it is bent by its ior over
  *   this distance, as through a solid lens or a bottle's wall; 0 is a thin shell, which doesn't bend it (default 0)
  * @property {MapInput | null} [thicknessMap] glass's thickness across the surface, in its green channel, scaling
@@ -90,27 +92,50 @@ import { Texture } from './Texture.js'
  *   flint glass, 2 or more for a showy prism (default 0)
  * @property {number} [clearcoat] 0-1: a clear glossy layer over the surface - car paint, lacquer, varnish (default 0)
  * @property {number} [clearcoatRoughness] 0-1: how glossy the coat is, 0 a mirror (default 0)
+ * @property {MapInput | null} [clearcoatMap] the coat across the surface, in its red channel, scaling `clearcoat` -
+ *   lacquered panels, bare trim
+ * @property {MapInput | null} [clearcoatRoughnessMap] the coat's roughness across the surface, in its green channel,
+ *   scaling `clearcoatRoughness`
+ * @property {MapInput | null} [clearcoatNormalMap] the coat's own normal map (tangent space, +Y up) - an orange-peel
+ *   coat over a smooth base, or a smooth coat over a textured one
+ * @property {number} [clearcoatNormalScale] strength of the coat's normal map (default 1)
  * @property {number} [sheen] 0-1: the soft bright rim of cloth at grazing angles - velvet, felt, upholstery (default 0)
  * @property {ColorInput} [sheenColor] the sheen's colour (default white)
  * @property {number} [sheenRoughness] 0-1: a thin bright rim at 0, a broad soft glow at 1 (default 0.5)
+ * @property {MapInput | null} [sheenColorMap] the sheen's colour across the surface, multiplying `sheenColor` - a
+ *   fabric's woven pattern
+ * @property {MapInput | null} [sheenRoughnessMap] the sheen's roughness across the surface, in its alpha channel,
+ *   scaling `sheenRoughness`
  * @property {number} [iridescence] 0-1: a thin film over the surface whose colours shift with the angle it is seen
  *   at - soap bubbles, oil on water, beetle shells, anodised metal, dichroic glass (default 0)
  * @property {number} [iridescenceIor] the film's index of refraction, 1 or more: soap 1.33 (default 1.3)
  * @property {number} [iridescenceThickness] the film's thickness in nanometres - about 200-800 shows colours, thinner
  *   fades to clear; with a thickness map, the thickest (default 400)
  * @property {number} [iridescenceThicknessMin] with a thickness map, the thinnest, where the map is 0 (default 100)
+ * @property {MapInput | null} [iridescenceMap] where the film is, in its red channel, scaling `iridescence`
  * @property {MapInput | null} [iridescenceThicknessMap] the film's thickness across the surface in its green channel,
  *   from iridescenceThicknessMin at 0 to iridescenceThickness at 1 - the swirling bands of a soap bubble
  * @property {number} [ior] index of refraction, 1 or more: how strongly a non-metal reflects - water 1.33, glass and
  *   plastic 1.5 (the default), diamond 2.4
  * @property {number} [specularIntensity] 0-1: scales a non-metal's reflections, 0 for none - chalk, clay (default 1)
  * @property {ColorInput} [specularColor] tints a non-metal's reflections face on (default white)
+ * @property {MapInput | null} [specularIntensityMap] a non-metal's reflections across the surface, in its alpha
+ *   channel, scaling `specularIntensity` - dull patches on a glossy surface
+ * @property {MapInput | null} [specularColorMap] the tint of a non-metal's reflections across the surface,
+ *   multiplying `specularColor`
  * @property {number} [anisotropy] 0-1: brushed metal - highlights drawn out along the brushing, which runs along
  *   the UVs' u (around the mesh where it has no UVs) (default 0)
  * @property {number} [anisotropyRotation] turns the brushing from the UVs' u, in radians (default 0)
+ * @property {MapInput | null} [anisotropyMap] the brushing across the surface: its direction in the red and green
+ *   channels (a direction along the UVs, 0-1 for -1-1, before anisotropyRotation turns it) and its strength in
+ *   blue, scaling `anisotropy` - a spun disc's circles, as glTF's KHR_materials_anisotropy has it
  * @property {number} [translucency] 0-1: light through thin surfaces, lighting them from behind - leaves, paper,
  *   lampshades, curtains (default 0)
  * @property {ColorInput} [translucencyColor] tints the light that comes through (default white)
+ * @property {MapInput | null} [translucencyMap] how much comes through across the surface, in its alpha channel,
+ *   scaling `translucency` - a leaf's thin parts and its veins
+ * @property {MapInput | null} [translucencyColorMap] the colour of what comes through across the surface,
+ *   multiplying `translucencyColor`
  * @property {MapInput | null} [matcap] a picture of a lit sphere that gives the whole look - clay, wax, chrome,
  *   a painted ball - picked by which way the surface faces the camera. Lights, shadows and the environment are
  *   ignored; the colour and colour map multiply it
@@ -136,13 +161,18 @@ import { Texture } from './Texture.js'
  */
 
 // the matcap last: the first map's repeat and offset are every map's, and a matcap has none
-const MAPS = ['map', 'roughnessMap', 'metalnessMap', 'normalMap', 'bumpMap', 'aoMap', 'emissiveMap', 'lightMap', 'iridescenceThicknessMap', 'thicknessMap', 'matcap']
+const MAPS = ['map', 'roughnessMap', 'metalnessMap', 'normalMap', 'bumpMap', 'aoMap', 'emissiveMap', 'lightMap', 'iridescenceThicknessMap', 'thicknessMap',
+  // the extensions' own maps, each scaling or tinting its effect across the surface
+  'transmissionMap', 'clearcoatMap', 'clearcoatRoughnessMap', 'clearcoatNormalMap', 'sheenColorMap', 'sheenRoughnessMap', 'iridescenceMap',
+  'specularIntensityMap', 'specularColorMap', 'anisotropyMap', 'translucencyMap', 'translucencyColorMap', 'matcap']
 // data maps hold numbers, not colours
-const LINEAR_MAPS = new Set(['roughnessMap', 'metalnessMap', 'normalMap', 'bumpMap', 'aoMap', 'iridescenceThicknessMap', 'thicknessMap'])
+const LINEAR_MAPS = new Set(['roughnessMap', 'metalnessMap', 'normalMap', 'bumpMap', 'aoMap', 'iridescenceThicknessMap', 'thicknessMap',
+  'transmissionMap', 'clearcoatMap', 'clearcoatRoughnessMap', 'clearcoatNormalMap', 'sheenRoughnessMap', 'iridescenceMap', 'specularIntensityMap',
+  'anisotropyMap', 'translucencyMap'])
 const FLAGS = ['unlit', 'flatShading', 'doubleSided', 'vertexColors', 'depthWrite', 'depthTest', 'sizeAttenuation', 'transparent', 'fog', 'thinWalled']
 const NUMBERS = { opacity: [0, 1], roughness: [0, 1], metalness: [0, 1], emissiveIntensity: [0, Infinity], size: [0, Infinity], width: [0, Infinity],
   alphaTest: [0, 1], normalScale: [-Infinity, Infinity], aoMapIntensity: [0, 1], triplanar: [0, Infinity], bumpScale: [-Infinity, Infinity],
-  transmission: [0, 1], thickness: [0, Infinity], attenuationDistance: [0, Infinity], dispersion: [0, Infinity], clearcoat: [0, 1], clearcoatRoughness: [0, 1], sheen: [0, 1], sheenRoughness: [0, 1], ior: [1, Infinity],
+  transmission: [0, 1], thickness: [0, Infinity], attenuationDistance: [0, Infinity], dispersion: [0, Infinity], clearcoat: [0, 1], clearcoatRoughness: [0, 1], clearcoatNormalScale: [-Infinity, Infinity], sheen: [0, 1], sheenRoughness: [0, 1], ior: [1, Infinity],
   iridescence: [0, 1], iridescenceIor: [1, Infinity], iridescenceThickness: [0, Infinity], iridescenceThicknessMin: [0, Infinity],
   specularIntensity: [0, 1], anisotropy: [0, 1], anisotropyRotation: [-Infinity, Infinity], translucency: [0, 1], toon: [0, 16],
   lightMapIntensity: [0, Infinity], environmentIntensity: [0, Infinity], dash: [0, Infinity], gap: [0, Infinity],
@@ -151,7 +181,7 @@ const NUMBERS = { opacity: [0, 1], roughness: [0, 1], metalness: [0, 1], emissiv
 const COLORS = { color: 0xffffff, emissive: 0x000000, sheenColor: 0xffffff, specularColor: 0xffffff, translucencyColor: 0xffffff, attenuationColor: 0xffffff }
 const DEFAULTS = {
   name: '', opacity: 1, alphaTest: 0, roughness: 0.5, metalness: 0, normalScale: 1, bumpScale: 1, aoMapIntensity: 1, triplanar: 0, emissiveIntensity: 1,
-  transmission: 0, thickness: 0, attenuationDistance: Infinity, dispersion: 0, clearcoat: 0, clearcoatRoughness: 0, sheen: 0, sheenRoughness: 0.5, ior: 1.5, specularIntensity: 1, anisotropy: 0,
+  transmission: 0, thickness: 0, attenuationDistance: Infinity, dispersion: 0, clearcoat: 0, clearcoatRoughness: 0, clearcoatNormalScale: 1, sheen: 0, sheenRoughness: 0.5, ior: 1.5, specularIntensity: 1, anisotropy: 0,
   iridescence: 0, iridescenceIor: 1.3, iridescenceThickness: 400, iridescenceThicknessMin: 100,
   anisotropyRotation: 0, translucency: 0, toon: 0, lightMapIntensity: 1, environmentIntensity: 1, unlit: false, flatShading: false,
   doubleSided: false, thinWalled: false, vertexColors: false, blending: 'normal', depthWrite: true, depthTest: true, fog: true,
@@ -186,6 +216,21 @@ const HINTS = {
   iridescenceThicknessRange: "use 'iridescenceThicknessMin' and 'iridescenceThickness' (the thickest), in nanometres",
   iridescenceThicknessTexture: "use 'iridescenceThicknessMap'",
   thicknessTexture: "use 'thicknessMap'",
+  // glTF's names for the extensions' maps
+  transmissionTexture: "use 'transmissionMap'",
+  clearcoatTexture: "use 'clearcoatMap'",
+  clearcoatRoughnessTexture: "use 'clearcoatRoughnessMap'",
+  clearcoatNormalTexture: "use 'clearcoatNormalMap' (and 'clearcoatNormalScale')",
+  sheenColorTexture: "use 'sheenColorMap'",
+  sheenRoughnessTexture: "use 'sheenRoughnessMap'",
+  iridescenceTexture: "use 'iridescenceMap'",
+  specularTexture: "use 'specularIntensityMap'",
+  specularMap: "use 'specularIntensityMap' (alpha) and 'specularColorMap'",
+  specularColorTexture: "use 'specularColorMap'",
+  anisotropyTexture: "use 'anisotropyMap'",
+  diffuseTransmissionTexture: "use 'translucencyMap'",
+  diffuseTransmissionColorTexture: "use 'translucencyColorMap'",
+  sheenMap: "use 'sheenColorMap'",
   thinFilm: "use 'iridescence' - a thin film's shifting colours",
   emissiveColor: "use 'emissive'",
   alpha: "use 'opacity'",
@@ -221,6 +266,7 @@ export class Material {
   /** How much glass with a thickness splits light into its colours: 20 over its Abbe number. @type {number} */ dispersion
   /** A clear glossy layer over the surface: 0-1. @type {number} */ clearcoat
   /** How glossy the coat is, 0 a mirror. @type {number} */ clearcoatRoughness
+  /** Strength of the coat's normal map (1). @type {number} */ clearcoatNormalScale
   /** The soft bright rim of cloth: 0-1. @type {number} */ sheen
   /** A thin bright rim at 0, a broad soft glow at 1. @type {number} */ sheenRoughness
   /** A thin film's shifting colours over the surface: 0-1. @type {number} */ iridescence
@@ -379,6 +425,54 @@ export class Material {
   get thicknessMap() { return this.#maps.thicknessMap }
   /** @param {MapInput | null} v */
   set thicknessMap(v) { this.setMap('thicknessMap', v) }
+  /** How much passes through across the surface, in its red channel, scaling `transmission`. @returns {Texture | null} */
+  get transmissionMap() { return this.#maps.transmissionMap }
+  /** @param {MapInput | null} v */
+  set transmissionMap(v) { this.setMap('transmissionMap', v) }
+  /** The coat across the surface, in its red channel, scaling `clearcoat`. @returns {Texture | null} */
+  get clearcoatMap() { return this.#maps.clearcoatMap }
+  /** @param {MapInput | null} v */
+  set clearcoatMap(v) { this.setMap('clearcoatMap', v) }
+  /** The coat's roughness across the surface, in its green channel, scaling `clearcoatRoughness`. @returns {Texture | null} */
+  get clearcoatRoughnessMap() { return this.#maps.clearcoatRoughnessMap }
+  /** @param {MapInput | null} v */
+  set clearcoatRoughnessMap(v) { this.setMap('clearcoatRoughnessMap', v) }
+  /** The coat's own normal map (tangent space, +Y up), as strong as `clearcoatNormalScale`. @returns {Texture | null} */
+  get clearcoatNormalMap() { return this.#maps.clearcoatNormalMap }
+  /** @param {MapInput | null} v */
+  set clearcoatNormalMap(v) { this.setMap('clearcoatNormalMap', v) }
+  /** The sheen's colour across the surface, multiplying `sheenColor`. @returns {Texture | null} */
+  get sheenColorMap() { return this.#maps.sheenColorMap }
+  /** @param {MapInput | null} v */
+  set sheenColorMap(v) { this.setMap('sheenColorMap', v) }
+  /** The sheen's roughness across the surface, in its alpha channel, scaling `sheenRoughness`. @returns {Texture | null} */
+  get sheenRoughnessMap() { return this.#maps.sheenRoughnessMap }
+  /** @param {MapInput | null} v */
+  set sheenRoughnessMap(v) { this.setMap('sheenRoughnessMap', v) }
+  /** Where the film is, in its red channel, scaling `iridescence`. @returns {Texture | null} */
+  get iridescenceMap() { return this.#maps.iridescenceMap }
+  /** @param {MapInput | null} v */
+  set iridescenceMap(v) { this.setMap('iridescenceMap', v) }
+  /** A non-metal's reflections across the surface, in its alpha channel, scaling `specularIntensity`. @returns {Texture | null} */
+  get specularIntensityMap() { return this.#maps.specularIntensityMap }
+  /** @param {MapInput | null} v */
+  set specularIntensityMap(v) { this.setMap('specularIntensityMap', v) }
+  /** The tint of a non-metal's reflections across the surface, multiplying `specularColor`. @returns {Texture | null} */
+  get specularColorMap() { return this.#maps.specularColorMap }
+  /** @param {MapInput | null} v */
+  set specularColorMap(v) { this.setMap('specularColorMap', v) }
+  /** The brushing's direction (red and green) and strength (blue, scaling `anisotropy`) across the surface. @returns {Texture | null} */
+  get anisotropyMap() { return this.#maps.anisotropyMap }
+  /** @param {MapInput | null} v */
+  set anisotropyMap(v) { this.setMap('anisotropyMap', v) }
+  /** How much comes through across the surface, in its alpha channel, scaling `translucency`. @returns {Texture | null} */
+  get translucencyMap() { return this.#maps.translucencyMap }
+  /** @param {MapInput | null} v */
+  set translucencyMap(v) { this.setMap('translucencyMap', v) }
+  /** The colour of what comes through across the surface, multiplying `translucencyColor`. @returns {Texture | null} */
+  get translucencyColorMap() { return this.#maps.translucencyColorMap }
+  /** @param {MapInput | null} v */
+  set translucencyColorMap(v) { this.setMap('translucencyColorMap', v) }
   /** A picture of a lit sphere that gives the whole look. @returns {Texture | null} */
   get matcap() { return this.#maps.matcap }
   /** @param {MapInput | null} v */
@@ -386,7 +480,9 @@ export class Material {
 
   /** @internal
    * @param {string} slot one of map, roughnessMap, metalnessMap, normalMap, bumpMap, aoMap, emissiveMap, lightMap,
-   *   iridescenceThicknessMap, thicknessMap, matcap
+   *   iridescenceThicknessMap, thicknessMap, the extensions' maps (transmissionMap, clearcoatMap, clearcoatRoughnessMap,
+   *   clearcoatNormalMap, sheenColorMap, sheenRoughnessMap, iridescenceMap, specularIntensityMap, specularColorMap,
+   *   anisotropyMap, translucencyMap, translucencyColorMap), matcap
    * @param {MapInput | null} value
    */
   setMap(slot, value) {

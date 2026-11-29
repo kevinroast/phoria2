@@ -84,6 +84,23 @@ describe('materials with the same features', () => {
     expect(variantOf(a, 'mesh')).toBe(variantOf(coated, 'mesh'))
   })
 
+  it("read an effect's map only with the effect - a coat's map without a coat reads nothing; specular maps need no factor", () => {
+    const geometry = /** @type {any} */ ({ colors: null, uvs2: null })
+    expect(featureDefines(new Material({ clearcoatMap: tex(), sheenColorMap: tex() }), 'mesh', geometry)).toEqual(['LIT'])
+    expect(featureDefines(new Material({ clearcoat: 1, clearcoatMap: tex() }), 'mesh', geometry)).toContain('CLEARCOAT_MAP')
+    expect(featureDefines(new Material({ specularColorMap: tex() }), 'mesh', geometry)).toContain('SPECULAR_COLOR_MAP')
+  })
+
+  it('read maps of the same texture through one sampler, in the order the shader declares them', async () => {
+    const { featuresOf, sharedSamplers } = await import('../src/material/features.js')
+    const orm = tex(), sheen = tex()
+    const m = new Material({ map: tex(), roughnessMap: orm, metalnessMap: orm, aoMap: orm, sheen: 1, sheenColorMap: sheen, sheenRoughnessMap: sheen })
+    expect(sharedSamplers(m, featuresOf(m, 'mesh'))).toEqual(['METALNESS_MAP_FROM uRoughnessMap', 'AO_MAP_FROM uRoughnessMap', 'SHEEN_ROUGHNESS_MAP_FROM uSheenColorMap'])
+    // a map that is off shares nothing: without a sheen its maps aren't read
+    m.sheen = 0
+    expect(sharedSamplers(m, featuresOf(m, 'mesh'))).toEqual(['METALNESS_MAP_FROM uRoughnessMap', 'AO_MAP_FROM uRoughnessMap'])
+  })
+
   it('name their variants as before - the features joined, and hooks last', () => {
     const plain = new Material()
     expect(variantOf(plain, 'mesh')).toBe('lit')

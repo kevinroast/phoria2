@@ -53,7 +53,7 @@ float ltcIntegral(vec3 n, vec3 v, mat3 mInv, vec3 corners[4]) {
     // the highlight's Fresnel, over the lobe (Hill)
     vec3 rectF = f0 * t2.x + (f90 - f0) * t2.y;
 #ifdef CLEARCOAT
-    vec2 coatUv = vec2(coatRoughness, sqrt(1.0 - clamp(dot(surfaceNormal, v), 0.0, 1.0))) * (63.0 / 64.0) + 0.5 / 64.0;
+    vec2 coatUv = vec2(coatRoughness, sqrt(1.0 - clamp(dot(coatNormal, v), 0.0, 1.0))) * (63.0 / 64.0) + 0.5 / 64.0;
     vec4 c1 = texture(uLtcMatrix, coatUv);
     vec2 c2 = texture(uLtcAmplitude, coatUv).xy;
     mat3 coatLobe = mat3(vec3(c1.x, 0.0, c1.y), vec3(0.0, 1.0, 0.0), vec3(c1.z, 0.0, c1.w));
@@ -89,7 +89,7 @@ float ltcIntegral(vec3 n, vec3 v, mat3 mInv, vec3 corners[4]) {
       color += radiance * (diffuse * (1.0 - rectF) * ltcIntegral(n, v, mat3(1.0), corners) + rectF * ltcIntegral(n, v, glossLobe, corners));
 #endif
 #ifdef CLEARCOAT
-      coat += radiance * coatF * ltcIntegral(surfaceNormal, v, coatLobe, corners);
+      coat += radiance * coatF * ltcIntegral(coatNormal, v, coatLobe, corners);
 #endif
 #ifdef SHEEN
       sheen += sheenShade(n, v, l, radiance * asPoint, sheenRoughness * sheenRoughness);

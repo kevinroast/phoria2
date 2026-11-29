@@ -516,8 +516,15 @@ normal and bump maps and `flatShading` still shape it.
 highlight - a cartoon. The shaded tone is the scene's ambient and hemisphere light, so add some for a
 lighter shade. Pair it with `outline` on the nodes (see Interaction) for inked edges.
 
-glTF models bring all of these from their `KHR_materials_*` extensions (factors; textures aren't read,
-but for glass's and iridescence's thickness).
+Each effect also takes maps that vary it across the surface: `transmissionMap` (red), `clearcoatMap` (red),
+`clearcoatRoughnessMap` (green), `clearcoatNormalMap`/`clearcoatNormalScale` (1; bumps in the coat alone),
+`sheenColorMap`, `sheenRoughnessMap` (alpha), `iridescenceMap` (red), `specularIntensityMap` (alpha),
+`specularColorMap`, `anisotropyMap` (red-green direction, blue strength) and `translucencyMap` (alpha)/`translucencyColorMap`.
+A map scales its factor, so its effect must be on (`clearcoat: 1` for a `clearcoatMap`); specular's maps need no factor.
+glTF models bring all of these, factors and textures, from their `KHR_materials_*` extensions. Maps that
+are the same texture (glTF packs a coat and its roughness, or a sheen's colour and roughness, in one image)
+share one texture unit. A draw has 16 units: a material with more maps than that leaves in a frame with
+shadows and glass is drawn without these effects' maps (their factors kept), with a warning.
 
 **Models without UVs** (scans, CAD exports) can still take maps: `triplanar: 40` projects them
 from the mesh's three axes instead of using UVs, repeating 40 times per unit of the mesh's own space.

@@ -455,6 +455,36 @@ describe('glass and clearcoat from glTF', () => {
     expect(warn.mock.calls.some(([w]) => names.some((n) => String(w).includes(n)))).toBe(false)
     warn.mockRestore()
   })
+
+  it("reads each extension's textures into their slots - colours as sRGB, the rest linear - and the coat's normal scale", async () => {
+    const json = sampleGLTF()
+    const t = { index: 0 }
+    json.extensionsUsed = [...(json.extensionsUsed ?? []), 'KHR_materials_transmission', 'KHR_materials_clearcoat', 'KHR_materials_sheen',
+      'KHR_materials_specular', 'KHR_materials_anisotropy', 'KHR_materials_iridescence', 'KHR_materials_diffuse_transmission']
+    json.materials[0].extensions = {
+      ...json.materials[0].extensions,
+      KHR_materials_transmission: { transmissionFactor: 1, transmissionTexture: t },
+      KHR_materials_clearcoat: { clearcoatFactor: 1, clearcoatTexture: t, clearcoatRoughnessTexture: t, clearcoatNormalTexture: { index: 0, scale: 0.5 } },
+      KHR_materials_sheen: { sheenColorFactor: [1, 1, 1], sheenColorTexture: t, sheenRoughnessTexture: t },
+      KHR_materials_specular: { specularTexture: t, specularColorTexture: t },
+      KHR_materials_anisotropy: { anisotropyStrength: 0.5, anisotropyTexture: t },
+      KHR_materials_iridescence: { iridescenceFactor: 1, iridescenceTexture: t },
+      KHR_materials_diffuse_transmission: { diffuseTransmissionFactor: 0.5, diffuseTransmissionTexture: t, diffuseTransmissionColorTexture: t },
+    }
+    const model = await parseGLTF(json, { baseUrl: 'https://example.com/models/', waitForTextures: false })
+    const { material: m } = /** @type {Mesh} */ (model.find('Triangle'))
+    const spaces = Object.fromEntries(['transmissionMap', 'clearcoatMap', 'clearcoatRoughnessMap', 'clearcoatNormalMap', 'sheenColorMap', 'sheenRoughnessMap',
+      'specularIntensityMap', 'specularColorMap', 'anisotropyMap', 'iridescenceMap', 'translucencyMap', 'translucencyColorMap']
+      .map((slot) => [slot, /** @type {any} */ (m)[slot]?.colorSpace]))
+    expect(spaces).toEqual({
+      transmissionMap: 'linear', clearcoatMap: 'linear', clearcoatRoughnessMap: 'linear', clearcoatNormalMap: 'linear',
+      sheenColorMap: 'srgb', sheenRoughnessMap: 'linear', specularIntensityMap: 'linear', specularColorMap: 'srgb',
+      anisotropyMap: 'linear', iridescenceMap: 'linear', translucencyMap: 'linear', translucencyColorMap: 'srgb',
+    })
+    expect(m.clearcoatNormalScale).toBe(0.5)
+    // the same image in the same space is one texture, as the file packs them
+    expect(m.clearcoatMap).toBe(m.clearcoatRoughnessMap)
+  })
 })
 
 describe('material variants (KHR_materials_variants)', () => {

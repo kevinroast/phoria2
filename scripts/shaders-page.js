@@ -55,6 +55,13 @@ const ENABLE = {
     brushed: { anisotropy: 0.6 }, translucent: { translucency: 0.5 }, toon: { toon: 4 }, flat: { flatShading: true }, double: { doubleSided: true },
     iridescent: { iridescence: 1 }, iridescenceThicknessMap: { iridescence: 1, iridescenceThicknessMap: tex() },
     thicknessMap: { transmission: 0.6, thickness: 0.5, thicknessMap: tex() },
+    // the extensions' maps, each with its effect on
+    transmissionMap: { transmission: 0.6, transmissionMap: tex() }, clearcoatMap: { clearcoat: 0.8, clearcoatMap: tex() },
+    clearcoatRoughnessMap: { clearcoat: 0.8, clearcoatRoughnessMap: tex() }, clearcoatNormalMap: { clearcoat: 0.8, clearcoatNormalMap: tex() },
+    sheenColorMap: { sheen: 0.6, sheenColorMap: tex() }, sheenRoughnessMap: { sheen: 0.6, sheenRoughnessMap: tex() },
+    iridescenceMap: { iridescence: 1, iridescenceMap: tex() }, specularIntensityMap: { specularIntensityMap: tex() },
+    specularColorMap: { specularColorMap: tex() }, anisotropyMap: { anisotropy: 0.6, anisotropyMap: tex() },
+    translucencyMap: { translucency: 0.5, translucencyMap: tex() }, translucencyColorMap: { translucency: 0.5, translucencyColorMap: tex() },
     triplanar: { triplanar: 2, normalMap: tex() }, vcolor: { vertexColors: true },
     additive: { blending: 'additive', transparent: true, opacity: 0.6 }, multiply: { blending: 'multiply', transparent: true, opacity: 0.6 },
   },

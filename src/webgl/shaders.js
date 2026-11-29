@@ -598,7 +598,7 @@ uniform vec2 uPunctualCone[NUM_PUNCTUAL];           // spot: cos(outer), cos(inn
 const LIGHT_CONTRIBUTION = /* glsl */ `
     color += shade(n, v, l, radiance, diffuse, f0, f90, a);
 #ifdef CLEARCOAT
-    coat += coatShade(surfaceNormal, v, l, radiance, coatA);
+    coat += coatShade(coatNormal, v, l, radiance, coatA);
 #endif
 #ifdef SHEEN
     sheen += sheenShade(n, v, l, radiance, sheenRoughness * sheenRoughness);
@@ -692,6 +692,20 @@ const RECT_LIGHTS = /* glsl */ `
 #pragma part rect-lights
 #endif`
 
+/**
+ * A map's sampler in the lit shader - or, when the material's map in that slot is the same texture as
+ * an earlier map's (glTF packs several in one image: roughness and metalness, a sheen's colour and its
+ * roughness), that map's sampler under this one's name: the renderer defines `DEFINE_FROM uOther`, and
+ * one texture unit does for both. A draw can use 16 units, and a heavily mapped material in a frame
+ * with shadows and glass would otherwise run out.
+ * @param {string} uniform @param {string} define
+ */
+const sampler = (uniform, define) => `#ifdef ${define}_FROM
+#define ${uniform} ${define}_FROM
+#else
+uniform sampler2D ${uniform};
+#endif`
+
 const MESH_FRAGMENT = /* glsl */ `
 precision highp float;
 precision highp sampler2DShadow;
@@ -714,7 +728,7 @@ uniform sampler2D uMap;
 uniform float uAlphaTest;
 #endif
 #ifdef EMISSIVE_MAP
-uniform sampler2D uEmissiveMap;
+${sampler('uEmissiveMap', 'EMISSIVE_MAP')}
 #endif
 //@hook uniforms
 
@@ -724,21 +738,21 @@ uniform vec3 uCameraPosition;
 uniform float uRoughness;
 uniform float uMetalness;
 #ifdef ROUGHNESS_MAP
-uniform sampler2D uRoughnessMap;
+${sampler('uRoughnessMap', 'ROUGHNESS_MAP')}
 #endif
 #ifdef METALNESS_MAP
-uniform sampler2D uMetalnessMap;
+${sampler('uMetalnessMap', 'METALNESS_MAP')}
 #endif
 #ifdef NORMAL_MAP
-uniform sampler2D uNormalMap;
+${sampler('uNormalMap', 'NORMAL_MAP')}
 uniform float uNormalScale;
 #endif
 #ifdef BUMP_MAP
-uniform sampler2D uBumpMap;
+${sampler('uBumpMap', 'BUMP_MAP')}
 uniform float uBumpScale;
 #endif
 #ifdef AO_MAP
-uniform sampler2D uAoMap;
+${sampler('uAoMap', 'AO_MAP')}
 uniform float uAoMapIntensity;
 #endif
 #ifdef SSAO
@@ -773,7 +787,7 @@ float screenOcclusion() {
 }
 #endif
 #ifdef LIGHT_MAP
-uniform sampler2D uLightMap;
+${sampler('uLightMap', 'LIGHT_MAP')}
 uniform float uLightMapIntensity;
 #endif
 uniform float uEnvStrength;  // this material's share of the environment's light and reflections
@@ -802,10 +816,51 @@ uniform float uClearcoatRoughness;
 uniform vec4 uIridescence;     // amount, the film's ior, its thinnest and thickest in nanometres
 #endif
 #ifdef IRIDESCENCE_THICKNESS_MAP
-uniform sampler2D uIridescenceThicknessMap;
+${sampler('uIridescenceThicknessMap', 'IRIDESCENCE_THICKNESS_MAP')}
 #endif
 #ifdef THICKNESS_MAP
-uniform sampler2D uThicknessMap;
+${sampler('uThicknessMap', 'THICKNESS_MAP')}
+#endif
+// the extensions' maps (glTF's KHR_materials_* textures): each scales or tints its effect across the surface
+#ifdef TRANSMISSION_MAP
+${sampler('uTransmissionMap', 'TRANSMISSION_MAP')}
+#endif
+#ifdef CLEARCOAT_MAP
+${sampler('uClearcoatMap', 'CLEARCOAT_MAP')}
+#endif
+#ifdef CLEARCOAT_ROUGHNESS_MAP
+${sampler('uClearcoatRoughnessMap', 'CLEARCOAT_ROUGHNESS_MAP')}
+#endif
+#ifdef CLEARCOAT_NORMAL_MAP
+${sampler('uClearcoatNormalMap', 'CLEARCOAT_NORMAL_MAP')}
+uniform float uClearcoatNormalScale;
+#endif
+#ifdef SHEEN_COLOR_MAP
+${sampler('uSheenColorMap', 'SHEEN_COLOR_MAP')}
+#endif
+#ifdef SHEEN_ROUGHNESS_MAP
+${sampler('uSheenRoughnessMap', 'SHEEN_ROUGHNESS_MAP')}
+#endif
+#ifdef IRIDESCENCE_MAP
+${sampler('uIridescenceMap', 'IRIDESCENCE_MAP')}
+#endif
+#ifdef SPECULAR_INTENSITY_MAP
+${sampler('uSpecularIntensityMap', 'SPECULAR_INTENSITY_MAP')}
+#endif
+#ifdef SPECULAR_COLOR_MAP
+${sampler('uSpecularColorMap', 'SPECULAR_COLOR_MAP')}
+#endif
+#if defined(SPECULAR_INTENSITY_MAP) || defined(SPECULAR_COLOR_MAP)
+uniform vec4 uSpecularParts;  // the reflectance from the ior and colour (unclamped), and the intensity: the maps' to scale
+#endif
+#ifdef ANISOTROPY_MAP
+${sampler('uAnisotropyMap', 'ANISOTROPY_MAP')}
+#endif
+#ifdef TRANSLUCENCY_MAP
+${sampler('uTranslucencyMap', 'TRANSLUCENCY_MAP')}
+#endif
+#ifdef TRANSLUCENCY_COLOR_MAP
+${sampler('uTranslucencyColorMap', 'TRANSLUCENCY_COLOR_MAP')}
 #endif
 uniform vec4 uSpecular;      // a non-metal's reflectance face on (from its ior), and at grazing angles
 #ifdef MATCAP
@@ -818,11 +873,13 @@ uniform float uToon;         // how many tones, 2 or more
 #ifdef SHEEN
 uniform vec3 uSheenColor;    // linear, sheen applied
 uniform float uSheenRoughness;
+vec3 sheenTint;              // this pixel's: uSheenColor times its map - set in main
 #endif
 #ifdef ANISOTROPY
 uniform float uAnisotropy;
 uniform vec2 uAnisotropyDirection; // cos, sin of the brushing's turn from the UVs' u
 in vec4 vTangent;
+vec2 brushTurn;              // this pixel's turn: uAnisotropyDirection, or its map's direction turned by it - set in main
 #endif
 #ifdef TRANSLUCENCY
 uniform vec4 uTranslucency;  // the light let through: linear colour with the amount applied, and the amount
@@ -1038,11 +1095,11 @@ vec3 brushDirection(vec3 n) {
   vec3 t = vTangent.xyz - n * dot(n, vTangent.xyz);
   float len = length(t);
   t = len > 1e-6 ? t / len : normalize(cross(abs(n.y) < 0.999 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0), n));
-  return t * uAnisotropyDirection.x + cross(n, t) * (vTangent.w < 0.0 ? -1.0 : 1.0) * uAnisotropyDirection.y;
+  return t * brushTurn.x + cross(n, t) * (vTangent.w < 0.0 ? -1.0 : 1.0) * brushTurn.y;
 }
 #endif
 
-#ifdef NORMAL_MAP
+#if defined(NORMAL_MAP) || defined(CLEARCOAT_NORMAL_MAP)
 // Tangent space from screen-space derivatives (Schüler's cotangent frame), so geometry needs no
 // tangents. UVs run down the image (glTF) while normal maps point +Y up it, hence -b.
 vec3 perturbNormal(vec3 n, vec3 m, vec2 uv) {
@@ -1252,6 +1309,18 @@ void main() {
   if (!gl_FrontFacing) n = -n;
 #endif
   vec3 surfaceNormal = n;
+#ifdef CLEARCOAT
+  // the coat's own normal: the surface's as modelled, under any normal map of the base - or the coat's map's
+  vec3 coatNormal = surfaceNormal;
+#ifdef CLEARCOAT_NORMAL_MAP
+  {
+    vec2 coatMapUv = uClearcoatNormalMapCoord;
+    vec3 cm = texture(uClearcoatNormalMap, coatMapUv).xyz * 2.0 - 1.0;
+    cm.xy *= uClearcoatNormalScale;
+    coatNormal = perturbNormal(surfaceNormal, cm, coatMapUv);
+  }
+#endif
+#endif
 #ifdef NORMAL_MAP
 #ifdef TRIPLANAR
   n = triplanarNormal(uNormalScale);
@@ -1282,15 +1351,84 @@ void main() {
 #ifdef METALNESS_MAP
   metalness *= uMetalnessMapTexel.b;
 #endif
+  // this pixel's share of each effect: its factor, times its map where it has one - what the lights
+  // and the light from all round below read
+#if defined(SPECULAR_INTENSITY_MAP) || defined(SPECULAR_COLOR_MAP)
+  vec4 surfaceSpecular = uSpecularParts;
+#ifdef SPECULAR_COLOR_MAP
+  surfaceSpecular.rgb *= uSpecularColorMapTexel.rgb;
+#endif
+#ifdef SPECULAR_INTENSITY_MAP
+  surfaceSpecular.a *= uSpecularIntensityMapTexel.a;
+#endif
+  surfaceSpecular.rgb = min(surfaceSpecular.rgb, vec3(1.0)) * surfaceSpecular.a;
+#else
+  vec4 surfaceSpecular = uSpecular;
+#endif
+#ifdef TRANSMISSION
+  float transmitted = uTransmission;
+#ifdef TRANSMISSION_MAP
+  transmitted *= uTransmissionMapTexel.r;
+#endif
+#endif
+#ifdef CLEARCOAT
+  float coatAmount = uClearcoat, coatRoughnessHere = uClearcoatRoughness;
+#ifdef CLEARCOAT_MAP
+  coatAmount *= uClearcoatMapTexel.r;
+#endif
+#ifdef CLEARCOAT_ROUGHNESS_MAP
+  coatRoughnessHere *= uClearcoatRoughnessMapTexel.g;
+#endif
+#endif
+#ifdef SHEEN
+  sheenTint = uSheenColor;
+  float sheenRoughnessHere = uSheenRoughness;
+#ifdef SHEEN_COLOR_MAP
+  sheenTint *= uSheenColorMapTexel.rgb;
+#endif
+#ifdef SHEEN_ROUGHNESS_MAP
+  sheenRoughnessHere *= uSheenRoughnessMapTexel.a;
+#endif
+#endif
+#ifdef IRIDESCENCE
+  float filmAmount = uIridescence.x;
+#ifdef IRIDESCENCE_MAP
+  filmAmount *= uIridescenceMapTexel.r;
+#endif
+#endif
+#ifdef ANISOTROPY
+  float brushStrength = uAnisotropy;
+  brushTurn = uAnisotropyDirection;
+#ifdef ANISOTROPY_MAP
+  {
+    // the map's direction along the UVs (0-1 for -1-1), turned by the material's rotation; its strength in blue
+    vec3 brush = uAnisotropyMapTexel.rgb;
+    vec2 d = brush.rg * 2.0 - 1.0;
+    float len = length(d);
+    d = len > 1e-4 ? d / len : vec2(1.0, 0.0);
+    brushTurn = vec2(uAnisotropyDirection.x * d.x - uAnisotropyDirection.y * d.y, uAnisotropyDirection.y * d.x + uAnisotropyDirection.x * d.y);
+    brushStrength *= brush.b;
+  }
+#endif
+#endif
+#ifdef TRANSLUCENCY
+  vec4 throughTint = uTranslucency;
+#ifdef TRANSLUCENCY_COLOR_MAP
+  throughTint.rgb *= uTranslucencyColorMapTexel.rgb;
+#endif
+#ifdef TRANSLUCENCY_MAP
+  throughTint *= uTranslucencyMapTexel.a;
+#endif
+#endif
   roughness = clamp(roughness, 0.04, 1.0);
   float a = roughness * roughness;
   vec3 diffuse = base.rgb * (1.0 - metalness);
-  vec3 f0 = mix(uSpecular.rgb, base.rgb, metalness);
-  float f90 = mix(uSpecular.a, 1.0, metalness);
+  vec3 f0 = mix(surfaceSpecular.rgb, base.rgb, metalness);
+  float f90 = mix(surfaceSpecular.a, 1.0, metalness);
 #ifdef TOON
   // a cartoon's metal is its colour too, with a highlight of that colour
   diffuse = base.rgb;
-  toonHighlight = mix(vec3(uSpecular.a), base.rgb, metalness) * (1.0 - roughness);
+  toonHighlight = mix(vec3(surfaceSpecular.a), base.rgb, metalness) * (1.0 - roughness);
 #endif
 #ifdef IRIDESCENCE
   {
@@ -1303,33 +1441,33 @@ void main() {
     float thickness = uIridescence.w;
 #endif
     vec3 film = filmFresnel(uIridescence.y, filmNoV, thickness, f0);
-    f0 = mix(f0, filmF0(film, f90, filmNoV), uIridescence.x);
+    f0 = mix(f0, filmF0(film, f90, filmNoV), filmAmount);
   }
 #endif
 #ifdef TRANSMISSION
   // glass: what passes through isn't scattered back, so less diffuse colour - and the reflections
   // stay whole, however clear it is
-  diffuse *= 1.0 - uTransmission;
+  diffuse *= 1.0 - transmitted;
 #endif
 #ifdef CLEARCOAT
-  float coatRoughness = clamp(uClearcoatRoughness, 0.04, 1.0);
+  float coatRoughness = clamp(coatRoughnessHere, 0.04, 1.0);
   float coatA = coatRoughness * coatRoughness;
   vec3 coat = vec3(0.0);
 #endif
 #ifdef SHEEN
-  float sheenRoughness = clamp(uSheenRoughness, 0.07, 1.0);
+  float sheenRoughness = clamp(sheenRoughnessHere, 0.07, 1.0);
   vec3 sheen = vec3(0.0);
 #endif
 #ifdef ANISOTROPY
   brushT = brushDirection(n);
   brushB = cross(n, brushT);
-  brushAT = mix(a, 1.0, uAnisotropy * uAnisotropy);
+  brushAT = mix(a, 1.0, brushStrength * brushStrength);
   brushAB = max(a, 0.001);
 #endif
 #ifdef TRANSLUCENCY
   // thin surfaces: what isn't scattered back comes through, lit from the far side
-  vec3 through = diffuse * uTranslucency.rgb;
-  diffuse *= 1.0 - uTranslucency.a;
+  vec3 through = diffuse * throughTint.rgb;
+  diffuse *= 1.0 - throughTint.a;
 #endif
 
   vec3 color = vec3(0.0);
@@ -1345,12 +1483,12 @@ ${RECT_LIGHTS}
   // the light from all round reflected more than once, and - as a direct light's (1 - F) - what the
   // dielectric layer reflects, taken off what reaches the diffuse under it
   vec3 scattered = multiScatter(brdf, dfg, f0);
-  vec3 coated = uSpecular.rgb * dfg.x + uSpecular.a * dfg.y;
-  coated += multiScatter(coated, dfg, uSpecular.rgb);
+  vec3 coated = surfaceSpecular.rgb * dfg.x + surfaceSpecular.a * dfg.y;
+  coated += multiScatter(coated, dfg, surfaceSpecular.rgb);
 #ifdef ANISOTROPY
   // reflections drawn out along the brushing: off a normal bent across it (KHR_materials_anisotropy)
   vec3 brushNormal = cross(cross(brushB, v), brushB);
-  float bend = 1.0 - uAnisotropy * (1.0 - roughness);
+  float bend = 1.0 - brushStrength * (1.0 - roughness);
   bend *= bend;
   vec3 r = reflect(-v, normalize(mix(brushNormal, n, bend * bend)));
 #else
@@ -1379,19 +1517,19 @@ ${RECT_LIGHTS}
   color += indirect + emissive;
 #ifdef SHEEN
   // over the base, which loses a little of its light to it
-  sheen += irradiance * uSheenColor * sheenEnvironment(NoV, sheenRoughness);
-  color = color * (1.0 - 0.157 * max(uSheenColor.r, max(uSheenColor.g, uSheenColor.b))) + sheen;
+  sheen += irradiance * sheenTint * sheenEnvironment(NoV, sheenRoughness);
+  color = color * (1.0 - 0.157 * max(sheenTint.r, max(sheenTint.g, sheenTint.b))) + sheen;
 #endif
 #ifdef CLEARCOAT
   // the coat's reflection, over the base - which loses the light the coat reflects away
-  float coatNoV = clamp(abs(dot(surfaceNormal, v)), 1e-4, 1.0);
-  coat += reflected(reflect(-v, surfaceNormal), surfaceNormal, coatRoughness, irradiance) * envBRDF(vec3(0.04), 1.0, coatRoughness, coatNoV);
-  color = color * (1.0 - uClearcoat * F_Schlick(coatNoV, vec3(0.04), 1.0).x) + coat * uClearcoat;
+  float coatNoV = clamp(abs(dot(coatNormal, v)), 1e-4, 1.0);
+  coat += reflected(reflect(-v, coatNormal), coatNormal, coatRoughness, irradiance) * envBRDF(vec3(0.04), 1.0, coatRoughness, coatNoV);
+  color = color * (1.0 - coatAmount * F_Schlick(coatNoV, vec3(0.04), 1.0).x) + coat * coatAmount;
 #endif
 #ifdef TRANSMISSION
   // most of what is behind glass shows through face on; towards its edges, where it reflects nearly
   // everything (Fresnel), less and less
-  coverage *= mix(1.0, clamp(max(brdf.r, max(brdf.g, brdf.b)), 0.0, 1.0), uTransmission);
+  coverage *= mix(1.0, clamp(max(brdf.r, max(brdf.g, brdf.b)), 0.0, 1.0), transmitted);
 #endif
 #ifdef REFRACTION
   behind = behindGlass(n, v, roughness);

@@ -93,6 +93,32 @@ describe('a program\'s uniforms', () => {
     scene.add(new Mesh({ geometry: box(1), material: { shader: { fragment: 'base.rgb *= 1.0;', uniforms } } }))
     renderer.render(scene, camera())
     expect(warn.mock.calls.map((c) => c[0]).join('\n')).toContain('give its hooks fewer texture uniforms')
+    warn.mockRestore()
+  })
+
+  it("draws a material with more maps than a draw's units without its extensions' maps, said once - and maps of one texture take one unit", () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const { gl } = fakeGL()
+    const renderer = new WebGLRenderer({ canvas: fakeCanvas(gl) })
+    renderer.setSize(10, 10)
+    const slots = ['map', 'roughnessMap', 'metalnessMap', 'normalMap', 'bumpMap', 'aoMap', 'emissiveMap', 'lightMap', 'iridescenceThicknessMap',
+      'thicknessMap', 'transmissionMap', 'clearcoatMap', 'clearcoatRoughnessMap', 'clearcoatNormalMap', 'sheenColorMap', 'sheenRoughnessMap',
+      'iridescenceMap', 'specularIntensityMap', 'specularColorMap', 'anisotropyMap', 'translucencyMap', 'translucencyColorMap']
+    const effects = { transmission: 0.5, clearcoat: 1, sheen: 1, iridescence: 1, anisotropy: 0.5, translucency: 0.5 }
+    const heavy = new Mesh({ geometry: box(1), material: { name: 'heavy', ...effects, ...Object.fromEntries(slots.map((s) => [s, pixels()])) } })
+    const scene = new Scene()
+    scene.add(heavy)
+    expect(() => { renderer.render(scene, camera()); renderer.render(scene, camera()) }).not.toThrow()
+    const said = warn.mock.calls.map((c) => String(c[0])).filter((w) => w.includes("material 'heavy' samples more textures"))
+    expect(said).toHaveLength(1)
+    expect(said[0]).toContain('drawn without transmissionMap, clearcoatMap')
+    // every slot the one texture: one unit, no warning
+    warn.mockClear()
+    const one = pixels()
+    heavy.material = { name: 'packed', ...effects, ...Object.fromEntries(slots.map((s) => [s, one])) }
+    renderer.render(scene, camera())
+    expect(warn.mock.calls.filter((c) => String(c[0]).includes('samples more textures'))).toEqual([])
+    warn.mockRestore()
   })
 })
 

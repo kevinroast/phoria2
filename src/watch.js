@@ -215,6 +215,7 @@ export class ChangeWatch {
     this.#pushAll(m.attenuationColor)
     this.#push(m.clearcoat)
     this.#push(m.clearcoatRoughness)
+    this.#push(m.clearcoatNormalScale)
     this.#push(m.sheen)
     this.#pushAll(m.sheenColor)
     this.#push(m.sheenRoughness)
