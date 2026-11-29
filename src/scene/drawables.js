@@ -8,7 +8,7 @@ import { checkNumber, checkOneOf, describe, fail, warnOnce } from '../validate.j
 import { resolveGeometry, resolveMaterial } from '../resolve.js'
 import { NODE_OPTIONS, Node } from './Node.js'
 import { isInstanced } from './kinds.js'
-import { deformedBounds, isDeformed, posedPositions } from './deform.js'
+import { isDeformed, localBounds, posedPositions } from './deform.js'
 
 /** @import { Geometry } from '../geometry/Geometry.js' */
 /** @import { Material, MaterialOptions } from '../material/Material.js' */
@@ -225,7 +225,7 @@ export class Drawable extends Node {
     if (!this.geometry.vertexCount) return box
     // into a scratch box, not a clone: asked for every shadow caster every frame. A skinned or
     // morphed mesh's, as it is posed now
-    const own = (isDeformed(this) ? deformedBounds(/** @type {any} */ (this), OWN) : OWN.copy(this.geometry.bounds)).applyMatrix4(this.worldMatrix)
+    const own = OWN.copy(localBounds(this, OWN)).applyMatrix4(this.worldMatrix)
     return box.union(padForHooks(own, this.material))
   }
 
@@ -547,7 +547,7 @@ export class InstancedMesh extends Mesh {
     if (!this.count || !this.geometry.vertexCount) return
     // as the copies are posed now: morphed (EXT_mesh_gpu_instancing with morph targets), as far as
     // their weights reach
-    const local = isDeformed(this) ? deformedBounds(/** @type {any} */ (this), INSTANCE_LOCAL) : this.geometry.bounds
+    const local = localBounds(this, INSTANCE_LOCAL)
     // each instance's box from the geometry's centre and half size: the centre moves with the
     // matrix, and the half size grows by the matrix's absolute values - no allocation per instance
     const cx = (local.min[0] + local.max[0]) / 2, cy = (local.min[1] + local.max[1]) / 2, cz = (local.min[2] + local.max[2]) / 2

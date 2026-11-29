@@ -173,6 +173,38 @@ describe('skinned glTF meshes', () => {
     renderer.render(scene, camera)
     expect(uploads).toBeGreaterThan(before)
   })
+
+  it('work their joints out once while nothing moves - and again when a joint or the mesh does', async () => {
+    const model = await parseGLTF(skinnedBar(), { waitForTextures: false })
+    const bar = /** @type {Mesh} */ (model.find('Bar')), skin = /** @type {any} */ (bar.skin)
+    model.updateWorld()
+    const first = Float32Array.from(skin.update(bar.worldMatrix)), version = skin.version
+    skin.update(bar.worldMatrix)
+    expect(skin.version).toBe(version)
+    // a joint bends: worked out again, not the remembered matrices
+    model.find('Tip')?.quaternion.set(...turn(90))
+    model.updateWorld()
+    expect(Array.from(skin.update(bar.worldMatrix))).not.toEqual(Array.from(first))
+    expect(skin.version).toBe(version + 1)
+    // the mesh moves away from its joints: they are relative to it, so worked out again too
+    bar.position.set(3, 0, 0)
+    model.updateWorld()
+    const moved = Array.from(skin.update(bar.worldMatrix))
+    expect(moved[12]).toBeCloseTo(-3)
+  })
+
+  it('are bounded quickly for what asks every frame, round their exact pose', async () => {
+    const model = await parseGLTF(skinnedBar(), { waitForTextures: false })
+    model.play('Bend')
+    const scene = new Scene()
+    scene.add(model)
+    scene.update(0.5, 0.5)
+    const exact = model.bounds, quick = model.quickBounds()
+    for (let k = 0; k < 3; k++) {
+      expect(quick.min[k]).toBeLessThanOrEqual(exact.min[k] + 1e-6)
+      expect(quick.max[k]).toBeGreaterThanOrEqual(exact.max[k] - 1e-6)
+    }
+  })
 })
 
 describe('glTF morph targets', () => {
@@ -367,6 +399,10 @@ describe('switching animation clips', () => {
 
     // no options: starts it and leaves the others playing, as play() always has
     model.play('Here')
+    expect([here.playing, there.playing]).toEqual([true, true])
+    // and options without a fade: the same - only a fade switches
+    here.stop()
+    model.play('Here', {})
     expect([here.playing, there.playing]).toEqual([true, true])
     expect(() => model.play('Here', /** @type {any} */ ({ crossFade: 1 }))).toThrow("use 'fade'")
   })

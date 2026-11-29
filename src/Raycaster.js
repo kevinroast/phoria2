@@ -5,7 +5,7 @@ import { Vec3 } from './value/Vec3.js'
 import { clipOwner, worldPlane } from './clip.js'
 import { BVH_MIN_TRIANGLES, bvhOf, walk } from './geometry/bvh.js'
 import { isInstanced } from './scene/kinds.js'
-import { deformedBounds, isDeformed, posedPositions } from './scene/deform.js'
+import { isDeformed, localBounds, posedPositions } from './scene/deform.js'
 import { Box3 } from './value/Box3.js'
 
 /** @import { Camera } from './scene/cameras.js' */
@@ -147,7 +147,7 @@ export class Raycaster {
       const n = /** @type {any} */ (item.node)
       if (n.drawMode !== 'triangles' || !n.geometry.vertexCount) continue
       // as it is posed now: a skinned character walked off its bind pose still hides what is behind it
-      const box = isDeformed(n) ? deformedBounds(n, POSED_BOX) : n.geometry.bounds, [cx, cy, cz] = box.getCenter(), radius = box.getRadius()
+      const box = localBounds(n, POSED_BOX), [cx, cy, cz] = box.getCenter(), radius = box.getRadius()
       const cut = item.clip ? { plane: item.clip.plane, cap: !!item.clip.cap } : null
       const world = Float32Array.from(item.worldMatrix)
       const matrices = item.instances ? item.instances.instanceMatrices : null
@@ -265,7 +265,7 @@ export class Raycaster {
     // a skinned or morphed mesh is hit where it is posed now, not as it was modelled
     const deformed = isDeformed(mesh)
     // cheap rejection first
-    const box = deformed ? deformedBounds(/** @type {any} */ (mesh), POSED_BOX) : g.bounds
+    const box = localBounds(mesh, POSED_BOX)
     const center = box.getCenter().applyMatrix4(world)
     const scale = Math.max(Math.hypot(world[0], world[1], world[2]), Math.hypot(world[4], world[5], world[6]), Math.hypot(world[8], world[9], world[10]))
     if (this.ray.intersectSphere(center, box.getRadius() * scale) === null) return

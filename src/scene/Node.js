@@ -563,6 +563,18 @@ export class Node {
     for (const child of this.#children) child.eachShownTo(camera, fn)
   }
 
+  /**
+   * @internal This node and its descendants' world box, quick: a skinned or morphed mesh's a little loose
+   * (bounds is exact). For what asks every frame - a handle round what it moves, a title over a model.
+   * @returns {Box3}
+   */
+  quickBounds() {
+    this.updateWorld()
+    const box = new Box3()
+    this.traverse((n) => n.expandBounds(box))
+    return box
+  }
+
   /** @internal Grow a world space box by this node's own geometry (none for a plain node). @param {Box3} box */
   expandBounds(box) {
     return box

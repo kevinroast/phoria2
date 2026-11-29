@@ -6,19 +6,25 @@
 import * as quat from '../math/quat.js'
 import * as mat4 from '../math/mat4.js'
 import { Group } from '../scene/Node.js'
-import { Drawable, InstancedMesh, Mesh, Points, Lines } from '../scene/drawables.js'
+import { InstancedMesh, Mesh, Points, Lines } from '../scene/drawables.js'
 import { PerspectiveCamera, OrthographicCamera } from '../scene/cameras.js'
 import { DirectionalLight, PointLight, SpotLight } from '../scene/lights.js'
 import { Geometry } from '../geometry/Geometry.js'
 import { toSRGB } from '../value/Color.js'
 import { Material } from '../material/Material.js'
 import { Texture } from '../material/Texture.js'
-import { PhoriaError, checkNumber, checkOptions, describe, warnOnce } from '../validate.js'
+import { PhoriaError, warnOnce } from '../validate.js'
 import { useDecoders } from '../decoders.js'
-import { Animation, copyAnimations, mix, restPose } from './Animation.js'
+import { Animation, restPose } from './Animation.js'
+import { Model, REST_POSES, VARIANT_PARTS } from './Model.js'
+import { materialFrom } from './materials.js'
 import { Skin } from '../scene/deform.js'
 
+export { Model }
+
 /** @import { Node } from '../scene/Node.js' */
+/** @import { VariantPart } from './Model.js' */
+/** @import { Drawable } from '../scene/drawables.js' */
 /** @import { Camera } from '../scene/cameras.js' */
 /** @import { Track } from './Animation.js' */
 /** @import { DecoderPaths } from '../decoders.js' */
@@ -49,16 +55,6 @@ const NORMALIZE = { 5120: 127, 5121: 255, 5122: 32767, 5123: 65535, 5125: 1 }
 const WRAP = { 33071: 'clamp', 33648: 'mirror', 10497: 'repeat' }
 
 /**
- * The parts a model's material variants change: each drawable, the material it was made with, and
- * its material in each variant that names it (by the variant's index).
- * @typedef {{ node: Drawable, base: Material, materials: Map<number, Material> }} VariantPart
- */
-/** @type {WeakMap<Model, VariantPart[]>} */
-const VARIANT_PARTS = new WeakMap()
-/** A model's rest pose: each animated property as loaded, for mixing (Animation.js restPose). @type {WeakMap<Model, Map<object, Float32Array>>} */
-const REST_POSES = new WeakMap()
-
-/**
  * A buffer or buffer view's meshopt compression, by either extension's name.
  * @param {Record<string, any>} def @returns {Record<string, any> | undefined}
  */
@@ -76,164 +72,6 @@ function toFloats(values, accessor) {
     for (let i = 0; i < out.length; i++) out[i] = signed ? Math.max(out[i] * scale, -1) : out[i] * scale
   }
   return out
-}
-
-/** A loaded glTF scene: a Group, plus the file's animations, cameras and material variants. */
-export class Model extends Group {
-  static type = 'model'
-  /** @type {Animation[]} */ animations = []
-  /** @type {Camera[]} */ cameras = []
-  /**
-   * The names of the file's material variants (KHR_materials_variants) - its colourways, a
-   * configurator's choices: ['Red leather', 'Blue suede']. Empty when it has none.
-   * @type {string[]}
-   */
-  variants = []
-  /** @type {string | null} */ #variant = null
-
-  /**
-   * The material variant shown, by name - null (the default) for the materials the model was made
-   * with. Setting it swaps the materials of every part the variant names, at once; their textures
-   * loaded with the model.
-   *
-   *     model.variants          // ['Midnight', 'Beach', 'Street']
-   *     model.variant = 'Beach'
-   *
-   * @returns {string | null}
-   */
-  get variant() {
-    return this.#variant
-  }
-
-  set variant(name) {
-    const index = name === null || name === undefined ? -1 : this.variants.indexOf(name)
-    if (index < 0 && name !== null && name !== undefined) {
-      const names = this.variants.map((v) => `'${v}'`).join(', ')
-      warnOnce(this, `no material variant ${describe(name)} - this model has ${names || 'none'}`)
-      return
-    }
-    for (const part of VARIANT_PARTS.get(this) ?? []) part.node.material = part.materials.get(index) ?? part.base
-    this.#variant = index < 0 ? null : /** @type {string} */ (name)
-  }
-
-  /**
-   * Every mesh, point set and line set in the model - to change them together:
-   * `for (const m of model.meshes) m.castShadow = true`.
-   * @returns {Drawable[]}
-   */
-  get meshes() {
-    return /** @type {Drawable[]} */ (this.findAll((n) => n instanceof Drawable))
-  }
-
-  /**
-   * Play an animation by name or index (the first when not given). On its own it starts that clip
-   * and leaves any others playing - clips that move different parts run together. With
-   * `{ fade }` it switches to it: the clips playing ease out over that many seconds as this one eases
-   * in, then stop - a character going from a walk to a run without a jump. `{ fade: 0 }` cuts at once.
-   *
-   *     model.play('Walk')
-   *     model.play('Run', { fade: 0.3 })
-   *
-   * @param {string | number} [which]
-   * @param {{ fade?: number }} [options]
-   * @returns {Animation | null}
-   */
-  play(which = 0, options) {
-    const a = typeof which === 'number' ? this.animations[which] : this.animations.find((x) => x.name === which)
-    if (!a) {
-      const names = this.animations.map((x) => `'${x.name}'`).join(', ')
-      warnOnce(this, `no animation ${typeof which === 'number' ? which : `'${which}'`} - this model has ${names || 'none'}`)
-      return null
-    }
-    if (options === undefined) return a.play()
-    checkOptions('Model.play', options, ['fade'], { crossFade: "use 'fade'", duration: "use 'fade'", blend: "use 'fade'" })
-    const fade = options.fade === undefined ? 0 : Math.max(0, checkNumber('Model.play', 'fade', options.fade))
-    for (const other of this.animations) if (other !== a && other.playing) other.fadeTo(0, fade, true)
-    // from nothing when it wasn't playing; from where it is when it was fading out
-    if (!a.playing) a.weight = fade > 0 ? 0 : 1
-    a.fadeTo(1, fade)
-    return a.play()
-  }
-
-  /**
-   * A copy, with its own animations, skins, blend shapes and variants, each moving the copy's parts -
-   * two of a character, each playing its own clip. Geometry, materials and textures are shared, as
-   * a clone's are. Without `deep`, the group alone: none of those.
-   * @param {{ deep?: boolean }} [options]
-   * @returns {this}
-   */
-  clone({ deep = true } = {}) {
-    const copy = super.clone({ deep })
-    if (!deep) return copy
-    // each node and its copy: clone() copies the children in order
-    /** @type {Map<Node, Node>} */
-    const nodes = new Map()
-    /** @param {Node} a @param {Node} b */
-    const pair = (a, b) => {
-      nodes.set(a, b)
-      a.children.forEach((child, i) => pair(child, b.children[i]))
-    }
-    pair(this, copy)
-    const nodeOf = (/** @type {Node} */ n) => nodes.get(n) ?? n
-    // the blend shapes' weights, one array per glTF mesh shared by its parts - and so its copy
-    /** @type {Map<Float32Array, Float32Array>} */
-    const weights = new Map()
-    const weightsOf = (/** @type {Float32Array} */ w) => {
-      let c = weights.get(w)
-      if (!c) weights.set(w, c = Float32Array.from(w))
-      return c
-    }
-    // the skins: one each, on the copy's joints
-    /** @type {Map<Skin, Skin>} */
-    const skins = new Map()
-    for (const [node, twin] of nodes) {
-      const from = /** @type {any} */ (node), to = /** @type {any} */ (twin)
-      if (from.skin) {
-        let skin = skins.get(from.skin)
-        if (!skin) skins.set(from.skin, skin = new Skin(from.skin.joints.map(nodeOf), from.skin.inverseBind))
-        to.skin = skin
-      }
-      if (from.morphWeights) {
-        to.morphWeights = weightsOf(from.morphWeights)
-        to.morphNames = from.morphNames
-      }
-    }
-    copy.cameras = /** @type {Camera[]} */ (this.cameras.map(nodeOf))
-    copy.variants = [...this.variants]
-    copy.#variant = this.#variant
-    VARIANT_PARTS.set(copy, (VARIANT_PARTS.get(this) ?? []).map((p) => ({ ...p, node: /** @type {Drawable} */ (nodeOf(p.node)) })))
-    const rest = REST_POSES.get(this)
-    if (rest) {
-      const moved = copyAnimations(this.animations, rest, nodeOf, weightsOf)
-      copy.animations = moved.animations
-      REST_POSES.set(copy, moved.rest)
-    }
-    return copy
-  }
-
-  /** @internal Its clips step and pose it, before its own update handlers run. @param {number} dt @param {number} t */
-  runHandlers(dt, t) {
-    const rest = REST_POSES.get(this)
-    if (rest && this.animations.length) {
-      for (const a of this.animations) a.step(dt)
-      mix(this.animations, rest)
-    }
-    super.runHandlers(dt, t)
-  }
-
-  /** @internal @returns {boolean} */
-  get hasHandlers() {
-    return (this.animations.length > 0 && REST_POSES.has(this)) || super.hasHandlers
-  }
-
-  /**
-   * A plain group of its parts, so create() can build it back without phoria2/gltf - with their
-   * vertex data, but not the animations, or textures embedded in a .glb (they have no url).
-   * @returns {Record<string, any>}
-   */
-  toJSON() {
-    return { ...super.toJSON(), type: 'group' }
-  }
 }
 
 /**
@@ -683,118 +521,8 @@ class Builder {
 
   /** @param {number} index @returns {Material} */
   #material(index) {
-    const cached = this.#materials.get(index)
-    if (cached) return cached
-    const m = this.json.materials[index]
-    const pbr = m.pbrMetallicRoughness ?? {}
-    const material = new Material({ name: m.name ?? `material ${index}` })
-    const base = pbr.baseColorFactor ?? [1, 1, 1, 1]
-    material.color.setLinear(base[0], base[1], base[2])
-    material.metalness = pbr.metallicFactor ?? 1
-    material.roughness = pbr.roughnessFactor ?? 1
-    if (pbr.baseColorTexture) material.map = this.#texture(pbr.baseColorTexture, 'srgb')
-    if (pbr.metallicRoughnessTexture) {
-      // one texture: roughness in green, metalness in blue - exactly what the two slots read
-      material.roughnessMap = material.metalnessMap = this.#texture(pbr.metallicRoughnessTexture, 'linear')
-    }
-    if (m.normalTexture) {
-      material.normalMap = this.#texture(m.normalTexture, 'linear')
-      material.normalScale = m.normalTexture.scale ?? 1
-    }
-    if (m.occlusionTexture) {
-      material.aoMap = this.#texture(m.occlusionTexture, 'linear')
-      material.aoMapIntensity = Math.min(Math.max(m.occlusionTexture.strength ?? 1, 0), 1)
-    }
-    if (m.emissiveFactor) material.emissive.setLinear(m.emissiveFactor[0], m.emissiveFactor[1], m.emissiveFactor[2])
-    if (m.emissiveTexture) {
-      material.emissiveMap = this.#texture(m.emissiveTexture, 'srgb')
-      if (!m.emissiveFactor) material.emissive.setLinear(1, 1, 1)
-    }
-    material.emissiveIntensity = m.extensions?.KHR_materials_emissive_strength?.emissiveStrength ?? 1
-    if (m.extensions?.KHR_materials_unlit) material.unlit = true
-    // glass and its body, clear coat, cloth, reflectance, brushed metal and translucency: their
-    // factors, and their textures - each into the slot that reads the same channel, colours as sRGB
-    const clamp = (/** @type {number} */ v) => Math.min(Math.max(v, 0), 1)
-    const x = m.extensions ?? {}
-    /** An extension's texture, when it has one. @param {Record<string, any> | undefined} info @param {'srgb' | 'linear'} space */
-    const map = (info, space) => (info ? this.#texture(info, space) : null)
-    const transmission = x.KHR_materials_transmission, coat = x.KHR_materials_clearcoat, sheen = x.KHR_materials_sheen
-    if (transmission) {
-      material.transmission = clamp(transmission.transmissionFactor ?? 0)
-      material.transmissionMap = map(transmission.transmissionTexture, 'linear')
-    }
-    const volume = x.KHR_materials_volume
-    if (volume) {
-      // its thickness in the mesh's own units, as phoria2's is, scaled across it by its map's green
-      material.thickness = Math.max(0, volume.thicknessFactor ?? 0)
-      if (volume.thicknessTexture) material.thicknessMap = this.#texture(volume.thicknessTexture, 'linear')
-      const c = volume.attenuationColor ?? [1, 1, 1]
-      material.attenuationColor.setLinear(c[0], c[1], c[2])
-      if (volume.attenuationDistance > 0) material.attenuationDistance = volume.attenuationDistance
-    }
-    // its colours split, by the same measure phoria2 takes (20 over the Abbe number)
-    if (x.KHR_materials_dispersion) material.dispersion = Math.max(0, x.KHR_materials_dispersion.dispersion ?? 0)
-    if (coat) {
-      material.clearcoat = clamp(coat.clearcoatFactor ?? 0)
-      material.clearcoatRoughness = clamp(coat.clearcoatRoughnessFactor ?? 0)
-      material.clearcoatMap = map(coat.clearcoatTexture, 'linear')
-      material.clearcoatRoughnessMap = map(coat.clearcoatRoughnessTexture, 'linear')
-      material.clearcoatNormalMap = map(coat.clearcoatNormalTexture, 'linear')
-      if (coat.clearcoatNormalTexture) material.clearcoatNormalScale = coat.clearcoatNormalTexture.scale ?? 1
-    }
-    if (sheen) {
-      const c = sheen.sheenColorFactor ?? [0, 0, 0]
-      // glTF's sheen is its colour alone: black is none
-      if (Math.max(c[0], c[1], c[2]) > 0) {
-        material.sheen = 1
-        material.sheenColor.setLinear(c[0], c[1], c[2])
-      }
-      material.sheenRoughness = clamp(sheen.sheenRoughnessFactor ?? 0)
-      material.sheenColorMap = map(sheen.sheenColorTexture, 'srgb')
-      material.sheenRoughnessMap = map(sheen.sheenRoughnessTexture, 'linear')
-    }
-    if (x.KHR_materials_ior?.ior >= 1) material.ior = x.KHR_materials_ior.ior
-    const specular = x.KHR_materials_specular
-    if (specular) {
-      material.specularIntensity = clamp(specular.specularFactor ?? 1)
-      const c = specular.specularColorFactor ?? [1, 1, 1]
-      material.specularColor.setLinear(c[0], c[1], c[2])
-      material.specularIntensityMap = map(specular.specularTexture, 'linear')
-      material.specularColorMap = map(specular.specularColorTexture, 'srgb')
-    }
-    const brushed = x.KHR_materials_anisotropy
-    if (brushed) {
-      material.anisotropy = clamp(brushed.anisotropyStrength ?? 0)
-      material.anisotropyRotation = brushed.anisotropyRotation ?? 0
-      material.anisotropyMap = map(brushed.anisotropyTexture, 'linear')
-    }
-    const film = x.KHR_materials_iridescence
-    if (film) {
-      material.iridescence = clamp(film.iridescenceFactor ?? 0)
-      if (film.iridescenceIor >= 1) material.iridescenceIor = film.iridescenceIor
-      material.iridescenceThicknessMin = Math.max(0, film.iridescenceThicknessMinimum ?? 100)
-      material.iridescenceThickness = Math.max(0, film.iridescenceThicknessMaximum ?? 400)
-      // the film's thickness, which makes its bands
-      if (film.iridescenceThicknessTexture) material.iridescenceThicknessMap = this.#texture(film.iridescenceThicknessTexture, 'linear')
-      material.iridescenceMap = map(film.iridescenceTexture, 'linear')
-    }
-    const translucent = x.KHR_materials_diffuse_transmission
-    if (translucent) {
-      material.translucency = clamp(translucent.diffuseTransmissionFactor ?? 0)
-      const c = translucent.diffuseTransmissionColorFactor ?? [1, 1, 1]
-      material.translucencyColor.setLinear(c[0], c[1], c[2])
-      material.translucencyMap = map(translucent.diffuseTransmissionTexture, 'linear')
-      material.translucencyColorMap = map(translucent.diffuseTransmissionColorTexture, 'srgb')
-    }
-    if (m.alphaMode === 'BLEND') {
-      material.opacity = base[3]
-      material.transparent = true
-      material.depthWrite = false
-    } else if (m.alphaMode === 'MASK') {
-      material.alphaTest = m.alphaCutoff ?? 0.5
-    }
-    material.doubleSided = !!m.doubleSided
-    this.#materials.set(index, material)
+    let material = this.#materials.get(index)
+    if (!material) this.#materials.set(index, material = materialFrom(this.json.materials[index], index, (info, space) => this.#texture(info, space)))
     return material
   }
 

@@ -1052,7 +1052,8 @@ export class View {
    * @returns {{ left: number, top: number, right: number, bottom: number, width: number, height: number } | null}
    */
   screenBounds(target = this.scene) {
-    const points = target instanceof Box3 ? corners(target) : drawnPoints(target, this.camera)
+    // asked every frame to place things over a model: the quick bounds of a posed mesh, not its vertices
+    const points = target instanceof Box3 ? corners(target) : drawnPoints(target, this.camera, false)
     if (!points.length) return null
     let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity
     for (const point of points) {
@@ -1782,9 +1783,11 @@ const FIT_DETAIL = 4000
  * the empty space between things doesn't count as filled - and closer still, the corners of each
  * instance and the vertices of lines and points, so a cloud of them isn't fitted by the corners of
  * the cube round it.
- * @param {Node} node @param {Camera} camera @returns {number[][]}
+ * @param {Node} node @param {Camera} camera
+ * @param {boolean} [exact] a skinned or morphed mesh by its posed vertices (framing), or its quick box (every frame)
+ * @returns {number[][]}
  */
-function drawnPoints(node, camera) {
+function drawnPoints(node, camera, exact = true) {
   node.updateWorld()
   /** @type {number[][]} */
   const points = []
@@ -1799,7 +1802,7 @@ function drawnPoints(node, camera) {
         const x = p[i * 3], y = p[i * 3 + 1], z = p[i * 3 + 2]
         points.push([m[0] * x + m[4] * y + m[8] * z + m[12], m[1] * x + m[5] * y + m[9] * z + m[13], m[2] * x + m[6] * y + m[10] * z + m[14]])
       }
-    } else points.push(...corners(n.expandExactBounds(new Box3())))
+    } else points.push(...corners(exact ? n.expandExactBounds(new Box3()) : n.expandBounds(new Box3())))
   })
   return points
 }

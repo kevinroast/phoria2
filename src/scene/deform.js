@@ -40,6 +40,8 @@ export class Skin {
   /** Each joint's move from the bind pose to now, in the mesh's own space - 16 numbers a joint. @type {Float32Array} */ matrices
   /** Bumped when the matrices change, so the GPU's copy is sent again only then. */
   version = 0
+  /** The world matrices the matrices were last worked out from: the mesh's, then each joint's. @type {Float32Array} */ #from
+  #worked = false
   /** Where each joint was in the bind pose, in the mesh's space - 3 numbers a joint. @type {Float32Array} */ #bindPositions
   /** Per geometry bound to it: how far each joint's vertices reach from it (-1 for a joint none follow), and for which version of it. @type {WeakMap<Geometry, { version: number, reach: Float32Array }>} */ #reach = new WeakMap()
 
@@ -50,6 +52,7 @@ export class Skin {
     this.inverseBind = inverseBind ?? new Float32Array(n * 16)
     if (!inverseBind) for (let i = 0; i < n; i++) this.inverseBind.set(IDENTITY, i * 16)
     this.matrices = new Float32Array(n * 16)
+    this.#from = new Float32Array((n + 1) * 16)
     for (let i = 0; i < n; i++) this.matrices.set(IDENTITY, i * 16)
     this.#bindPositions = new Float32Array(n * 3)
     for (let i = 0; i < n; i++) {
@@ -67,6 +70,9 @@ export class Skin {
    * @returns {Float32Array}
    */
   update(meshWorld) {
+    // asked by every pass and the bounds each frame: worked out again only when the mesh or a joint
+    // has moved since
+    if (this.#unmoved(meshWorld)) return this.matrices
     if (!mat4.invert(INVERSE, meshWorld)) INVERSE.set(IDENTITY)
     const out = this.matrices
     let changed = false
@@ -82,6 +88,33 @@ export class Skin {
     }
     if (changed) this.version++
     return out
+  }
+
+  /**
+   * Whether the mesh and every joint stand where they stood when the matrices were last worked out -
+   * and, either way, what they stand at now remembered.
+   * @param {Mat4Like} meshWorld @returns {boolean}
+   */
+  #unmoved(meshWorld) {
+    const from = this.#from
+    let same = this.#worked
+    for (let k = 0; k < 16; k++) {
+      if (from[k] !== meshWorld[k]) {
+        from[k] = meshWorld[k]
+        same = false
+      }
+    }
+    for (let i = 0; i < this.joints.length; i++) {
+      const w = this.joints[i].worldMatrix, at = 16 + i * 16
+      for (let k = 0; k < 16; k++) {
+        if (from[at + k] !== w[k]) {
+          from[at + k] = w[k]
+          same = false
+        }
+      }
+    }
+    this.#worked = true
+    return same
   }
 
   /**
@@ -123,6 +156,17 @@ export class Skin {
  */
 export function isDeformed(node) {
   return !!(node.skin || (node.morphWeights && node.geometry?.deform?.targets.length))
+}
+
+/**
+ * A mesh's bounds in its own space as it is drawn now - posed, a little loose (deformedBounds), for a
+ * skinned or morphed one, into `out`; its geometry's otherwise - that box itself, not a copy: read
+ * it, don't change it. The one answer for culling, shadow fits, rays and bounds, every frame.
+ * @param {any} node a drawable @param {Box3} out
+ * @returns {Box3}
+ */
+export function localBounds(node, out) {
+  return isDeformed(node) ? deformedBounds(node, out) : node.geometry.bounds
 }
 
 /**
