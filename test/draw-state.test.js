@@ -227,3 +227,139 @@ describe('a frame collected after another', () => {
     expect(meshes.map((item) => item.node.position.z)).toEqual([-4, -6])
   })
 })
+
+// The program in use and the vertex array bound are remembered for the whole context (glstate.js
+// Bound): a run of one shape binds its vertex array once, in the picture and in a light's depth pass.
+describe('the program in use and the vertex array bound', () => {
+  /** Meshes sharing shapes, lit by a sun that casts; the calls of each frame, with the array bound at each draw. */
+  const shapes = async (/** @type {(i: number) => any} */ geometryOf, n = 12) => {
+    const { DirectionalLight, plane } = await import('../src/index.js')
+    const { gl, calls } = counting()
+    const renderer = new WebGLRenderer({ canvas: fakeCanvas(gl) })
+    renderer.setSize(100, 100)
+    const scene = new Scene(), material = new Material({ color: 'teal' })
+    scene.add(new DirectionalLight({ direction: [-1, -2, -1], castShadow: true }))
+    scene.add(new Mesh({ geometry: plane({ width: 40, depth: 40 }), receiveShadow: true }))
+    for (let i = 0; i < n; i++) scene.add(new Mesh({ geometry: geometryOf(i), material, position: [(i - n / 2) * 0.5, 0.5, -i * 0.01], castShadow: true }))
+    let loaded = 0
+    renderer.onReady = () => loaded++
+    const frame = () => {
+      calls.length = 0
+      // something casting moves, so the sun's map is drawn again, not kept
+      scene.children[2].position.y += 0.001
+      renderer.render(scene, camera())
+      // each draw with the vertex array bound when it was made, and how much it drew
+      let bound = null
+      /** @type {[any, number][]} */
+      const draws = []
+      for (const [call, a, b] of calls) {
+        if (call === 'bindVertexArray') bound = a
+        else if (call === 'drawElements') draws.push([bound, b])
+      }
+      return { calls: calls.slice(), draws }
+    }
+    frame()
+    // the shadow pass's code arrives after the first frame asks for it
+    const { vi } = await import('vitest')
+    await vi.waitFor(() => expect(loaded).toBeGreaterThan(0))
+    frame()
+    return { frame, scene, renderer }
+  }
+  const count = (/** @type {any[][]} */ calls, /** @type {string} */ name) => calls.filter(([call]) => call === name).length
+
+  it('are asked for once a run of one shape - in the picture and in the shadow pass - not once a draw', async () => {
+    const one = box(0.3)
+    const { frame } = await shapes(() => one)
+    const { calls, draws } = frame()
+    // twelve boxes twice (the sun's depth pass, then the picture) and the floor
+    expect(draws.length).toBeGreaterThanOrEqual(25)
+    // the box's array once a pass, the floor's, and a few for the passes between - not one a draw
+    expect(count(calls, 'bindVertexArray')).toBeLessThan(10)
+    expect(count(calls, 'useProgram')).toBeLessThan(10)
+    // and every box drawn with the box's own array bound
+    const boxes = draws.filter(([, elements]) => elements === one.elementCount)
+    expect(boxes).toHaveLength(24)
+    expect(new Set(boxes.map(([array]) => array)).size).toBe(1)
+    expect(boxes[0][0]).toBeTruthy()
+  })
+
+  it('are each shape\'s own when shapes take turns, and the new one\'s when a shape is rebuilt', async () => {
+    const { sphere } = await import('../src/index.js')
+    const a = box(0.3), b = sphere({ radius: 0.15, segments: 8, rings: 6 })
+    const { frame } = await shapes((i) => i % 2 ? a : b)
+    const arrayOf = (/** @type {[any, number][]} */ draws, /** @type {any} */ geometry) => {
+      const arrays = new Set(draws.filter(([, elements]) => elements === geometry.elementCount).map(([array]) => array))
+      expect(arrays.size).toBe(1)
+      return [...arrays][0]
+    }
+    const first = frame().draws
+    expect(arrayOf(first, a)).not.toBe(arrayOf(first, b))
+    // the box given more vertices: its buffers are made again - the array deleted was the one bound
+    const was = arrayOf(first, a)
+    const more = sphere({ radius: 0.15, segments: 5, rings: 4 })
+    a.positions = more.positions
+    a.normals = more.normals
+    a.uvs = more.uvs
+    a.indices = more.indices
+    a.needsUpdate()
+    const next = frame().draws
+    expect(arrayOf(next, a)).not.toBe(was)
+    expect(arrayOf(next, a)).not.toBe(arrayOf(next, b))
+    expect(arrayOf(next, b)).toBe(arrayOf(first, b))
+  })
+
+  it('are not taken as known from one frame to the next, or after a context comes back', async () => {
+    const { Bound, boundOf } = await import('../src/webgl/glstate.js')
+    const { gl, calls } = counting()
+    const bound = new Bound(gl), program = {}, array = {}
+    bound.useProgram(program)
+    bound.useProgram(program)
+    bound.bindVertexArray(array)
+    bound.bindVertexArray(array)
+    expect([count(calls, 'useProgram'), count(calls, 'bindVertexArray')]).toEqual([1, 1])
+    // another array's deletion changes nothing; the bound one's is forgotten, as GL unbinds it
+    bound.forget({})
+    bound.bindVertexArray(array)
+    expect(count(calls, 'bindVertexArray')).toBe(1)
+    bound.forget(array)
+    bound.bindVertexArray(array)
+    expect(count(calls, 'bindVertexArray')).toBe(2)
+    // all of it forgotten: each is sent again
+    bound.forget()
+    bound.useProgram(program)
+    bound.bindVertexArray(array)
+    expect([count(calls, 'useProgram'), count(calls, 'bindVertexArray')]).toEqual([2, 3])
+    // one a context
+    expect(boundOf(gl)).toBe(boundOf(gl))
+    expect(boundOf(gl)).not.toBe(boundOf(counting().gl))
+
+    // a frame after an app has used the context itself: the frame's first of each is sent
+    const one = box(0.3)
+    const { frame, renderer } = await shapes(() => one)
+    renderer.gl.bindVertexArray(null)
+    renderer.gl.useProgram(null)
+    const { draws } = frame()
+    expect(draws.every(([array]) => array)).toBe(true)
+  })
+
+  it('are asked for nowhere else: every gl.useProgram and gl.bindVertexArray is in glstate.js', async () => {
+    const { readdirSync, readFileSync, statSync } = await import('node:fs')
+    const { join, relative, resolve } = await import('node:path')
+    const src = resolve(import.meta.dirname, '../src')
+    /** @type {string[]} */
+    const raw = []
+    const walk = (/** @type {string} */ dir) => {
+      for (const name of readdirSync(dir)) {
+        const path = join(dir, name)
+        if (statSync(path).isDirectory()) walk(path)
+        else if (name.endsWith('.js') && name !== 'glstate.js') {
+          readFileSync(path, 'utf8').split('\n').forEach((line, i) => {
+            if (/\bgl\s*\.\s*(useProgram|bindVertexArray)\s*\(/.test(line)) raw.push(`${relative(src, path)}:${i + 1}`)
+          })
+        }
+      }
+    }
+    walk(src)
+    expect(raw).toEqual([])
+  })
+})

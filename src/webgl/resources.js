@@ -2,6 +2,7 @@
 // CPU objects through their `version` counters. Everything is keyed by object in WeakMaps, so a
 // dropped geometry's entry goes with it; dispose() frees the GL objects straight away.
 import { ATTRIBUTES } from './shaders.js'
+import { boundOf } from './glstate.js'
 import { isVideo } from '../material/Texture.js'
 import { freeTarget, makeTarget } from './targets.js'
 import { isInstanced } from '../scene/kinds.js'
@@ -196,6 +197,8 @@ export class Resources {
   /** @param {WebGL2RenderingContext} gl */
   constructor(gl) {
     this.gl = gl
+    /** The context's vertex array bound: asked for through it, so a run of one shape binds it once. */
+    this.bound = boundOf(gl)
   }
 
   /** @type {{ ext: any, max: number } | null | undefined} */
@@ -256,9 +259,9 @@ export class Resources {
         if (withTangents && changed) this.#refill(a.tangent, tangentsOf(geometry))
         if (geometry.indices && changed) {
           // the element binding belongs to the vertex array, so bind that first
-          this.gl.bindVertexArray(entry.vao)
+          this.bound.bindVertexArray(entry.vao)
           this.gl.bufferSubData(this.gl.ELEMENT_ARRAY_BUFFER, 0, geometry.indices)
-          this.gl.bindVertexArray(null)
+          this.bound.bindVertexArray(null)
         }
         entry.version = geometry.version
       }
@@ -280,7 +283,7 @@ export class Resources {
 
     const gl = this.gl
     const vao = /** @type {WebGLVertexArrayObject} */ (gl.createVertexArray())
-    gl.bindVertexArray(vao)
+    this.bound.bindVertexArray(vao)
     /** @type {WebGLBuffer[]} */
     const buffers = []
     const attribute = (location, data, size, divisor = 0) => {
@@ -334,7 +337,7 @@ export class Resources {
       buffers.push(buffer)
       indexType = geometry.indices instanceof Uint32Array ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT
     }
-    gl.bindVertexArray(null)
+    this.bound.bindVertexArray(null)
 
     // every array sent whole
     const filled = Object.fromEntries(Object.keys(attributes).filter((k) => k !== 'tangent' && k !== 'joints' && k !== 'weights').map((k) => [k, geometry.vertexCount]))
@@ -354,7 +357,7 @@ export class Resources {
   drawTriangles(geometry, instances, withTangents = false) {
     const gl = this.gl
     const buffers = this.mesh(geometry, instances, true, withTangents)
-    gl.bindVertexArray(buffers.vao)
+    this.bound.bindVertexArray(buffers.vao)
     const elements = geometry.drawnCount - geometry.drawnCount % 3
     const count = instances ? instances.count : 1
     if (buffers.indexType) {
@@ -416,7 +419,7 @@ export class Resources {
     }
 
     const vao = /** @type {WebGLVertexArrayObject} */ (gl.createVertexArray())
-    gl.bindVertexArray(vao)
+    this.bound.bindVertexArray(vao)
     /** @type {WebGLBuffer[]} */
     const buffers = []
     const interleavedPair = (data, first, second) => {
@@ -442,7 +445,7 @@ export class Resources {
     gl.bindBuffer(gl.ARRAY_BUFFER, this.#cornerBuffer())
     gl.enableVertexAttribArray(ATTRIBUTES.corner)
     gl.vertexAttribPointer(ATTRIBUTES.corner, 2, gl.FLOAT, false, 0, 0)
-    gl.bindVertexArray(null)
+    this.bound.bindVertexArray(null)
 
     entry = { vao, buffers, count: segments, indexType: 0, geometry, version: geometry.version, instanceVersion: 0 }
     this.#lines.set(geometry, entry)
@@ -633,7 +636,7 @@ export class Resources {
       if (entry) this.#free(entry)
       else this.#watch(geometry, geometry, this.#sprites)
       const vao = /** @type {WebGLVertexArrayObject} */ (gl.createVertexArray())
-      gl.bindVertexArray(vao)
+      this.bound.bindVertexArray(vao)
       const buffer = /** @type {WebGLBuffer} */ (gl.createBuffer())
       gl.bindBuffer(gl.ARRAY_BUFFER, buffer)
       gl.bufferData(gl.ARRAY_BUFFER, count * SPRITE_STRIDE * 4, gl.DYNAMIC_DRAW)
@@ -645,7 +648,7 @@ export class Resources {
       gl.bindBuffer(gl.ARRAY_BUFFER, this.#cornerBuffer())
       gl.enableVertexAttribArray(ATTRIBUTES.corner)
       gl.vertexAttribPointer(ATTRIBUTES.corner, 2, gl.FLOAT, false, 0, 0)
-      gl.bindVertexArray(null)
+      this.bound.bindVertexArray(null)
       entry = { vao, buffers: [buffer], count: 0, indexType: 0, geometry, version: -1, instanceVersion: 0, capacity: count, sorted: false, data: new Float32Array(count * SPRITE_STRIDE), view: new Float64Array(4), scratch: null }
       this.#sprites.set(geometry, entry)
     }
@@ -766,6 +769,7 @@ export class Resources {
   /** @param {MeshBuffers} entry */
   #free(entry) {
     const gl = this.gl
+    this.bound.forget(entry.vao)
     gl.deleteVertexArray(entry.vao)
     for (const b of entry.buffers) gl.deleteBuffer(b)
   }

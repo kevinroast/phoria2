@@ -1,19 +1,77 @@
-// The render state the scene's draws set - program, depth, culling, winding, blending, polygon offset
+// The render state the scene's draws set - depth, culling, winding, blending, polygon offset
 // - remembered, so a draw sends only what differs from the last. Two thousand meshes of one material
 // each set the same depth mask, culling and offset; this sends them once. It knows only what went
 // through it: the renderer calls reset() before each run of draws, after anything that sets state
 // directly (passes, effects, the clip-cap stencil, picking) - and a lost context starts it again.
+//
+// The program in use and the vertex array bound are remembered for the whole context (Bound), not a
+// run of draws: every pass asks for them through it, so it is exact - a shadow pass's five thousand
+// casters of a dozen shapes ask for a dozen vertex arrays and a program or two, not five thousand each.
+
+/**
+ * What a context has in use - its program and its vertex array - so one is asked for only when it
+ * isn't there already. Exact while every gl.useProgram and gl.bindVertexArray in the library goes
+ * through here (test/draw-state.test.js reads the source for any that doesn't). One a context, shared
+ * by everything that draws with it: boundOf().
+ */
+export class Bound {
+  /** @type {WebGLProgram | null | undefined} undefined: not known */ #program
+  /** @type {WebGLVertexArrayObject | null | undefined} undefined: not known */ #array
+
+  /** @param {WebGL2RenderingContext} gl */
+  constructor(gl) {
+    this.gl = gl
+  }
+
+  /** @param {WebGLProgram | null} program */
+  useProgram(program) {
+    if (program === this.#program) return
+    this.gl.useProgram(program)
+    this.#program = program
+  }
+
+  /** @param {WebGLVertexArrayObject | null} array */
+  bindVertexArray(array) {
+    if (array === this.#array) return
+    this.gl.bindVertexArray(array)
+    this.#array = array
+  }
+
+  /**
+   * Not known any more - a frame begins (an app may have drawn with the context itself), a context
+   * came back: the next of each is sent. Given a vertex array, only if it is the one bound: it is
+   * about to be deleted, which unbinds it.
+   * @param {WebGLVertexArrayObject | null} [array]
+   */
+  forget(array) {
+    if (array !== undefined) {
+      if (array === this.#array) this.#array = undefined
+      return
+    }
+    this.#program = this.#array = undefined
+  }
+}
+
+/** @type {WeakMap<WebGL2RenderingContext, Bound>} */
+const BOUND = new WeakMap()
+
+/** A context's record of what it has in use. @param {WebGL2RenderingContext} gl @returns {Bound} */
+export function boundOf(gl) {
+  let bound = BOUND.get(gl)
+  if (!bound) BOUND.set(gl, bound = new Bound(gl))
+  return bound
+}
 
 export class GLState {
   /** @param {WebGL2RenderingContext} gl */
   constructor(gl) {
     this.gl = gl
+    this.bound = boundOf(gl)
     this.reset()
   }
 
   /** Forget everything: the next of each call is sent. */
   reset() {
-    /** @type {WebGLProgram | null | undefined} */ this.program = undefined
     /** @type {boolean | undefined} */ this.depthWrite = undefined
     /** @type {Map<number, boolean>} capabilities on or off */ this.caps = new Map()
     /** @type {number | undefined} */ this.cull = undefined
@@ -26,9 +84,7 @@ export class GLState {
 
   /** @param {WebGLProgram} program */
   useProgram(program) {
-    if (program === this.program) return
-    this.gl.useProgram(program)
-    this.program = program
+    this.bound.useProgram(program)
   }
 
   /** @param {boolean} on */

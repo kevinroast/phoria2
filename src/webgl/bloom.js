@@ -204,7 +204,7 @@ export class Bloom {
     this.programs.fullscreenPasses(() => {
       // down: each level half the one before, the first keeping only what is bright
       const down = this.programs.ready('bloom-down', defines, DOWN)
-      gl.useProgram(down.program)
+      this.programs.bound.useProgram(down.program)
       let source = picture, sw = width, sh = height
       levels.forEach((level, i) => {
         gl.bindFramebuffer(gl.FRAMEBUFFER, level.framebuffer)
@@ -224,7 +224,7 @@ export class Bloom {
 
       // up: each level blurred back onto the one above, the wider ones counting for less at a small radius
       const up = this.programs.ready('bloom-up', [], UP)
-      gl.useProgram(up.program)
+      this.programs.bound.useProgram(up.program)
       gl.enable(gl.BLEND)
       gl.blendFunc(gl.ONE, gl.ONE)
       const weight = Math.min(1, Math.max(0, settings.radius))
@@ -243,7 +243,7 @@ export class Bloom {
       gl.bindFramebuffer(gl.FRAMEBUFFER, output)
       gl.viewport(0, 0, width, height)
       const composite = this.programs.ready('bloom-composite', defines, COMPOSITE)
-      gl.useProgram(composite.program)
+      this.programs.bound.useProgram(composite.program)
       composite.set('uScene', picture)
       composite.set('uBloom', levels[0].texture)
       composite.set('uStrength', Math.max(0, settings.strength))

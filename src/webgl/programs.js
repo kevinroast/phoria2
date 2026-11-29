@@ -3,6 +3,7 @@
 // programs are started without waiting, drawing skips the ones still compiling, and the renderer
 // draws again when they are done. Nothing waits on a status check until a program is used.
 import { shaderSource } from './shaders.js'
+import { boundOf } from './glstate.js'
 
 // textures a program can sample: WebGL 2 guarantees 16 units, and the last is kept for uploads and
 // making targets (resources.js, TEXTURE15), so a draw's samplers never have it taken from under them
@@ -44,6 +45,8 @@ export class Programs {
   /** @param {WebGL2RenderingContext} gl */
   constructor(gl) {
     this.gl = gl
+    /** The context's program in use and vertex array bound: asked for through it, by every pass. */
+    this.bound = boundOf(gl)
     this.#parallel = !!gl.getExtension('KHR_parallel_shader_compile')
   }
 
@@ -108,6 +111,7 @@ export class Programs {
     this.#cache.clear()
     // and what the texture units held: a restored context starts with nothing bound
     forgetBindings(this.gl)
+    this.bound.forget()
     this.#empty = null
     // a lost context drops its extensions: ask again, which turns it back on (or finds it gone)
     this.#parallel = !!this.gl.getExtension('KHR_parallel_shader_compile')
@@ -130,7 +134,7 @@ export class Programs {
   drawEmpty(mode, count) {
     const gl = this.gl
     this.#empty ??= gl.createVertexArray()
-    gl.bindVertexArray(this.#empty)
+    this.bound.bindVertexArray(this.#empty)
     gl.drawArrays(mode, 0, count)
   }
 
@@ -150,13 +154,16 @@ export class Programs {
     gl.disable(gl.BLEND)
     gl.depthMask(true)
     gl.enable(gl.DEPTH_TEST)
-    gl.bindVertexArray(null)
+    this.bound.bindVertexArray(null)
   }
 
   dispose() {
     for (const p of this.#cache.values()) this.gl.deleteProgram(p.program)
     this.#cache.clear()
-    if (this.#empty) this.gl.deleteVertexArray(this.#empty)
+    if (this.#empty) {
+      this.bound.forget(this.#empty)
+      this.gl.deleteVertexArray(this.#empty)
+    }
     this.#empty = null
   }
 

@@ -634,6 +634,8 @@ export class WebGLRenderer {
     const gl = gpu.gl
     // a frame of its own, for programs' once-a-frame uniforms (each frame has its own camera)
     gpu.frame++
+    // what the context has in use isn't taken as known across frames: an app may draw with it itself
+    gpu.programs.bound.forget()
     const width = target ? target.width : this.canvas.width, height = target ? target.height : this.canvas.height
     // a shared context draws into the bottom-left corner of its buffer, then copies that out
     if (!target && gpu.isShared) gpu.fit(width, height)
@@ -781,7 +783,7 @@ export class WebGLRenderer {
     if (outline && passes) passes.outlineComposite(outline, state.linear)
     gl.depthMask(true)
     gl.disable(gl.BLEND)
-    gl.bindVertexArray(null)
+    this.#gpu.programs.bound.bindVertexArray(null)
     if (!scene) return
     if (scene.draw !== scene.picture) blit(gl, scene.draw, scene.picture)
     let picture = /** @type {WebGLTexture} */ (scene.picture.texture)
@@ -930,7 +932,7 @@ export class WebGLRenderer {
       gl.viewport(0, 0, width, height)
       blend?.()
       const program = programs.ready(name, defines, sources)
-      gl.useProgram(program.program)
+      this.#gpu.programs.bound.useProgram(program.program)
       program.set('uSource', picture)
       programs.drawFullscreen()
     })
@@ -1188,7 +1190,7 @@ export class WebGLRenderer {
       program.set('uArrows', arrows)
       program.set('uArrowSize', /** @type {any} */ (node).arrowPixels?.(material.width) * this.pixelRatio || 0)
       const buffers = this.#gpu.resources.lines(geometry)
-      gl.bindVertexArray(buffers.vao)
+      this.#gpu.programs.bound.bindVertexArray(buffers.vao)
       // a quad a segment, and two arrowheads where there are any
       gl.drawArraysInstanced(gl.TRIANGLES, 0, arrows ? 12 : 6, Math.min(buffers.count, Math.floor(geometry.drawnCount / 2)))
       this.info.drawCalls++
@@ -1212,11 +1214,11 @@ export class WebGLRenderer {
         program.set('uResolution', [state.width, state.height])
         const modelView = /** @type {any} */ (node).sort ? mat4.multiply(this.#modelView, frame.camera.view, worldMatrix) : null
         const buffers = this.#gpu.resources.sprites(geometry, modelView)
-        gl.bindVertexArray(buffers.vao)
+        this.#gpu.programs.bound.bindVertexArray(buffers.vao)
         gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, buffers.count)
       } else {
         const buffers = this.#gpu.resources.mesh(geometry, null, false)
-        gl.bindVertexArray(buffers.vao)
+        this.#gpu.programs.bound.bindVertexArray(buffers.vao)
         gl.drawArrays(gl.POINTS, 0, geometry.drawnVertices)
       }
       if (round) gs.set(gl.BLEND, false)
@@ -1282,7 +1284,7 @@ export class WebGLRenderer {
     cap.items.forEach((item, i) => {
       const program = masks[i], { hook, cutout } = shapes[i]
       if (program.failed) return
-      gl.useProgram(program.program)
+      this.#gpu.programs.bound.useProgram(program.program)
       program.set('uViewProjection', frame.camera.viewProjection)
       program.set('uModel', item.worldMatrix)
       setPlacementUniforms(program, item, this.#gpu.resources)

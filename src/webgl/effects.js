@@ -329,7 +329,7 @@ export class Effects {
     gl.depthMask(false)
     const radius = settings.radius ?? Math.max(sceneSize, 1e-6) / 20
     const occlusion = this.programs.ready('ssao', [], OCCLUSION)
-    gl.useProgram(occlusion.program)
+    this.programs.bound.useProgram(occlusion.program)
     gl.bindFramebuffer(gl.FRAMEBUFFER, found.framebuffer)
     occlusion.set('uDepth', normals.depthTexture)
     occlusion.set('uNormals', normals.texture)
@@ -344,7 +344,7 @@ export class Effects {
     // blurred across, then down
     const defines = this.targets.float ? ['DEPTH'] : []
     const blur = this.programs.ready('ssao-blur', defines, OCCLUSION_BLUR)
-    gl.useProgram(blur.program)
+    this.programs.bound.useProgram(blur.program)
     gl.bindFramebuffer(gl.FRAMEBUFFER, blurred.framebuffer)
     blur.set('uSource', found.texture)
     blur.set('uStep', [1, 0])
@@ -410,7 +410,7 @@ export class Effects {
     gl.depthMask(false)
     gl.viewport(0, 0, GROUND_BLUR_SIZE, GROUND_BLUR_SIZE)
     const darkness = this.programs.ready('ground-darkness', glassLayer ? ['GLASS'] : [], GROUND_DARKNESS)
-    gl.useProgram(darkness.program)
+    this.programs.bound.useProgram(darkness.program)
     gl.bindFramebuffer(gl.FRAMEBUFFER, a.framebuffer)
     darkness.set('uDepth', depth.depthTexture)
     if (glassLayer) {
@@ -419,7 +419,7 @@ export class Effects {
     }
     this.programs.drawFullscreen()
     const blur = this.programs.ready('ground-blur', [], GROUND_BLUR)
-    gl.useProgram(blur.program)
+    this.programs.bound.useProgram(blur.program)
     blur.set('uRadius', radius)
     gl.bindFramebuffer(gl.FRAMEBUFFER, b.framebuffer)
     blur.set('uSource', a.texture)
@@ -443,7 +443,7 @@ export class Effects {
   drawGround(ground, frame) {
     const gl = this.gl
     const program = this.programs.ready('ground', ground.glass ? ['GLASS'] : [], GROUND)
-    gl.useProgram(program.program)
+    this.programs.bound.useProgram(program.program)
     program.set('uViewProjection', frame.camera.viewProjection)
     program.set('uRect', ground.rect)
     program.set('uShadow', ground.texture)
@@ -474,7 +474,7 @@ export class Effects {
       gl.bindFramebuffer(gl.FRAMEBUFFER, output)
       gl.viewport(0, 0, width, height)
       const program = this.programs.ready('fxaa', [], FXAA)
-      gl.useProgram(program.program)
+      this.programs.bound.useProgram(program.program)
       program.set('uSource', picture)
       program.set('uTexel', [1 / width, 1 / height])
       this.programs.drawFullscreen()

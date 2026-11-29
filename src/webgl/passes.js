@@ -427,7 +427,7 @@ export class Passes {
 
     const prefiltered = this.#floatTexture(ENV_WIDTH, ENV_WIDTH / 2, ENV_LEVELS)
     const program = this.programs.ready('prefilter', [], PREFILTER)
-    gl.useProgram(program.program)
+    this.programs.bound.useProgram(program.program)
     program.set('uSource', source)
     program.set('uSourceTexels', image.width * image.height)
     const framebuffer = gl.createFramebuffer()
@@ -458,12 +458,11 @@ export class Passes {
    * @param {{ exposure: number, toneMapping: number, linear?: boolean }} tone linear: written in linear light, for a chain that encodes it later
    */
   background(frame, texture, tone) {
-    const gl = this.gl
     const hdr = texture.isHDR
     const env = hdr ? this.environment(texture) : null
     if (hdr && !env) return
     const program = this.programs.ready('background', tone.linear ? ['LINEAR_OUTPUT'] : [], BACKGROUND)
-    gl.useProgram(program.program)
+    this.programs.bound.useProgram(program.program)
     const blur = Math.min(Math.max(frame.backgroundBlur, 0), 1)
     if (env) {
       // a little blur reads the prefiltered chain, which is already smooth at every step
@@ -736,7 +735,7 @@ export class Passes {
       }
       const program = this.programs.ready('depth', defines, DEPTH, hook?.source)
       if (program.failed) continue
-      gl.useProgram(program.program)
+      this.programs.bound.useProgram(program.program)
       if (hook) setHookUniforms(program, material, this.time, this.cameraPosition, (t) => this.resources.texture(t))
       program.set('uViewProjection', viewProjection)
       program.set('uModel', item.worldMatrix)
@@ -799,7 +798,7 @@ export class Passes {
         const { defines, hook, cutout } = shapeDefines(item, false)
         const program = smooth ? this.programs.ready('outline-cover', defines, OUTLINE_COVER, hook?.source) : this.programs.ready('outline-mask', defines, OUTLINE_MASK, hook?.source)
         if (program.failed) continue
-        gl.useProgram(program.program)
+        this.programs.bound.useProgram(program.program)
         if (hook) setHookUniforms(program, item.material, frame.time ?? 0, frame.camera.position, (t) => this.resources.texture(t))
         program.set('uViewProjection', frame.camera.viewProjection)
         program.set('uModel', item.worldMatrix)
@@ -819,14 +818,14 @@ export class Passes {
     gl.clear(gl.COLOR_BUFFER_BIT)
     if (targets.coverage) {
       const widen = this.programs.ready('outline-smooth-widen', [], OUTLINE_SMOOTH_WIDEN)
-      gl.useProgram(widen.program)
+      this.programs.bound.useProgram(widen.program)
       widen.set('uMask', targets.mask.texture)
       widen.set('uCoverage', targets.coverage.texture)
       widen.set('uTexel', [1 / width, 1 / height])
       widen.set('uRadius', radius)
     } else {
       const widen = this.programs.ready('outline-widen', [], OUTLINE_WIDEN)
-      gl.useProgram(widen.program)
+      this.programs.bound.useProgram(widen.program)
       widen.set('uSource', targets.mask.texture)
       widen.set('uStep', [1 / width, 0])
       widen.set('uRadius', radius)
@@ -848,7 +847,7 @@ export class Passes {
     const defines = linear ? ['LINEAR_OUTPUT'] : []
     if (outline.coverage) {
       const program = this.programs.ready('outline-smooth-composite', defines, OUTLINE_SMOOTH_COMPOSITE)
-      gl.useProgram(program.program)
+      this.programs.bound.useProgram(program.program)
       program.set('uNearest', outline.wide)
       program.set('uMask', outline.mask)
       program.set('uCoverage', outline.coverage)
@@ -856,7 +855,7 @@ export class Passes {
       program.set('uRadius', outline.radius)
     } else {
       const program = this.programs.ready('outline-composite', defines, OUTLINE_COMPOSITE)
-      gl.useProgram(program.program)
+      this.programs.bound.useProgram(program.program)
       program.set('uSource', outline.wide)
       program.set('uMask', outline.mask)
       program.set('uStep', [0, 1 / outline.height])

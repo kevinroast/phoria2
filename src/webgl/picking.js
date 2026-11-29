@@ -172,6 +172,8 @@ export class Picker {
    */
   #drawRegion(frame, x, y, width, height, pixelRatio) {
     const gl = this.gl
+    // as a frame's start: what the context has in use isn't taken as known from before
+    this.programs.bound.forget()
     // a projection that blows the region around the pixel up to fill the target
     const s = REGION
     // centred on the pointer itself, so the middle texel is the pointer and the hit ray is the pointer's
@@ -196,7 +198,7 @@ export class Picker {
     gl.clearBufferfv(gl.DEPTH, 0, [1])
 
     items.forEach((item, i) => this.#draw(item, i + 1, frame, height, pixelRatio))
-    gl.bindVertexArray(null)
+    this.programs.bound.bindVertexArray(null)
     return { items, cx, cy, width, height }
   }
 
@@ -258,7 +260,7 @@ export class Picker {
     if (hook && !shape) defines.push(...passDefines(hook, false))
     const program = this.programs.ready(`pick-${kind}`, defines, SOURCES[kind], hook?.source)
     if (program.failed) return
-    gl.useProgram(program.program)
+    this.programs.bound.useProgram(program.program)
     program.set('uView', frame.camera.view)
     program.set('uProjection', this.#projection)
     program.set('uViewProjection', this.#viewProjection)
@@ -280,7 +282,7 @@ export class Picker {
       program.set('uArrows', arrows)
       program.set('uArrowSize', /** @type {any} */ (node).arrowPixels?.(material.width) * pixelRatio || 0)
       const buffers = this.resources.lines(geometry)
-      gl.bindVertexArray(buffers.vao)
+      this.programs.bound.bindVertexArray(buffers.vao)
       gl.drawArraysInstanced(gl.TRIANGLES, 0, arrows ? 12 : 6, Math.min(buffers.count, Math.floor(geometry.drawnCount / 2)))
       return
     }
@@ -293,12 +295,12 @@ export class Picker {
         // squares, in whatever order they were last drawn - each says which point it is
         program.set('uResolution', [REGION, REGION])
         const buffers = this.resources.sprites(geometry)
-        gl.bindVertexArray(buffers.vao)
+        this.programs.bound.bindVertexArray(buffers.vao)
         gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, buffers.count)
         return
       }
       const buffers = this.resources.mesh(geometry, null, false)
-      gl.bindVertexArray(buffers.vao)
+      this.programs.bound.bindVertexArray(buffers.vao)
       gl.drawArrays(gl.POINTS, 0, geometry.drawnVertices)
       return
     }

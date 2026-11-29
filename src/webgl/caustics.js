@@ -424,7 +424,7 @@ export class Caustics {
     for (let i = 0; i < 2; i++) gl.clearBufferfv(gl.COLOR, i, [0, 0, 0, 0])
     for (const [shift, channel] of passesOf) {
       const landing = this.programs.ready('caustic-landing', [], LANDING)
-      gl.useProgram(landing.program)
+      this.programs.bound.useProgram(landing.program)
       gl.bindFramebuffer(gl.FRAMEBUFFER, landed.framebuffer)
       gl.viewport(0, 0, grid, grid)
       gl.disable(gl.BLEND)
@@ -447,7 +447,7 @@ export class Caustics {
       this.programs.drawFullscreen()
 
       const splat = this.programs.ready('caustic-splat', [], SPLAT)
-      gl.useProgram(splat.program)
+      this.programs.bound.useProgram(splat.program)
       gl.bindFramebuffer(gl.FRAMEBUFFER, light.framebuffer)
       gl.viewport(0, 0, size, size)
       gl.enable(gl.BLEND)
@@ -464,7 +464,7 @@ export class Caustics {
     // 6. softened as the light's size would: across into the second target, and back down into what
     // is shown - over the last frame's, when they move every frame
     const blur = this.programs.ready('caustic-blur', [], BLUR)
-    gl.useProgram(blur.program)
+    this.programs.bound.useProgram(blur.program)
     blur.set('uRadius', caustic.blur)
     gl.bindFramebuffer(gl.FRAMEBUFFER, across.framebuffer)
     gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1])
@@ -507,7 +507,7 @@ export class Caustics {
       glassMapDefines(item, defines)
       const program = this.programs.ready('caustic-glass', defines, GLASS, hook?.source)
       if (program.failed) continue
-      gl.useProgram(program.program)
+      this.programs.bound.useProgram(program.program)
       if (hook) setHookUniforms(program, material, time, cameraPosition, (t) => this.resources.texture(t))
       program.set('uViewProjection', viewProjection)
       program.set('uModel', item.worldMatrix)
