@@ -23,7 +23,14 @@ const sheddable = (key) => key.startsWith('mesh|')
  * @property {WebGLProgram} program
  * @property {string} key
  * @property {(name: string, value: any) => void} set set a uniform by name (ignored if the shader doesn't use it)
+ * @property {(matrix: ArrayLike<number>) => void} model set its model matrix (uModel) - set at every draw, so
+ *   found once, not by name each time
+ * @property {(matrix: ArrayLike<number>) => void} normalMatrix set its normal matrix (uNormalMatrix), likewise
  * @property {number} frame the frame its per-frame uniforms were last set for
+ * @property {number} run the run of draws its once-a-run uniforms were last set for - a pass's own
+ *   count (a depth pass's light), where `frame` is the picture's
+ * @property {boolean} highlighted its uHighlightIndex may be saying a draw is highlighted - true until
+ *   the picture's first draw with it says none is, and after any draw that is
  * @property {boolean} ready compiled, linked and its uniforms found
  * @property {string} [failed] the compiler's log, for a program with a material's shader hooks that
  *   failed - those are reported and drawn without, rather than thrown
@@ -187,7 +194,7 @@ export class Programs {
     gl.attachShader(program, fs)
     gl.linkProgram(program)
     /** @type {Building} */
-    const p = { program, key, frame: -1, ready: false, set() {}, shaders: [vs, fs], sources, hooked }
+    const p = { program, key, frame: -1, run: -1, highlighted: true, ready: false, set() {}, model: NOTHING, normalMatrix: NOTHING, shaders: [vs, fs], sources, hooked }
     // without parallel compiling there is nothing to gain by waiting until it's used
     if (!this.#parallel) this.#finish(p)
     return p
@@ -234,7 +241,8 @@ export class Programs {
       const loc = gl.getUniformLocation(program, info.name)
       const target = samplerTarget(gl, info.type)
       if (target && info.size > 1) throw new Error(`phoria2: shader '${key}' has an array of samplers ('${name}'), which nothing binds`)
-      const setter = target ? bindTo(gl, target, loc, unit++) : setterFor(gl, info.type, loc)
+      // (one that differs at every draw is sent as it is: remembering it would compare and copy for nothing)
+      const setter = target ? bindTo(gl, target, loc, unit++) : EVERY_DRAW.has(name) ? sendFor(gl, info.type, loc) : setterFor(gl, info.type, loc)
       if (!setter) throw new Error(`phoria2: shader '${key}' has uniform '${name}' of a type nothing sets (0x${info.type.toString(16)})`)
       setters.set(name, setter)
     }
@@ -251,9 +259,21 @@ export class Programs {
       else p.failed = `${why} - give its hooks fewer texture uniforms`
     }
     p.set = (name, value) => setters.get(name)?.(value)
+    p.model = setters.get('uModel') ?? NOTHING
+    p.normalMatrix = setters.get('uNormalMatrix') ?? NOTHING
     p.ready = true
   }
 }
+
+/**
+ * Uniforms that differ at every draw - where a thing is: sent without being remembered. Any other
+ * uniform is compared with what its program was last sent, which for these is 16 numbers compared and
+ * 16 copied, eleven thousand times a frame, to send them all the same.
+ */
+const EVERY_DRAW = new Set(['uModel'])
+
+/** A setter for a uniform a shader doesn't have. */
+const NOTHING = () => {}
 
 /**
  * A setter for a uniform of a type that isn't a sampler, or null for a type nothing sets. A single

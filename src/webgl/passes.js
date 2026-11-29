@@ -351,6 +351,10 @@ const ENV_LEVELS = 6
 // is soft anyway
 const GLASS_LAYER_SCALE = 2
 
+// each run of depth draws has a number: a program's once-a-run uniforms are set when its own differs
+// (Program run). Counted here for every context - a number is never a second run's
+let runs = 0
+
 /**
  * @typedef {{ width: number, height: number, smooth: boolean, mask: Target, wide: Target, coverage: Target | null,
  *   msaa: Target | null }} OutlineTargets
@@ -718,6 +722,9 @@ export class Passes {
     // a glass layer's faces reflect away more of the light the more it grazes them: the light's way
     // at each, back through its view
     const lightInverse = filter ? mat4.invert(new Float32Array(16), /** @type {Float32Array} */ (viewProjection)) ?? mat4.create() : null
+    // the light's own - its view, and for glass its way back - are the same for every caster: set
+    // once for each program this run of draws uses, not compared at each of thousands
+    const run = ++runs
     for (const item of casters) {
       // the shape as the picture draws it: a cut-out's holes, the shape a hook moves and its
       // fragment hook's holes
@@ -737,18 +744,21 @@ export class Passes {
       if (program.failed) continue
       this.programs.bound.useProgram(program.program)
       if (hook) setHookUniforms(program, material, this.time, this.cameraPosition, (t) => this.resources.texture(t))
-      program.set('uViewProjection', viewProjection)
-      program.set('uModel', item.worldMatrix)
+      if (program.run !== run) {
+        program.run = run
+        program.set('uViewProjection', viewProjection)
+        if (filter) program.set('uLightInverse', lightInverse)
+        if (normals) program.set('uView', normals)
+      }
+      program.model(item.worldMatrix)
       setPlacementUniforms(program, item, this.resources)
       if (filter) {
-        program.set('uLightInverse', lightInverse)
         setGlassUniforms(program, item)
         setGlassMapUniforms(program, item, (t) => this.resources.texture(t))
       }
-      if (normals) program.set('uView', normals)
       if (normalMatrix) {
         if (!mat3.normalFromMat4(normalMatrix, item.worldMatrix)) mat3.identity(normalMatrix)
-        program.set('uNormalMatrix', normalMatrix)
+        program.normalMatrix(normalMatrix)
       }
       if (normals || filter) {
         // the picture's culling, so a back face never stands in front of what is drawn - or, for a
@@ -801,7 +811,7 @@ export class Passes {
         this.programs.bound.useProgram(program.program)
         if (hook) setHookUniforms(program, item.material, frame.time ?? 0, frame.camera.position, (t) => this.resources.texture(t))
         program.set('uViewProjection', frame.camera.viewProjection)
-        program.set('uModel', item.worldMatrix)
+        program.model(item.worldMatrix)
         setPlacementUniforms(program, item, this.resources)
         program.set('uMask', [outline.color[0], outline.color[1], outline.color[2], px / OUTLINE_MAX])
         setShapeUniforms(program, item, cutout, (t) => this.resources.texture(t))

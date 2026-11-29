@@ -363,3 +363,75 @@ describe('the program in use and the vertex array bound', () => {
     expect(raw).toEqual([])
   })
 })
+
+// What is the same for a run of draws is said once, not compared at each: that nothing is highlighted
+// (WebGLRenderer #draw), a light's view in its depth pass (passes.js drawDepth). Where a thing is
+// differs at every draw, so it is sent without being compared (programs.js EVERY_DRAW).
+describe('uniforms a run of draws shares', () => {
+  it('say nothing is highlighted once, and again only after a draw that is', () => {
+    const material = new Material({ color: 'teal' })
+    const { gl, calls } = counting()
+    const renderer = new WebGLRenderer({ canvas: fakeCanvas(gl) })
+    renderer.setSize(100, 100)
+    const scene = new Scene()
+    const meshes = [0, 1, 2, 3, 4].map((i) => scene.add(new Mesh({ geometry: box(0.4), material, position: [(i - 2) * 0.8, 0, -i * 0.1] })))
+    scene.updateWorldTree()
+    /** The frame drawn, perhaps with a node highlighted: what the highlight index was at each draw. */
+    const frame = (/** @type {any} */ highlighted = null) => {
+      calls.length = 0
+      const described = collect(scene, camera())
+      if (highlighted) described.highlight = { node: highlighted, color: [1, 1, 0], amount: 0.5, index: null }
+      renderer.renderFrame(described)
+      const sent = sends(calls, 'uHighlightIndex').map(([, , value]) => value)
+      return { sent, drawn: calls.filter(([call]) => call === 'drawElements').length }
+    }
+    // the first frame says so once for the five draws; the next has nothing to say
+    expect(frame()).toEqual({ sent: [-2], drawn: 5 })
+    expect(frame().sent).toEqual([])
+    // one highlighted, in the middle of the run: said for it, and unsaid for the draw after
+    expect(frame(meshes[2]).sent).toEqual([-1, -2])
+    expect(frame(meshes[2]).sent).toEqual([-1, -2])
+    expect(frame().sent).toEqual([])
+    // the last one drawn (the farthest): left said at the frame's end, unsaid by the next frame's first draw
+    expect(frame(meshes[4]).sent).toEqual([-1])
+    expect(frame().sent).toEqual([-2])
+    expect(frame().sent).toEqual([])
+  })
+
+  it("send a light's view to each depth program once when it changes, and where each caster is at every draw", async () => {
+    const { DirectionalLight, InstancedMesh, plane } = await import('../src/index.js')
+    const { vi } = await import('vitest')
+    const { gl, calls } = counting()
+    const renderer = new WebGLRenderer({ canvas: fakeCanvas(gl) })
+    renderer.setSize(100, 100)
+    const scene = new Scene(), material = new Material({ color: 'teal' })
+    const sun = scene.add(new DirectionalLight({ direction: [-1, -2, -1], castShadow: true }))
+    scene.add(new Mesh({ geometry: plane({ width: 40, depth: 40 }), receiveShadow: true }))
+    // six casters of one program, and an instanced one of another - two of them at the same place
+    for (let i = 0; i < 6; i++) scene.add(new Mesh({ geometry: box(0.3), material, position: [Math.min(i, 4) * 0.5 - 1, 0.5, 0], castShadow: true }))
+    scene.add(new InstancedMesh({ geometry: box(0.3), material, instances: [{ position: [0, 0.5, 1] }, { position: [1, 0.5, 1] }], castShadow: true }))
+    let loaded = 0
+    renderer.onReady = () => loaded++
+    const frame = () => {
+      calls.length = 0
+      renderer.render(scene, camera())
+      return calls.slice()
+    }
+    frame()
+    await vi.waitFor(() => expect(loaded).toBeGreaterThan(0))
+    frame()
+    // the light turned: its map is drawn again, each of its two programs told the new view once
+    sun.direction = [-1, -2, -0.5]
+    const turned = frame()
+    expect(sends(turned, 'uViewProjection')).toHaveLength(2)
+    const views = sends(turned, 'uViewProjection').map(([, , , matrix]) => [...matrix])
+    expect(views[0]).toEqual(views[1])
+    // every draw is placed: the seven casters and the eight in the picture - the two meshes at one
+    // place each sent theirs, the same as the last
+    expect(sends(turned, 'uModel')).toHaveLength(turned.filter(([call]) => call === 'drawElements' || call === 'drawElementsInstanced').length)
+    expect(sends(turned, 'uModel').length).toBeGreaterThanOrEqual(15)
+    // and turned again: told again
+    sun.direction = [-1, -2, 0]
+    expect(sends(frame(), 'uViewProjection')).toHaveLength(2)
+  })
+})

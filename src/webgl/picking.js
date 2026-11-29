@@ -264,7 +264,7 @@ export class Picker {
     program.set('uView', frame.camera.view)
     program.set('uProjection', this.#projection)
     program.set('uViewProjection', this.#viewProjection)
-    program.set('uModel', worldMatrix)
+    program.model(worldMatrix)
     setPlacementUniforms(program, item, this.resources)
     program.set('uPickId', id)
     program.set('uHighlightIndex', -2)
@@ -304,7 +304,7 @@ export class Picker {
       gl.drawArrays(gl.POINTS, 0, geometry.drawnVertices)
       return
     }
-    program.set('uNormalMatrix', this.#normal)
+    program.normalMatrix(this.#normal)
     // something drawn over everything is picked over everything too
     if (material.depthTest) gl.enable(gl.DEPTH_TEST)
     else gl.disable(gl.DEPTH_TEST)

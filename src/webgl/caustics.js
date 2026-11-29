@@ -510,10 +510,10 @@ export class Caustics {
       this.programs.bound.useProgram(program.program)
       if (hook) setHookUniforms(program, material, time, cameraPosition, (t) => this.resources.texture(t))
       program.set('uViewProjection', viewProjection)
-      program.set('uModel', item.worldMatrix)
+      program.model(item.worldMatrix)
       setPlacementUniforms(program, item, this.resources)
       if (!mat3.normalFromMat4(normalMatrix, item.worldMatrix)) mat3.identity(normalMatrix)
-      program.set('uNormalMatrix', normalMatrix)
+      program.normalMatrix(normalMatrix)
       // thickness in world units, as the mesh is scaled
       const m = item.worldMatrix, scale = Math.hypot(m[0], m[1], m[2])
       program.set('uCausticGlass', [material.thickness * scale, material.ior, (material.ior - 1) * 0.025 * material.dispersion])

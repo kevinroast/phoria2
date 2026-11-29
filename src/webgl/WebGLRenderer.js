@@ -1144,14 +1144,17 @@ export class WebGLRenderer {
       program.set('uSsaoViewZ', ssao.viewZ)
     }
 
-    program.set('uModel', worldMatrix)
+    program.model(worldMatrix)
     setPlacementUniforms(program, item, this.#gpu.resources)
     const hl = frame.highlight
     if (hl && (hl.nodes ? hl.nodes.has(node) : hl.node === node)) {
       program.set('uHighlightIndex', hl.index ?? -1)
       program.set('uHighlight', [hl.color[0], hl.color[1], hl.color[2], hl.amount])
-    } else {
+      program.highlighted = true
+    } else if (program.highlighted) {
+      // said once, not at every draw: a program keeps it until a highlighted draw changes it
       program.set('uHighlightIndex', -2)
+      program.highlighted = false
     }
     if (hook) setHookUniforms(program, material, frame.time ?? 0, frame.camera.position, (t) => this.#gpu.resources.texture(t))
     if (fog) {
@@ -1228,7 +1231,7 @@ export class WebGLRenderer {
 
     // triangles
     if (!mat3.normalFromMat4(this.#normalMatrix, worldMatrix)) mat3.identity(this.#normalMatrix)
-    program.set('uNormalMatrix', this.#normalMatrix)
+    program.normalMatrix(this.#normalMatrix)
     // a mirroring transform (negative scale) reverses the winding - which also says which side is
     // the back, for double-sided materials
     gs.frontFace(mat4.determinant(worldMatrix) < 0 ? gl.CW : gl.CCW)
@@ -1286,7 +1289,7 @@ export class WebGLRenderer {
       if (program.failed) return
       this.#gpu.programs.bound.useProgram(program.program)
       program.set('uViewProjection', frame.camera.viewProjection)
-      program.set('uModel', item.worldMatrix)
+      program.model(item.worldMatrix)
       setPlacementUniforms(program, item, this.#gpu.resources)
       setShapeUniforms(program, item, cutout, (t) => this.#gpu.resources.texture(t))
       program.set('uClipPlane', cap.plane)
