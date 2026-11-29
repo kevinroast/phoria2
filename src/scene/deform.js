@@ -41,7 +41,7 @@ export class Skin {
   /** Bumped when the matrices change, so the GPU's copy is sent again only then. */
   version = 0
   /** Where each joint was in the bind pose, in the mesh's space - 3 numbers a joint. @type {Float32Array} */ #bindPositions
-  /** Per geometry bound to it: how far each joint's vertices reach from it (-1 for a joint none follow). @type {WeakMap<Geometry, Float32Array>} */ #reach = new WeakMap()
+  /** Per geometry bound to it: how far each joint's vertices reach from it (-1 for a joint none follow), and for which version of it. @type {WeakMap<Geometry, { version: number, reach: Float32Array }>} */ #reach = new WeakMap()
 
   /** @param {Node[]} joints @param {Float32Array | null} inverseBind 16 numbers a joint; identities when null */
   constructor(joints, inverseBind) {
@@ -86,14 +86,14 @@ export class Skin {
 
   /**
    * How far each joint's vertices reach from it in the bind pose, for a geometry bound to this skin
-   * - worked out once.
+   * - worked out again only when the geometry is edited.
    * @param {Geometry} geometry
    * @returns {Float32Array}
    */
   reachIn(geometry) {
-    let reach = this.#reach.get(geometry)
-    if (reach) return reach
-    reach = new Float32Array(this.joints.length).fill(-1)
+    const kept = this.#reach.get(geometry)
+    if (kept?.version === geometry.version) return kept.reach
+    const reach = new Float32Array(this.joints.length).fill(-1)
     const d = geometry.deform, p = geometry.positions, b = this.#bindPositions
     if (d?.joints && d.weights) {
       for (let v = 0; v < geometry.vertexCount; v++) {
@@ -106,7 +106,7 @@ export class Skin {
         }
       }
     }
-    this.#reach.set(geometry, reach)
+    this.#reach.set(geometry, { version: geometry.version, reach })
     return reach
   }
 
@@ -176,7 +176,7 @@ export function deformedBounds(mesh, out = new Box3()) {
   return out
 }
 
-/** The last posed positions worked out for each mesh, and the pose they were for. @type {WeakMap<object, { key: Float32Array, positions: Float32Array }>} */
+/** The last posed positions worked out for each mesh, the pose they were for, and the geometry and its version they were posed from. @type {WeakMap<object, { key: Float32Array, positions: Float32Array, geometry: Geometry, version: number }>} */
 const POSED = new WeakMap()
 
 /**
@@ -193,7 +193,8 @@ export function posedPositions(mesh) {
   // the pose, as numbers: the joints' matrices and the weights
   const keyLength = (matrices?.length ?? 0) + (morphWeights?.length ?? 0)
   const cached = POSED.get(mesh)
-  if (cached && cached.key.length === keyLength && cached.positions.length === geometry.positions.length) {
+  // the same pose of the same vertices - a geometry swapped or edited is posed again
+  if (cached && cached.geometry === geometry && cached.version === geometry.version && cached.key.length === keyLength && cached.positions.length === geometry.positions.length) {
     let same = true
     const key = cached.key
     if (matrices) for (let i = 0; same && i < matrices.length; i++) same = key[i] === matrices[i]
@@ -233,6 +234,6 @@ export function posedPositions(mesh) {
   const key = new Float32Array(keyLength)
   if (matrices) key.set(matrices)
   if (morphWeights) key.set(morphWeights, matrices?.length ?? 0)
-  POSED.set(mesh, { key, positions: out })
+  POSED.set(mesh, { key, positions: out, geometry, version: geometry.version })
   return out
 }

@@ -92,6 +92,28 @@ describe('a chart update', () => {
     c.update({ legend: false })
     expect(c.overlay).toBeNull()
   })
+
+  it('takes a legend out of its container when it goes, is made again, or the chart is disposed', async () => {
+    const { fakeElement } = await import('./fakes.js')
+    const { vi } = await import('vitest')
+    const container = fakeElement()
+    const c = make({ legend: { container } })
+    const placed = () => {
+      const el = container.children[0]
+      el.remove = vi.fn()
+      return el
+    }
+    let el = placed()
+    c.update({ legend: false })
+    expect(el.remove).toHaveBeenCalled()
+    c.update({ legend: { container } })
+    el = placed()
+    c.update({ legend: { container }, theme: 'light' })
+    expect(el.remove).toHaveBeenCalled()
+    el = placed()
+    c.dispose()
+    expect(el.remove).toHaveBeenCalled()
+  })
 })
 
 describe('a chart coloured by category', () => {

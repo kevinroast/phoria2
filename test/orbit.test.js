@@ -177,6 +177,12 @@ describe('orbit over time', () => {
   it('takes inertia as on or off too: true the default glide, false none', () => {
     expect(orbit({ inertia: true }).control.inertia).toBe(0.85)
     expect(orbit({ inertia: false }).control.inertia).toBe(0)
+    // and set later, the same
+    const { control } = orbit({ inertia: 0 })
+    control.inertia = true
+    expect(control.inertia).toBe(0.85)
+    control.inertia = false
+    expect(control.inertia).toBe(0)
     expect(() => orbit({ inertia: 'lots' })).toThrow('inertia')
   })
 

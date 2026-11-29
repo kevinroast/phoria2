@@ -193,6 +193,14 @@ describe('glTF morph targets', () => {
     expect(watch.changed(scene, camera)).toBe(true)
     expect(round(posedPositions(/** @type {any} */ (leaf)).subarray(6))).toEqual([0, 1, 0.5])
     expect(deformedBounds(/** @type {any} */ (leaf)).max[2]).toBeGreaterThanOrEqual(0.5)
+    // the same pose of edited vertices - or of another geometry - is posed again
+    leaf.geometry.positions[7] = 2
+    leaf.geometry.needsUpdate()
+    expect(round(posedPositions(/** @type {any} */ (leaf)).subarray(6))).toEqual([0, 2, 0.5])
+    const other = leaf.geometry.clone()
+    other.positions[7] = 3
+    leaf.geometry = other
+    expect(round(posedPositions(/** @type {any} */ (leaf)).subarray(6))).toEqual([0, 3, 0.5])
 
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     leaf.morphs = { smile: 1 }

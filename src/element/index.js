@@ -10,12 +10,12 @@
 // so the page's CSS styles labels, tooltips and legends as it would anywhere else. glTF and charts
 // load only when the content needs them.
 import { View } from '../View.js'
+import { Scene } from '../scene/Scene.js'
 import { create } from '../describe.js'
 import { fail } from '../validate.js'
 import { addStyle as addStyleSheet } from '../css.js'
 
 /** @import { Node } from '../scene/Node.js' */
-/** @import { Scene } from '../scene/Scene.js' */
 /** @import { Hit } from '../Raycaster.js' */
 /** @import { Model } from '../gltf/load.js' */
 
@@ -183,6 +183,7 @@ export class PhoriaView extends Base {
   /** @type {View | null} */ #view = null
   /** @type {Model | null} */ #model = null
   /** What the last load added to the scene, taken away by the next. @type {Node[]} */ #added = []
+  /** A whole scene the last load described and showed in place of the view's, put back by the next. @type {Scene | null} */ #shown = null
   /** @type {HTMLCanvasElement | null} */ #canvas = null
   // each load's ticket: a load overtaken by another (a new src) stops at its next step
   #loading = 0
@@ -281,7 +282,7 @@ export class PhoriaView extends Base {
     this.#loading++
     this.#view?.dispose()
     this.#canvas?.remove()
-    this.#view = this.#canvas = this.#model = null
+    this.#view = this.#canvas = this.#model = this.#shown = null
     this.#added = []
   }
 
@@ -306,6 +307,16 @@ export class PhoriaView extends Base {
       }
       this.#added = []
       this.#model = null
+      // and a whole scene it showed: a plain one in its place - with the tag's settings - and its GPU
+      // copies freed
+      const shown = this.#shown
+      if (shown) {
+        const plain = new Scene()
+        this.#applyScene(plain)
+        view.scene = plain
+        view.renderer.dispose(shown)
+        this.#shown = null
+      }
       const url = this.getAttribute('scene')
       const description = url ? await (await fetchOk(url, 'scene')).json() : inlineDescription(this)
       if (!current()) return
@@ -337,7 +348,7 @@ export class PhoriaView extends Base {
     if (d && typeof d === 'object' && !Array.isArray(d) && d.type === 'scene') {
       const scene = /** @type {Scene} */ (create(d))
       this.#applyScene(scene)
-      view.scene = scene
+      view.scene = this.#shown = scene
       return
     }
     for (const item of Array.isArray(d) ? d : [d]) this.#added.push(view.scene.add(/** @type {Node} */ (create(item))))

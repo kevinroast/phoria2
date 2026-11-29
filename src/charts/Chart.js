@@ -292,9 +292,7 @@ export class Chart extends Group {
       return
     }
     this.#legendKey = key
-    this.#legendEl = null
-    this.overlay?.remove()
-    this.overlay = null
+    this.#dropLegend()
     // no legend outside a browser (tests, servers)
     if (!shown || !scale || !c) return
     const el = legend(scale, {
@@ -319,6 +317,21 @@ export class Chart extends Group {
     } else {
       this.overlay = el
     }
+  }
+
+  /** Take the legend out of the page - from its container too, where the chart doesn't otherwise reach. */
+  #dropLegend() {
+    this.#legendEl?.remove()
+    this.#legendEl = null
+    this.overlay?.remove()
+    this.overlay = null
+  }
+
+  /** Free the chart's parts, and take its legend out of the page. */
+  dispose() {
+    this.#dropLegend()
+    this.#legendKey = null
+    super.dispose()
   }
 
   /** Keep switched-off entries looking off - and switched-on ones on. @param {HTMLElement} el */

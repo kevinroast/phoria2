@@ -52,7 +52,7 @@ function checkSettings(o) {
   if (o.rotateSpeed !== undefined) checkRange(owner, 'rotateSpeed', o.rotateSpeed, 0)
   if (o.zoomSpeed !== undefined) checkRange(owner, 'zoomSpeed', o.zoomSpeed, 0)
   // the share of speed kept each 1/60 s: 1 would never slow down
-  if (o.inertia !== undefined) checkRange(owner, 'inertia', o.inertia, 0, 0.99)
+  if (o.inertia !== undefined && typeof o.inertia !== 'boolean') checkRange(owner, 'inertia', o.inertia, 0, 0.99)
   if (o.autoRotate !== undefined && typeof o.autoRotate !== 'boolean' && (typeof o.autoRotate !== 'number' || !Number.isFinite(o.autoRotate))) {
     fail(owner, `'autoRotate' is true, false or a speed in radians per second, got ${describe(o.autoRotate)}`)
   }
@@ -81,7 +81,11 @@ export class OrbitControl {
   zoom = true
   zoomToCursor = true
   pan = true
-  inertia = INERTIA
+  #inertia = INERTIA
+  /** How much of a fling carries on after release (0 to 0.99); true is the default glide, false none. @returns {number} */
+  get inertia() { return this.#inertia }
+  /** @param {number | boolean} v */
+  set inertia(v) { this.#inertia = typeof v === 'boolean' ? (v ? INERTIA : 0) : v }
   /** @type {boolean | number} */
   autoRotate = false
   minDistance = 0.1
@@ -113,8 +117,6 @@ export class OrbitControl {
     if (!camera || !('target' in camera)) fail('OrbitControl', 'expects a camera, e.g. new OrbitControl(view.camera, view.canvas)')
     this.camera = camera
     this.element = element
-    // inertia on or off: the default glide, or none
-    if (typeof options.inertia === 'boolean') options = { ...options, inertia: options.inertia ? INERTIA : 0 }
     checkSettings(options)
     Object.assign(this, options)
     // the limits must still make sense with the defaults they're paired with

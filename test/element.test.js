@@ -156,6 +156,24 @@ describe('in the page', () => {
     expect(whole.scene.environment).toBe('studio')
   })
 
+  it('puts a plain scene back for what follows a whole one, and frees the whole one', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => new Response(JSON.stringify(String(url).includes('whole')
+      ? { type: 'scene', children: [{ type: 'group', name: 'inside' }] } : { type: 'group', name: 'alone' })))
+    const el = connect(tag({ scene: 'whole.json', environment: 'studio' }))
+    await el.ready
+    const whole = el.scene
+    expect(whole.find('inside')).toBeTruthy()
+    const freed = vi.spyOn(el.view.renderer, 'dispose')
+    el.attrs.set('scene', 'alone.json')
+    el.attributeChangedCallback('scene', 'whole.json', 'alone.json')
+    await el.ready
+    expect(el.scene).not.toBe(whole)
+    expect(el.scene.find('inside')).toBeFalsy()
+    expect(el.scene.find('alone')).toBeTruthy()
+    expect(el.scene.environment).toBe('studio')
+    expect(freed).toHaveBeenCalledWith(whole)
+  })
+
   it('loads phoria2/charts for a chart', async () => {
     const el = connect(tag({}, [script({ type: 'chart', name: 'sales', mark: 'bar', data: [{ m: 'Jan', v: 3 }, { m: 'Feb', v: 5 }], x: 'm', y: 'v' })]))
     await el.ready

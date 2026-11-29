@@ -200,6 +200,8 @@ export class View {
   #pixelRatio = 1
   /** While toImage() draws larger or smaller: how much, against the canvas's own buffer. */
   #imageFactor = 1
+  /** The toImage() calls made, one after another: each draws the canvas at its own size. @type {Promise<unknown>} */
+  #images = Promise.resolve()
   #explicitPixelRatio = false
   #autoFrame = false
   // where a preset camera started, so fitting it on the first frame never undoes the app's own move
@@ -1210,7 +1212,16 @@ export class View {
    * @param {ImageOptions} [options]
    * @returns {Promise<Blob>}
    */
-  async toImage(options) {
+  toImage(options) {
+    // one at a time: a capture resizes the canvas's buffer until it's read, so two at once would
+    // each see the other's size
+    const image = this.#images.then(() => this.#image(options))
+    this.#images = image.catch(() => {})
+    return image
+  }
+
+  /** @param {ImageOptions} [options] @returns {Promise<Blob>} */
+  async #image(options) {
     const { snapshot } = await import('./snapshot.js')
     const factor = this.#imageScale(options ?? {})
     // drawn at the size asked for, and back to the canvas's own once it's read
@@ -1257,11 +1268,14 @@ export class View {
     const sized = o.width !== undefined || o.height !== undefined
     if (o.scale !== undefined && sized) fail('View', "toImage() takes 'scale' or a 'width' / 'height', not both")
     const bw = this.canvas.width, bh = this.canvas.height
+    // over the unrounded buffer size: the canvas's size times the ratio drawn at is rounded once, so a
+    // width asked for comes out exactly - not a pixel off at a fractional pixel ratio
+    const uw = this.#width * this.#pixelRatio, uh = this.#height * this.#pixelRatio
     let factor = 1
     if (o.scale !== undefined) factor = checkRange('View', 'toImage scale', o.scale, 0, Infinity, { above: true })
     else if (sized) {
-      const fw = o.width === undefined ? null : checkRange('View', 'toImage width', o.width, 0, Infinity, { above: true }) / bw
-      const fh = o.height === undefined ? null : checkRange('View', 'toImage height', o.height, 0, Infinity, { above: true }) / bh
+      const fw = o.width === undefined ? null : checkRange('View', 'toImage width', o.width, 0, Infinity, { above: true }) / uw
+      const fh = o.height === undefined ? null : checkRange('View', 'toImage height', o.height, 0, Infinity, { above: true }) / uh
       if (fw !== null && fh !== null && Math.abs(fw / fh - 1) > 0.01) {
         fail('View', `toImage() draws the canvas's shape (${bw} x ${bh}): give a 'width' or a 'height' and the other follows, or 'scale'`)
       }
@@ -1272,9 +1286,9 @@ export class View {
     const gl = this.renderer.gl
     const dims = gl.getParameter(gl.MAX_VIEWPORT_DIMS)
     const most = Math.min(gl.getParameter(gl.MAX_RENDERBUFFER_SIZE) || Infinity, gl.getParameter(gl.MAX_TEXTURE_SIZE) || Infinity, dims?.[0] || Infinity, dims?.[1] || Infinity)
-    if (Math.max(bw, bh) * factor > most) {
-      warnOnce(this, `toImage(): ${Math.round(bw * factor)} x ${Math.round(bh * factor)} is more than this GPU draws (${most} across) - made as large as it can`)
-      factor = most / Math.max(bw, bh)
+    if (Math.round(Math.max(uw, uh) * factor) > most) {
+      warnOnce(this, `toImage(): ${Math.round(uw * factor)} x ${Math.round(uh * factor)} is more than this GPU draws (${most} across) - made as large as it can`)
+      factor = most / Math.max(uw, uh)
     }
     return factor
   }
@@ -1455,8 +1469,10 @@ export class View {
     request.then((found) => {
       this.#hoverBusy = false
       if (this.#disposed) return
-      // the pointer may have gone, or moved on (then a newer pick is due)
-      this.#setHovered(this.#labelHover ?? (found && this.#pointer ? this.#exact(found, frame) : null))
+      // the pointer may have gone, or moved on (then a newer pick is due) - and what it found may have
+      // left the scene while the pick was out (a chart's update dropping its marks): nothing then
+      const there = found && /** @type {any} */ (found.item.node).root === this.scene ? found : null
+      this.#setHovered(this.#labelHover ?? (there && this.#pointer ? this.#exact(there, frame) : null))
       this.#schedule()
     })
   }
