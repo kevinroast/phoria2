@@ -17,6 +17,28 @@ import { TargetPool } from './targets.js'
 /** @import { Caustics } from './caustics.js' */
 /** @import { Scene } from '../scene/Scene.js' */
 
+/**
+ * A module of the renderer's loaded the first time it is wanted: what it is for (said when its code
+ * can't load), its code, and how one is made on a context.
+ * @template M, T
+ * @param {string} feature @param {() => Promise<M>} code @param {(module: M, gpu: GLContext) => T} make
+ */
+const loaded = (feature, code, make) => ({ feature, code, make })
+
+/**
+ * The modules loaded on first use, each a field of the context once it is here (null till then). A
+ * new one is a row here and its field.
+ */
+const MODULES = {
+  passes: loaded('HDR environments, backgrounds, shadows and outlines', () => import('./passes.js'), ({ Passes }, c) => new Passes(c.gl, c.programs, c.resources, c.targets)),
+  picker: loaded('GPU picking', () => import('./picking.js'), ({ Picker }, c) => new Picker(c.gl, c.programs, c.resources)),
+  bloom: loaded('bloom', () => import('./bloom.js'), ({ Bloom }, c) => new Bloom(c.gl, c.programs, c.targets)),
+  effects: loaded('ambient occlusion, ground shadows and FXAA', () => import('./effects.js'), ({ Effects }, c) => new Effects(c.gl, c.programs, c.targets)),
+  ltc: loaded('rect-area lights', () => import('./ltc.js'), ({ Ltc }, c) => new Ltc(c.gl)),
+  caustics: loaded('caustics', () => import('./caustics.js'), ({ Caustics }, c) => new Caustics(c.gl, c.programs, c.resources, c.targets)),
+}
+/** @typedef {keyof typeof MODULES} ModuleName */
+
 /** @typedef {{ onReady: (() => void) | null }} ContextUser */
 
 /** @type {GLContext | null} */
@@ -48,15 +70,9 @@ export class GLContext {
   /** Shared by several renderers, each copying its picture out. */
   isShared
   #watchingCompiles = false
-  // each module's code, loaded the first time it is wanted
-  #load = {
-    passes: lazy('HDR environments, backgrounds, shadows and outlines', () => import('./passes.js')),
-    picker: lazy('GPU picking', () => import('./picking.js')),
-    bloom: lazy('bloom', () => import('./bloom.js')),
-    effects: lazy('ambient occlusion, ground shadows and FXAA', () => import('./effects.js')),
-    ltc: lazy('rect-area lights', () => import('./ltc.js')),
-    caustics: lazy('caustics', () => import('./caustics.js')),
-  }
+  // each module's loader - this context's own: a loader loads once, and every context makes its own
+  // from the code
+  #loaders = Object.fromEntries(Object.entries(MODULES).map(([name, m]) => [name, lazy(m.feature, /** @type {() => Promise<any>} */ (m.code))]))
   /** @type {() => void} */ #removeListeners
 
   /**
@@ -140,12 +156,23 @@ export class GLContext {
    * @returns {Passes | null}
    */
   loadPasses(needed) {
-    if (this.passes || !needed) return this.passes
-    this.#load.passes(({ Passes }) => {
-      this.passes = new Passes(this.gl, this.programs, this.resources, this.targets)
+    return needed ? this.#module('passes') : this.passes
+  }
+
+  /**
+   * A module, once its code has loaded and it is made; the first call starts loading it, and every
+   * renderer on this context is told when it arrives.
+   * @template {ModuleName} K @param {K} name
+   * @returns {this[K]}
+   */
+  #module(name) {
+    const self = /** @type {any} */ (this)
+    if (self[name]) return self[name]
+    this.#loaders[name]((/** @type {any} */ code) => {
+      self[name] = /** @type {any} */ (MODULES[name]).make(code, this)
       this.#ready()
     })
-    return null
+    return self[name]
   }
 
   /** Every renderer on this context draws again - a module it was waiting for has arrived. */
@@ -155,7 +182,7 @@ export class GLContext {
 
   /** The modules loaded so far, for resetting after a lost context and freeing at the end. */
   #loaded() {
-    return [this.passes, this.picker, this.bloom, this.effects, this.ltc, this.caustics].filter((m) => m !== null)
+    return Object.keys(MODULES).map((name) => /** @type {any} */ (this)[name]).filter((m) => m !== null)
   }
 
   /**
@@ -186,12 +213,7 @@ export class GLContext {
    * @returns {Picker | null}
    */
   loadPicker() {
-    if (this.picker) return this.picker
-    this.#load.picker(({ Picker }) => {
-      this.picker = new Picker(this.gl, this.programs, this.resources)
-      this.#ready()
-    })
-    return null
+    return this.#module('picker')
   }
 
   /**
@@ -200,12 +222,7 @@ export class GLContext {
    * @returns {Bloom | null}
    */
   loadBloom() {
-    if (this.bloom) return this.bloom
-    this.#load.bloom(({ Bloom }) => {
-      this.bloom = new Bloom(this.gl, this.programs, this.targets)
-      this.#ready()
-    })
-    return null
+    return this.#module('bloom')
   }
 
   /**
@@ -214,12 +231,7 @@ export class GLContext {
    * @returns {Effects | null}
    */
   loadEffects() {
-    if (this.effects) return this.effects
-    this.#load.effects(({ Effects }) => {
-      this.effects = new Effects(this.gl, this.programs, this.targets)
-      this.#ready()
-    })
-    return null
+    return this.#module('effects')
   }
 
   /**
@@ -228,12 +240,7 @@ export class GLContext {
    * @returns {Caustics | null}
    */
   loadCaustics() {
-    if (this.caustics) return this.caustics
-    this.#load.caustics(({ Caustics }) => {
-      this.caustics = new Caustics(this.gl, this.programs, this.resources, this.targets)
-      this.#ready()
-    })
-    return null
+    return this.#module('caustics')
   }
 
   /**
@@ -242,12 +249,7 @@ export class GLContext {
    * @returns {Ltc | null}
    */
   loadLtc() {
-    if (this.ltc) return this.ltc
-    this.#load.ltc(({ Ltc }) => {
-      this.ltc = new Ltc(this.gl)
-      this.#ready()
-    })
-    return null
+    return this.#module('ltc')
   }
 
   /**

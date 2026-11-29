@@ -119,10 +119,19 @@ export class Programs {
    * set by fullscreenPasses.
    */
   drawFullscreen() {
+    this.drawEmpty(this.gl.TRIANGLES, 3)
+  }
+
+  /**
+   * Draw this many vertices of nothing - the program in use makes each from its index: a full-screen
+   * triangle, a square laid on the ground, a grid of caustic splats. One empty vertex array for all.
+   * @param {number} mode gl.TRIANGLES, gl.TRIANGLE_STRIP... @param {number} count
+   */
+  drawEmpty(mode, count) {
     const gl = this.gl
     this.#empty ??= gl.createVertexArray()
     gl.bindVertexArray(this.#empty)
-    gl.drawArrays(gl.TRIANGLES, 0, 3)
+    gl.drawArrays(mode, 0, count)
   }
 
   /**

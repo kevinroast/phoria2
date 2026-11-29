@@ -319,7 +319,6 @@ const TO_UNIT = new Float32Array([0.5, 0, 0, 0, 0, 0.5, 0, 0, 0, 0, 0.5, 0, 0.5,
 
 export class Caustics {
   #drawn = new DrawnFrom()
-  /** @type {WebGLVertexArrayObject | null} */ #empty = null
   /** The target last shown, while it holds caustics to lay the next over. @type {object | null} */ #shown = null
 
   /** @param {WebGL2RenderingContext} gl @param {Programs} programs @param {Resources} resources @param {TargetPool} targets */
@@ -332,7 +331,6 @@ export class Caustics {
 
   /** Forget its GL objects - after a lost context, when they are already gone. */
   reset() {
-    this.#empty = null
     this.#shown = null
     this.#drawn.forget()
   }
@@ -401,10 +399,23 @@ export class Caustics {
     gl.depthFunc(gl.LEQUAL)
     gl.clearDepth(1)
 
-    // 4. where each ray lands, and 5. the grid drawn there, adding up
-    gl.disable(gl.DEPTH_TEST)
-    gl.depthMask(false)
-    this.#empty ??= gl.createVertexArray()
+    // 4. where each ray lands, and 5. the grid drawn there, adding up - then 6. softened: drawn over
+    // the whole of each target, as full-screen passes are (depth and blending set back after)
+    this.programs.fullscreenPasses(() => this.#lightPasses(caustic, { depth, glass, behind, landed, light, across, shown }, from, cone, spreads, spectrum))
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+    return result
+  }
+
+  /**
+   * Steps 4 to 6: where each ray of the light lands past the glass, the grid of it splatted into the
+   * caustics, and those softened as the light's size would.
+   * @param {CausticFrame} caustic @param {Record<string, import('./targets.js').Target>} t the targets
+   * @param {number[]} from @param {number[]} cone @param {boolean} spreads @param {number} spectrum
+   */
+  #lightPasses(caustic, t, from, cone, spreads, spectrum) {
+    const gl = this.gl
+    const size = CAUSTIC_SIZE, grid = CAUSTIC_GRID
+    const { depth, glass, behind, landed, light, across, shown } = t
     const inverse = mat4.invert(new Float32Array(16), caustic.viewProjection) ?? mat4.create()
     const passesOf = spreads ? SPECTRUM : [[0, [1, 1, 1]]]
     gl.bindFramebuffer(gl.FRAMEBUFFER, light.framebuffer)
@@ -446,11 +457,9 @@ export class Caustics {
       splat.set('uGrid', grid)
       splat.set('uTexels', size)
       splat.set('uChannel', channel)
-      gl.bindVertexArray(this.#empty)
-      gl.drawArrays(gl.TRIANGLES, 0, (grid - 1) * (grid - 1) * 6)
+      this.programs.drawEmpty(gl.TRIANGLES, (grid - 1) * (grid - 1) * 6)
     }
     gl.disable(gl.BLEND)
-    gl.bindVertexArray(null)
 
     // 6. softened as the light's size would: across into the second target, and back down into what
     // is shown - over the last frame's, when they move every frame
@@ -475,13 +484,7 @@ export class Caustics {
     blur.set('uSourceLanding', across.textures[1])
     blur.set('uStep', [0, 1])
     this.programs.drawFullscreen()
-    gl.disable(gl.BLEND)
     this.#shown = shown
-
-    gl.depthMask(true)
-    gl.enable(gl.DEPTH_TEST)
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null)
-    return result
   }
 
   /**

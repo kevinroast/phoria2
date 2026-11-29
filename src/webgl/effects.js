@@ -275,7 +275,6 @@ const GLASS_GROUND_SHADOW = [0.7, 1]
 
 export class Effects {
   /** Where the solids were last: the ground shadow keeps its square until they move well out of it. @type {[number, number, number] | null} */ #square = null
-  /** @type {WebGLVertexArrayObject | null} */ #empty = null
 
   /** @param {WebGL2RenderingContext} gl @param {Programs} programs @param {TargetPool} targets */
   constructor(gl, programs, targets) {
@@ -287,7 +286,6 @@ export class Effects {
 
   /** Forget its GL objects - after a lost context, when they are already gone. */
   reset() {
-    this.#empty = null
     this.#square = null
     this.#groundDrawn.forget()
   }
@@ -459,9 +457,7 @@ export class Effects {
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
     gl.enable(gl.POLYGON_OFFSET_FILL)
     gl.polygonOffset(-1, -4)
-    this.#empty ??= gl.createVertexArray()
-    gl.bindVertexArray(this.#empty)
-    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
+    this.programs.drawEmpty(gl.TRIANGLE_STRIP, 4)
     gl.disable(gl.POLYGON_OFFSET_FILL)
     gl.disable(gl.BLEND)
     gl.depthMask(true)
