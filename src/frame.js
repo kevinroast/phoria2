@@ -133,6 +133,18 @@ function worldBox(i) {
  * @property {number} [z]
  * @property {number} [reach] that sphere's radius in the world (a vertex hook's bounds added); -1 when its
  *   bounds can't cull it - instances, frustumCulled: false, a vertex hook that doesn't say how far it moves
+ * @property {DrawGroup | null} [group] @internal an opaque draw's place in the order, with its material's
+ *   other draws (sortDraws)
+ */
+
+/**
+ * What orders a material's opaque draws among the others': one for all its draws of a kind.
+ * @typedef {object} DrawGroup
+ * @property {string} kind mesh, points or lines
+ * @property {number} variant its shader variant's number
+ * @property {number} material its number
+ * @property {number} near its nearest draw's depth
+ * @property {Record<string, DrawGroup> | null} others the same material drawn as other kinds
  */
 
 /**
@@ -300,9 +312,7 @@ export function collect(scene, camera, { display = true, labels = display, light
   // lights in each limited group so far
   const inGroup = { directional: 0, punctual: 0, rect: 0 }
   // what casts and receives shadows, found on the way - only looked at further when a light casts
-  /** @type {ShadowCandidates} */
-  const found = { casters: [], receivers: [] }
-  const { casters, receivers } = found
+  const found = candidates()
   // the solids under each capped clip
   /** @type {Map<FrameClip, DrawItem[]>} */
   const capped = new Map()
@@ -331,14 +341,23 @@ export function collect(scene, camera, { display = true, labels = display, light
     if (node.isDrawable) {
       const item = drawItem(node, view, planes, clip)
       const casts = node.castShadow && node.drawMode !== 'points' && node.drawMode !== 'lines'
-      if (casts) casters.push([node, clip, item])
+      if (casts) {
+        const c = found.casting++
+        found.casters[c] = node
+        found.clips[c] = clip
+        found.seen[c] = item
+      }
       // what a ground shadow is of: solid meshes, not floors that only receive shadows
       if (node.drawMode === 'triangles' && (node.castShadow || !node.receiveShadow)) {
         if (!node.material.transparent) frame.solids.push([node, clip])
         // glass casts one too, if lighter: a glass on a table is seen to stand on it
         else if (node.material.transmission > 0) frame.glassy.push([node, clip])
       }
-      if (node.receiveShadow) receivers.push([node, casts ? casters.length - 1 : -1])
+      if (node.receiveShadow) {
+        const r = found.receiving++
+        found.receivers[r] = node
+        found.receiverCaster[r] = casts ? found.casting - 1 : -1
+      }
       if (item) {
         // point sprites with a map nearly always have soft alpha edges, so they blend too
         const blended = node.material.transparent || (node.drawMode === 'points' && node.material.map)
@@ -375,17 +394,47 @@ export function collect(scene, camera, { display = true, labels = display, light
   for (const [clip, items] of capped) frame.caps.push(capOf(clip, items))
 
   shadowsOf(frame, found, view, scene, lightSample)
+  release(found)
   sortDraws(frame)
   return frame
 }
 
 /**
- * What casts and receives shadows, as the walk found them: each caster with its clip and its draw
- * item when the camera sees it (the shadow's, which doesn't cull, is made when it doesn't); each
- * receiver with its place among the casters when it casts too (most solids do), else -1 - its box is
- * the caster's.
- * @typedef {{ casters: [any, FrameClip | null, DrawItem | null][], receivers: [any, number][] }} ShadowCandidates
+ * What casts and receives shadows, as the walk found them - thousands in a big scene, so as lists side
+ * by side, kept from frame to frame and written over, not a list of small ones made each frame.
+ * @typedef {object} ShadowCandidates
+ * @property {any[]} casters the nodes that cast
+ * @property {(FrameClip | null)[]} clips each caster's clip
+ * @property {(DrawItem | null)[]} seen each caster's draw item when the camera sees it (the shadow's,
+ *   which doesn't cull, is made when it doesn't)
+ * @property {number} casting how many cast
+ * @property {any[]} receivers the nodes that receive
+ * @property {number[]} receiverCaster each receiver's place among the casters when it casts too (most
+ *   solids do) - its box is the caster's - else -1
+ * @property {number} receiving how many receive
+ * @property {Box3[]} boxes shadowsOf's own: the world boxes of the casters drawn
+ * @property {Box3[]} casterBoxes every caster's world box
+ * @property {Box3[]} receiverBoxes every receiver's
+ * @property {Box3[]} onlyBoxes those of the receivers that don't cast
  */
+
+/** Candidates' lists not in use: one, unless a frame is collected while another is. @type {ShadowCandidates[]} */
+const CANDIDATES = []
+
+/** Lists for a walk to fill. @returns {ShadowCandidates} */
+function candidates() {
+  const found = CANDIDATES.pop() ?? { casters: [], clips: [], seen: [], casting: 0, receivers: [], receiverCaster: [], receiving: 0, boxes: [], casterBoxes: [], receiverBoxes: [], onlyBoxes: [] }
+  found.casting = found.receiving = 0
+  return found
+}
+
+/** Done with: its lists let go of the scene's nodes, and kept for the next walk. @param {ShadowCandidates} found */
+function release(found) {
+  const { casters, clips, seen, receivers } = found
+  for (let i = 0; i < found.casting; i++) casters[i] = clips[i] = seen[i] = null
+  for (let i = 0; i < found.receiving; i++) receivers[i] = null
+  CANDIDATES.push(found)
+}
 
 /**
  * The frame's shadows - the sun's map, the spot and rect lights' tiles, a point light's cube - each
@@ -394,7 +443,8 @@ export function collect(scene, camera, { display = true, labels = display, light
  * @param {FrameDescription} frame @param {ShadowCandidates} found @param {Mat4} view @param {Scene} scene
  * @param {[number, number] | null} lightSample
  */
-function shadowsOf(frame, { casters, receivers }, view, scene, lightSample) {
+function shadowsOf(frame, found, view, scene, lightSample) {
+  const { casters, clips, seen, casting, receivers, receiverCaster, boxes, casterBoxes, receiverBoxes, onlyBoxes } = found
   // one shadow map, for the first directional light that casts; it goes first, so the shader
   // knows which light the map belongs to
   const sun = frame.lights.findIndex((l) => l.kind === 'directional' && l.castShadow)
@@ -405,29 +455,37 @@ function shadowsOf(frame, { casters, receivers }, view, scene, lightSample) {
   // frame to frame, as there can be thousands; nothing holds on to them
   /** @type {DrawItem[]} */
   const items = []
-  /** @type {Box3[]} */
-  const boxes = []
-  /** @type {Box3[]} */
-  const casterBoxes = []
+  // the lists of boxes are the walk's own, written over: each as long as what this frame put in it
+  let drawn = 0
   if (sun >= 0 || spots.length || points.length) {
-    for (let i = 0; i < casters.length; i++) {
-      const [n, clip, seen] = casters[i]
+    for (let i = 0; i < casting; i++) {
+      const n = casters[i]
       const box = casterBoxes[i] = n.expandBounds(worldBox(i))
-      const item = seen ?? drawItem(n, view, null, clip)
+      const item = seen[i] ?? drawItem(n, view, null, clips[i])
       if (item) {
         items.push(item)
-        boxes.push(box)
+        boxes[drawn++] = box
       }
     }
   }
+  if (boxes.length !== drawn) boxes.length = drawn
   if (lightSample && items.length) for (const light of [...(sun >= 0 ? [frame.lights[sun]] : []), ...spots]) sampleLight(light, lightSample)
   if (spots.length > SPOT_TILES) warnOnce(scene, `more than ${SPOT_TILES} spot and rect-area lights cast shadows - the extras don't`)
   if (points.length > 1) warnOnce(scene, 'more than one point light casts shadows - only the first does')
   // and what receives: a receiver that casts too has its box already
-  const receiving = items.length ? receivers.map(([n, caster], i) => caster >= 0 ? casterBoxes[caster] : n.expandBounds(worldBox(casters.length + i))) : []
   // where every caster is fitted round, those that cast add nothing as receivers (spot lights leave
   // their own fitting out of the casters, so they get all of them)
-  const receivingOnly = items.length ? receiving.filter((_, i) => receivers[i][1] < 0) : []
+  const receiving = receiverBoxes, receivingOnly = onlyBoxes
+  let all = 0, only = 0
+  if (items.length) {
+    for (let i = 0; i < found.receiving; i++) {
+      const caster = receiverCaster[i]
+      const box = receiving[all++] = caster >= 0 ? casterBoxes[caster] : receivers[i].expandBounds(worldBox(casting + i))
+      if (caster < 0) receivingOnly[only++] = box
+    }
+  }
+  if (receiving.length !== all) receiving.length = all
+  if (receivingOnly.length !== only) receivingOnly.length = only
   if (items.length && points.length) {
     const light = points[0]
     const fit = fitPointShadow(/** @type {Vec3} */ (light.position), light.range ?? 0, boxes, receivingOnly)
@@ -471,7 +529,7 @@ function shadowsOf(frame, { casters, receivers }, view, scene, lightSample) {
     }
   }
 
-  frame.caustics = items.length ? causticsOf(frame, items, boxes, receivers, view, scene) : null
+  frame.caustics = items.length ? causticsOf(frame, items, boxes, found, view, scene) : null
 }
 
 /**
@@ -497,25 +555,44 @@ function sortDraws(frame) {
   // has its own material this is front to back, as before.
   // Each material's keys worked out once - its variant (for the kind it's first drawn as), its number
   // and its nearest draw - however many items share it
-  /** @type {Map<unknown, { kind: string, variant: number, material: number, near: number }>} */
+  /** @type {Map<unknown, DrawGroup>} */
   const byMaterial = new Map()
-  for (const item of frame.opaque) {
-    const m = byMaterial.get(item.material)
-    if (!m) byMaterial.set(item.material, { kind: kindOf(item.node), variant: variantNumber(variantOfItem(item)), material: materialNumber(item.material), near: item.depth })
+  const opaque = frame.opaque
+  for (let i = 0; i < opaque.length; i++) {
+    const item = opaque[i]
+    let m = byMaterial.get(item.material)
+    if (!m) byMaterial.set(item.material, m = { kind: kindOf(item.node), variant: variantNumber(variantOfItem(item)), material: materialNumber(item.material), near: item.depth, others: null })
     else if (item.depth < m.near) m.near = item.depth
+    item.group = m
   }
-  // each item with its variant, material and group's place as numbers, sorted, then put back - no
-  // lookups while sorting
-  const keyed = frame.opaque.map((item) => {
-    const m = /** @type {{ kind: string, variant: number, material: number, near: number }} */ (byMaterial.get(item.material))
+  // each item pointed at its material's keys, then sorted where it is - no lookups while sorting, and
+  // nothing made for each item
+  for (let i = 0; i < opaque.length; i++) {
+    const item = opaque[i], m = /** @type {DrawGroup} */ (item.group), kind = kindOf(item.node)
+    if (m.kind === kind) continue
     // a material drawn as more than one kind (a mesh's and a points' both) has a variant for each
-    const variant = m.kind === kindOf(item.node) ? m.variant : variantNumber(variantOfItem(item))
-    return { item, order: item.node.renderOrder, variant, near: m.near, material: m.material }
+    const others = m.others ??= {}
+    item.group = others[kind] ??= { kind, variant: variantNumber(variantOfItem(item)), material: m.material, near: m.near, others: null }
+  }
+  // (answering -1, 0 or 1: a difference of depths is a number made for every comparison - tens of
+  // thousands a frame)
+  opaque.sort((x, y) => {
+    const ox = x.node.renderOrder, oy = y.node.renderOrder
+    if (ox !== oy) return ox < oy ? -1 : 1
+    const a = /** @type {DrawGroup} */ (x.group), b = /** @type {DrawGroup} */ (y.group)
+    if (a !== b) {
+      if (a.variant !== b.variant) return a.variant < b.variant ? -1 : 1
+      if (a.near !== b.near) return a.near < b.near ? -1 : 1
+      if (a.material !== b.material) return a.material < b.material ? -1 : 1
+    }
+    return x.depth < y.depth ? -1 : x.depth > y.depth ? 1 : 0
   })
-  keyed.sort((x, y) => x.order - y.order || x.variant - y.variant || x.near - y.near || x.material - y.material || x.item.depth - y.item.depth)
-  for (let i = 0; i < keyed.length; i++) frame.opaque[i] = keyed[i].item
   // transparent: back to front so blending composes correctly
-  frame.transparent.sort((x, y) => x.node.renderOrder - y.node.renderOrder || y.depth - x.depth)
+  frame.transparent.sort((x, y) => {
+    const ox = x.node.renderOrder, oy = y.node.renderOrder
+    if (ox !== oy) return ox < oy ? -1 : 1
+    return x.depth > y.depth ? -1 : x.depth < y.depth ? 1 : 0
+  })
 }
 
 /** Caustics are this many texels square. */
@@ -526,10 +603,10 @@ export const CAUSTIC_SIZE = 512
  * shadow - fitted round that glass and as far again each way, where the bent light lands, and deep
  * enough for what receives it. Null otherwise.
  * @param {FrameDescription} frame @param {DrawItem[]} items what casts @param {Box3[]} boxes their world boxes
- * @param {[any, number][]} receivers each with its place among the casters, or -1 @param {Mat4} view @param {Scene} scene
+ * @param {ShadowCandidates} found what receives, each with its place among the casters, or -1 @param {Mat4} view @param {Scene} scene
  * @returns {CausticFrame | null}
  */
-function causticsOf(frame, items, boxes, receivers, view, scene) {
+function causticsOf(frame, items, boxes, found, view, scene) {
   const asking = frame.lights.filter((l) => l.caustics && l.castShadow && (l.kind === 'directional' || l.kind === 'spot' || l.kind === 'rect'))
   if (!asking.length) return null
   if (asking.length > 1) warnOnce(scene, 'more than one light asks for caustics - only the first has them')
@@ -564,10 +641,11 @@ function causticsOf(frame, items, boxes, receivers, view, scene) {
   const surfaces = items.filter((item) => !item.material.transparent)
   /** @type {Box3[]} */
   const landing = []
-  for (const [node, caster] of receivers) {
+  for (let i = 0; i < found.receiving; i++) {
+    const node = found.receivers[i]
     if (node.material.transparent || node.drawMode !== 'triangles') continue
     landing.push(node.expandBounds(new Box3()))
-    if (caster >= 0) continue
+    if (found.receiverCaster[i] >= 0) continue
     const item = drawItem(node, view, null, null)
     if (item) surfaces.push(item)
   }
@@ -650,9 +728,11 @@ function drawItem(node, view, planes, clip) {
   const box = localBounds(node, POSED), lo = box.min, hi = box.max
   // the bounds' middle and reach, into a scratch vector - every drawable, every frame
   const center = CENTER.set((lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2).applyMatrix4(worldMatrix)
-  const radius = Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) / 2
-  const scale = Math.max(Math.hypot(worldMatrix[0], worldMatrix[1], worldMatrix[2]),
-    Math.hypot(worldMatrix[4], worldMatrix[5], worldMatrix[6]), Math.hypot(worldMatrix[8], worldMatrix[9], worldMatrix[10]))
+  // (lengths by hand: Math.hypot is slow, and makes a number each call - four a drawable, every frame)
+  const dx = hi[0] - lo[0], dy = hi[1] - lo[1], dz = hi[2] - lo[2]
+  const radius = Math.sqrt(dx * dx + dy * dy + dz * dz) / 2
+  const w = worldMatrix
+  const scale = Math.sqrt(Math.max(w[0] * w[0] + w[1] * w[1] + w[2] * w[2], w[4] * w[4] + w[5] * w[5] + w[6] * w[6], w[8] * w[8] + w[9] * w[9] + w[10] * w[10]))
   // instanced meshes spread their copies anywhere, so they aren't culled as a whole; a shader hook
   // that moves vertices is culled by its padded bounds, or - without them - not at all
   const hooks = material.shader?.vertex ? material.shader : null
@@ -669,7 +749,7 @@ function drawItem(node, view, planes, clip) {
   const depth = -(view[2] * center[0] + view[6] * center[1] + view[10] * center[2] + view[14])
   // its sphere, kept for what culls again - picking, round the pointer
   const reach = !instances && node.frustumCulled && typeof pad === 'number' ? radius * scale + pad : -1
-  return { node, geometry, material, worldMatrix, instances, depth, clip: cuts, x: center[0], y: center[1], z: center[2], reach }
+  return { node, geometry, material, worldMatrix, instances, depth, clip: cuts, x: center[0], y: center[1], z: center[2], reach, group: null }
 }
 
 /**

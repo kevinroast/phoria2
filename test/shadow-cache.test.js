@@ -336,3 +336,30 @@ describe('the ground shadow', () => {
     expect(draw()).toEqual(KEPT)
   })
 })
+
+describe('the record a map is drawn from', () => {
+  it('is compared over what this frame wrote - growing, shrinking and growing again', async () => {
+    const { DrawnFrom } = await import('../src/webgl/drawn.js')
+    const drawn = new DrawnFrom()
+    const long = Array.from({ length: 500 }, (_, i) => i * 0.5), short = long.slice(0, 40)
+    const record = (/** @type {number[]} */ values) => drawn.begin().numbers(values).same()
+    // more than it starts with room for: grown, and all of it compared
+    expect([record(long), record(long)]).toEqual([false, true])
+    expect(record([...long.slice(0, 499), -1])).toBe(false)
+    expect(record(long)).toBe(false)
+    // shorter: not the same, though all it wrote matches the start of the last - and then itself
+    expect([record(short), record(short)]).toEqual([false, true])
+    // longer again: the numbers left from two records back aren't what it is compared with
+    expect([record(long), record(long)]).toEqual([false, true])
+    // one at a time, as passes write a light's view and counts
+    const one = () => drawn.begin().number(7).object(drawn).number(3).same()
+    expect([one(), one()]).toEqual([false, true])
+  })
+
+  it('takes a value left undefined as the same as itself, and as different from a number', async () => {
+    const { DrawnFrom } = await import('../src/webgl/drawn.js')
+    const drawn = new DrawnFrom()
+    const record = (/** @type {any} */ v) => drawn.begin().number(1).number(v).same()
+    expect([record(undefined), record(undefined), record(0), record(undefined)]).toEqual([false, true, false, false])
+  })
+})

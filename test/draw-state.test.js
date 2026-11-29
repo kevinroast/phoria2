@@ -170,3 +170,60 @@ describe('GLState', () => {
     expect(calls.map(([call]) => call)).toEqual(['enable', 'depthMask'])
   })
 })
+
+// The walk's lists of what casts and receives are kept between frames and written over, and the
+// opaque draws are sorted where they are by keys their materials share (frame.js).
+describe('a frame collected after another', () => {
+  it('has only its own casters and receivers, fewer or more than the last', async () => {
+    const { DirectionalLight, SpotLight, plane } = await import('../src/index.js')
+    const scene = new Scene()
+    scene.add(new DirectionalLight({ direction: [-1, -2, -1], castShadow: true }))
+    scene.add(new SpotLight({ position: [0, 6, 0], target: [0, 0, 0], castShadow: true }))
+    scene.add(new Mesh({ geometry: plane({ width: 20, depth: 20 }), receiveShadow: true }))
+    const crates = [-2, 0, 2].map((x) => scene.add(new Mesh({ geometry: box(), position: [x, 0.5, 0], castShadow: true, receiveShadow: true })))
+    const camera = new PerspectiveCamera({ position: [0, 5, 10], target: [0, 0, 0], aspect: 1 })
+    const casting = () => {
+      scene.updateWorldTree()
+      const frame = collect(scene, camera)
+      return [frame.shadow?.casters.map((c) => crates.indexOf(/** @type {any} */ (c.node))), frame.spotShadows[0]?.casters.length, frame.shadow?.texelSize]
+    }
+    const [all, spotAll, texel] = casting()
+    expect([all, spotAll]).toEqual([[0, 1, 2], 3])
+    scene.remove(crates[0])
+    scene.remove(crates[2])
+    expect(casting().slice(0, 2)).toEqual([[1], 1])
+    scene.add(crates[0], crates[2])
+    // the same three, fitted as they were
+    const again = casting()
+    expect(again[0]?.slice().sort()).toEqual([0, 1, 2])
+    expect(again[2]).toBeCloseTo(/** @type {number} */ (texel), 9)
+  })
+
+  it('orders by renderOrder first, whole or not, and gives a material drawn as two kinds a place for each', async () => {
+    const { Geometry, Points } = await import('../src/index.js')
+    const camera = new PerspectiveCamera({ position: [0, 0, 0.001], target: [0, 0, -10], aspect: 1 })
+    const scene = new Scene()
+    // nearest drawn last: renderOrder comes before depth
+    for (const [z, renderOrder] of [[-1, 0.5], [-2, 0.25], [-3, 0]]) scene.add(new Mesh({ geometry: box(0.5), material: new Material(), position: [0, 0, z], renderOrder }))
+    scene.updateWorldTree()
+    expect(collect(scene, camera).opaque.map((item) => item.node.renderOrder)).toEqual([0, 0.25, 0.5])
+
+    const shared = new Material({ color: 'red' }), mixed = new Scene()
+    const solid = mixed.add(new Mesh({ geometry: box(0.5), material: shared, position: [0, 0, -4] }))
+    const dots = mixed.add(new Points({ geometry: new Geometry({ positions: [0, 0, -2] }), material: shared }))
+    mixed.add(new Mesh({ geometry: box(0.5), material: shared, position: [0, 0, -6] }))
+    mixed.updateWorldTree()
+    const opaque = collect(mixed, camera).opaque
+    const groupOf = (/** @type {any} */ node) => /** @type {any} */ (opaque.find((item) => item.node === node)).group
+    expect(opaque).toHaveLength(3)
+    // each kind's own variant, the material's one number and nearest draw
+    expect(groupOf(solid)).not.toBe(groupOf(dots))
+    expect([groupOf(dots).kind, groupOf(solid).kind]).toEqual(['points', 'mesh'])
+    expect(groupOf(dots).material).toBe(groupOf(solid).material)
+    expect(groupOf(dots).near).toBe(groupOf(solid).near)
+    // the two meshes together, front to back
+    const meshes = opaque.filter((item) => item.node !== dots)
+    expect(Math.abs(opaque.indexOf(meshes[0]) - opaque.indexOf(meshes[1]))).toBe(1)
+    expect(meshes.map((item) => item.node.position.z)).toEqual([-4, -6])
+  })
+})
