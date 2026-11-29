@@ -20,6 +20,11 @@ import { FEATURES } from '../src/material/features.js'
 import { collect } from '../src/frame.js'
 import { WebGLRenderer } from '../src/webgl/WebGLRenderer.js'
 import { Skin } from '../src/scene/deform.js'
+import { checking } from '../src/webgl/selection.js'
+
+// and every draw's defines worked out again against those its signature found (webgl/selection.js):
+// two draws alike to the signature but not in their defines would share a program wrongly
+checking.on = true
 // every GLSL part registered before the first frame, as if each had loaded: a material waiting for
 // its part is left out of a frame, and its variants would go unchecked (src/webgl/parts.js)
 import { SHADOW_PARTS } from '../src/webgl/parts-shadows.js'

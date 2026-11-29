@@ -10,6 +10,7 @@
 // with shader hooks can move or cut itself with time,
 // so a map with one is drawn every frame. Anything that changes a map must be in its record: a test
 // for each (test/shadow-cache.test.js).
+import { morphCount, skinOf } from './shape.js'
 import { glassFilter } from '../material/features.js'
 import { uvMatrix } from './resources.js'
 
@@ -88,12 +89,12 @@ export class DrawnFrom {
       for (let i = 0; i < 16; i++) r.push(worldMatrix[i])
       // a skinned or morphed mesh moves with its pose while its own matrix stands still: its joints'
       // matrices (their version) and its blend shapes' weights
-      const deformed = /** @type {any} */ (node)
-      if (deformed.skin && geometry.deform?.joints) {
-        deformed.skin.update(worldMatrix)
-        r.push(deformed.skin.version)
+      const skin = skinOf(node, geometry)
+      if (skin) {
+        skin.update(worldMatrix)
+        r.push(skin.version)
       } else r.push(-1)
-      if (deformed.morphWeights && geometry.deform?.targets.length) for (const w of deformed.morphWeights) r.push(w)
+      if (morphCount(node, geometry)) for (const w of /** @type {any} */ (node).morphWeights) r.push(w)
       if (instances) r.push(instances.version, instances.count)
       else r.push(-1, -1)
       if (clip) r.push(1, clip.plane[0], clip.plane[1], clip.plane[2], clip.plane[3])

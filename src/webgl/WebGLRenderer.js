@@ -3,10 +3,10 @@ import * as mat4 from '../math/mat4.js'
 import { Geometry } from '../geometry/Geometry.js'
 import { Material } from '../material/Material.js'
 import { ACCUMULATE_FRAGMENT, CLIP_ONLY_FRAGMENT, ENCODE_FRAGMENT, FULLSCREEN_VERTEX, MESH_VERTEX } from './shaders.js'
-import { hookFailed, hookFor, hooksLoading, setHookUniforms } from './hooks.js'
-import { hasParts } from './parts.js'
-import { placementDefines, setPlacementUniforms, setShapeUniforms, shapeDefines } from './shape.js'
-import { EXTENSION_MAP_DEFINES, definesOf, featuresOf, featuresOfMask, isGlass, secondUvDefines, setUniformsOf, sharedSamplers } from '../material/features.js'
+import { hookFailed, setHookUniforms } from './hooks.js'
+import { setPlacementUniforms, setShapeUniforms, shapeDefines } from './shape.js'
+import { isGlass, setUniformsOf } from '../material/features.js'
+import { chooseProgram, materialMemo, shedProgram } from './selection.js'
 import { GLState } from './glstate.js'
 import { collect, solidItems } from '../frame.js'
 import { Box3 } from '../value/Box3.js'
@@ -17,16 +17,6 @@ import { blit } from './targets.js'
 import { drawKind } from '../scene/kinds.js'
 import { lightBehind, TONE_MAPPING } from './tone.js'
 
-// each set of shader hooks a number, for the key of the programs it shares
-/** @type {WeakMap<object, number>} */
-const hookIds = new WeakMap()
-let hooksSeen = 0
-/** @param {object} hook */
-const hookId = (hook) => {
-  let id = hookIds.get(hook)
-  if (id === undefined) hookIds.set(hook, id = ++hooksSeen)
-  return id
-}
 
 /** @import { FrameDescription, DrawItem, FrameLight, FrameCap } from '../frame.js' */
 /** @import { Scene } from '../scene/Scene.js' */
@@ -61,20 +51,12 @@ const hookId = (hook) => {
  *   drawn - mipmapped, for glass to bend; taken when the frame has glass
  * @property {WebGLTexture | null} glassSelf the one-sided glass being drawn: its own nearest depth, so
  *   only its nearest surface draws - a vase's foot not over its bulb, whatever order they are in
- * @property {Map<Material, Map<string, DrawMemo>>} memo each material's features, hooks and programs
+ * @property {Map<Material, Map<string, import('./selection.js').DrawMemo>>} memo each material's features, hooks and programs
  * @property {Record<string, Map<unknown, number>> | undefined} masks the frame's materials' features, as collect found them
  *   for this frame, by kind of drawable - worked out by its first draw, read by the rest
- * @property {Map<string, Map<number, { program: import('./programs.js').Program, defines: string[] }>>} programs
+ * @property {Map<string, Map<number, import('./selection.js').Chosen>>} programs
  *   the programs found this frame, by a material's features (their key), then the draw's signature -
  *   shared by materials alike, so a thousand materials of one kind work out their program once
- */
-
-/**
- * What a material's draws share within a frame: its features for the kind of drawable, its shader
- * hooks, and its programs by what else decides one - the draw's signature (see #draw).
- * `own` is the material's part of a draw's signature: its fog, the maps it reads from a second UV set
- * and its hooks.
- * @typedef {{ features: import('../material/features.js').MaterialFeatures, hook: import('./hooks.js').Hook | null, own: number, programs: Map<number, { program: import('./programs.js').Program, defines: string[], shed?: number }>, loading: boolean }} DrawMemo
  */
 
 /**
@@ -239,61 +221,11 @@ let renderers = 0
 const ENCODE = /** @type {[string, string]} */ ([FULLSCREEN_VERTEX, ENCODE_FRAGMENT])
 // a refine sample into the running average
 const ACCUMULATE = /** @type {[string, string]} */ ([FULLSCREEN_VERTEX, ACCUMULATE_FRAGMENT])
-// A draw's program signature is one number: the draw's own 9 flag bits, then the material's part
-// (memoFor) from bit 9, then a skinned or morphed mesh's part from bit 40. Both parts are
-// small numbers handed out in turn, so the whole stays exact - a number is an exact integer only to
-// 2^53, and past it the low bits (instanced, clipped) were lost, one draw taking another's program.
-// Room for 2^31 material parts and 2^13 deform parts.
-const SIGNATURE_DEFORM = 2 ** 40
 /**
- * Each material's own part of a program's signature, as a small number - the same for the same.
- * @type {Map<string, number>}
+ * The traits of the draw being chosen a program (selection.js) - one object, filled for each draw.
+ * @type {import('./selection.js').DrawTraits}
  */
-const OWN_NUMBERS = new Map()
-/** @param {string} key */
-const ownNumber = (key) => {
-  let n = OWN_NUMBERS.get(key)
-  if (n === undefined) OWN_NUMBERS.set(key, n = OWN_NUMBERS.size)
-  return n
-}
-/** A deform's part, by its make-up (deformKey). 0 is none. @type {Map<number, number>} */
-const DEFORM_NUMBERS = new Map([[0, 0]])
-
-/**
- * A skinned or morphed mesh's part of its program's signature - skinned or not, its number of morph
- * targets and whether they move normals, as placementDefines (shape.js) makes its defines - as a small
- * number. Asked every draw: nothing made.
- * @param {DrawItem} item @returns {number}
- */
-function deformKey(item) {
-  const node = /** @type {any} */ (item.node), d = item.geometry.deform
-  if (!d) return 0
-  const targets = node.morphWeights ? d.targets.length : 0
-  const key = (node.skin && d.joints ? 1 : 0) + (targets && d.targets.some((t) => t.normals) ? 2 : 0) + targets * 4
-  let n = DEFORM_NUMBERS.get(key)
-  if (n === undefined) DEFORM_NUMBERS.set(key, n = DEFORM_NUMBERS.size)
-  return n
-}
-
-/** A define's name, without its value or a shared sampler's _FROM. @param {string} d */
-const defineName = (d) => d.split(' ')[0].replace(/_FROM$/, '')
-/**
- * What a lit mesh is drawn without, in turn, on a device without the texture units for all of it -
- * the least missed first: the extensions' maps (their effects kept, at their factors), the caustics
- * on it, glass's colour in its shadows, its shadows' softness, ambient occlusion. A draw has 16 units,
- * and a heavily mapped material in a frame with every kind of shadow, glass and caustics can want more.
- * @type {{ drops: (define: string) => boolean, what: (dropped: string[]) => string }[]}
- */
-const SHED = [
-  {
-    drops: (d) => EXTENSION_MAP_DEFINES.has(defineName(d)),
-    what: (dropped) => dropped.filter((d) => EXTENSION_MAP_DEFINES.has(d)).map((d) => d.toLowerCase().replace(/_(\w)/g, (_, c) => c.toUpperCase())).join(', '),
-  },
-  { drops: (d) => d === 'CAUSTICS', what: () => 'caustics' },
-  { drops: (d) => d === 'SHADOW_GLASS' || d === 'SPOT_SHADOWS_GLASS', what: () => "glass's colour in its shadows" },
-  { drops: (d) => d === 'SHADOW_SOFT' || d === 'SPOT_SHADOWS_SOFT' || d === 'POINT_SHADOW_SOFT', what: () => 'soft shadows' },
-  { drops: (d) => d === 'SSAO' || d === 'SSAO_DEPTH', what: () => 'ambient occlusion' },
-]
+const TRAITS = { kind: 'mesh', item: /** @type {any} */ (null), sprites: false, receives: false, shadows: [], fog: null, shadowTexels: false, ssao: null, behind: false, self: false }
 
 // counting a cap's faces into the stencil: the solids' surfaces, colour and depth left alone
 const CLIP_MASK = /** @type {[string, string]} */ ([MESH_VERTEX, CLIP_ONLY_FRAGMENT])
@@ -1086,39 +1018,6 @@ export class WebGLRenderer {
   }
 
   /**
-   * A material's features, hooks and programs for a kind of drawable, this frame: worked out by its
-   * first draw, read by the rest.
-   * @param {Material} material @param {'mesh' | 'points' | 'lines'} kind @param {FrameState} state
-   * @returns {DrawMemo}
-   */
-  #memoFor(material, kind, state) {
-    let kinds = state.memo.get(material)
-    if (!kinds) state.memo.set(material, kinds = new Map())
-    let memo = kinds.get(kind)
-    if (!memo) {
-      // the features collect found for the sort, when it did (opaque things); else found now
-      const mask = state.masks?.[kind].get(material)
-      const features = mask === undefined ? featuresOf(material, kind) : featuresOfMask(mask, kind), hook = hookFor(material)
-      // what else of the material decides its program, as a number to add to the draw's signature:
-      // its fog, the maps it reads from a second UV set, its hooks - alike in those and in features,
-      // materials share their programs
-      let second = 0
-      const maps = material.mapEntries
-      for (let i = 0; i < maps.length; i++) if (maps[i][1].uvSet === 1) second |= 1 << i
-      // and the maps that share one texture unit, reading the same texture (sharedSamplers) - all of it
-      // as one small number, above the draw's own bits
-      const shared = kind === 'mesh' ? sharedSamplers(material, features).join() : ''
-      const own = ownNumber(`${material.fog ? 1 : 0}|${second}|${hook ? hookId(hook) : 0}|${shared}`) * 512
-      let programs = state.programs.get(features.key)
-      if (!programs) state.programs.set(features.key, programs = new Map())
-      // GLSL of its features or its hooks still loading (parts.js): left out until it arrives
-      const loading = (features.part !== null && !hasParts(features.part)) || hooksLoading(material)
-      kinds.set(kind, memo = { features, hook, own, programs, loading })
-    }
-    return memo
-  }
-
-  /**
    * @param {DrawItem} item @param {FrameDescription} frame @param {boolean} transparent @param {FrameState} state
    * @param {'back' | 'front' | null} [side] only its back or its front faces, whatever its material says
    */
@@ -1140,9 +1039,8 @@ export class WebGLRenderer {
 
     // the program: the material's (its features, its hooks), the frame's (its lights, shadows, fog) and
     // the draw's own - placed by instances or not, cut, drawn as squares, receiving shadows, occluded,
-    // over glass, its geometry's colours and second UVs. Those last are the draw's signature: with the
-    // material, they find the program its first draw this frame worked out
-    const memo = this.#memoFor(material, kind, state)
+    // over glass, posed. A frame's first draw of each kind works it out for the rest (selection.js)
+    const memo = materialMemo(material, kind, state)
     if (memo.loading) {
       // as a program still compiling: drawn once its code is here
       this.info.compiling++
@@ -1150,42 +1048,26 @@ export class WebGLRenderer {
       return
     }
     const hook = memo.hook
-    const signature = ((instances ? 1 : 0) | (item.clip ? 2 : 0) | (sprites ? 4 : 0) | (receives ? 8 : 0) | (ssao ? 16 : 0) | (behind ? 32 : 0)
-      | (geometry.colors !== null ? 64 : 0) | (geometry.uvs2 ? 128 : 0) | (self ? 256 : 0)) + memo.own + deformKey(item) * SIGNATURE_DEFORM
-    let chosen = memo.programs.get(signature)
-    if (!chosen) {
-      // placed and cut as every pass draws it, then the material's features and the frame's lights
-      const defines = [...placementDefines(item), ...this.#defines(kind, material, geometry, state, memo.features)]
-      if (sprites) defines.push('SPRITES')
-      for (const shadow of shadows) {
-        defines.push(shadow.define)
-        if (shadow.soft) defines.push(shadow.soft.define)
-        // glass in the light's way colours it
-        if (shadow.glass) defines.push(shadow.glass.define)
-      }
-      if (shadows.length && frame.shadowTexels) defines.push('DEBUG_SHADOW_TEXELS')
-      if (fog) {
-        defines.push('FOG')
-        if (fog.linear) defines.push('FOG_LINEAR')
-        if (material.blending === 'additive') defines.push('FOG_ADD')
-        else if (material.blending === 'multiply') defines.push('FOG_MULTIPLY')
-      }
-      if (ssao) defines.push('SSAO', ...(ssao.depth ? ['SSAO_DEPTH'] : []))
-      if (behind) defines.push('REFRACTION')
-      if (self) defines.push('GLASS_SELF')
-      // a material's own GLSL, spliced into this program
-      if (hook) defines.push(...hook.defines)
-      chosen = { defines, program: this.#gpu.programs.get(kind, defines, undefined, hook?.source) }
-      memo.programs.set(signature, chosen)
-    }
+    const t = TRAITS
+    t.kind = kind
+    t.item = item
+    t.sprites = sprites
+    t.receives = receives
+    t.shadows = shadows
+    t.fog = fog
+    t.shadowTexels = !!frame.shadowTexels
+    t.ssao = ssao
+    t.behind = !!behind
+    t.self = !!self
+    const programs = this.#gpu.programs
+    let chosen = chooseProgram(t, memo, state, programs)
     if (!this.#settled(chosen, kind, hook, state)) return
     // more textures than the device can sample in one draw - known only once compiled, which can be
-    // frames after it was asked for: drawn with less, a step at a time (SHED), each said once
+    // frames after it was asked for: drawn with less, a step at a time (selection.js SHED), each said once
     while (chosen.program.tooManyTextures) {
-      const less = this.#shed(chosen, material, kind, hook)
+      const less = shedProgram(chosen, t, memo, programs)
       if (!less) break
       chosen = less
-      memo.programs.set(signature, chosen)
       if (!this.#settled(chosen, kind, hook, state)) return
     }
     const program = chosen.program
@@ -1438,24 +1320,6 @@ export class WebGLRenderer {
   }
 
   /**
-   * A draw's program with less in it, for a device without the texture units for all of it: the next
-   * step of SHED that leaves something out - said once for the material - or null when none does.
-   * @param {{ defines: string[], shed?: number }} chosen @param {Material} material
-   * @param {'mesh' | 'points' | 'lines'} kind @param {import('./hooks.js').Hook | null} hook
-   */
-  #shed(chosen, material, kind, hook) {
-    for (let step = chosen.shed ?? 0; step < SHED.length; step++) {
-      const { drops, what } = SHED[step]
-      const dropped = chosen.defines.filter(drops)
-      if (!dropped.length) continue
-      warnOnce(material, `material '${material.name}' samples more textures than this device can in one draw - drawn without ${what(dropped)}`)
-      const defines = chosen.defines.filter((d) => !drops(d))
-      return { defines, program: this.#gpu.programs.get(kind, defines, undefined, hook?.source), shed: step + 1 }
-    }
-    return null
-  }
-
-  /**
    * Whether a draw's program has compiled - finishing it when it has. Still compiling, it is counted
    * and drawn once done, rather than holding up everything else; a frame that must be whole (toImage)
    * waits for it.
@@ -1471,32 +1335,6 @@ export class WebGLRenderer {
     }
     programs.ready(kind, chosen.defines, undefined, hook?.source)
     return true
-  }
-
-  /**
-   * A drawable's defines but its placement: the material's features (features.js), and - for a lit
-   * mesh - the frame's lights and environment.
-   * @param {'mesh' | 'points' | 'lines'} kind @param {Material} material @param {Geometry} geometry @param {FrameState} state
-   * @param {import('../material/features.js').MaterialFeatures} features the material's, for the kind
-   * @returns {string[]}
-   */
-  #defines(kind, material, geometry, state, features) {
-    // drawn in linear light, for a chain that encodes the picture at its end
-    const d = state.linear ? ['LINEAR_OUTPUT'] : []
-    d.push(...definesOf(features, material, geometry))
-    if (kind === 'mesh') {
-      if (!material.unlit) {
-        d.push(...state.lightDefines)
-        if (state.environment) d.push('ENV_MAP')
-        else if (state.studio) d.push('STUDIO')
-      }
-      // maps on the second UV set read it - where the geometry has one
-      d.push(...secondUvDefines(material, geometry, material.mapEntries.map(([slot]) => slot)))
-      // maps of the same texture read through one sampler
-      d.push(...sharedSamplers(material, features))
-    }
-    // (points drawn as squares add SPRITES - see #draw, which knows the node)
-    return d
   }
 }
 

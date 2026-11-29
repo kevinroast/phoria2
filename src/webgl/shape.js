@@ -10,6 +10,21 @@ import { glassFilterParts, secondUvDefines } from '../material/features.js'
 /** @import { Texture } from '../material/Texture.js' */
 
 /**
+ * The skin a drawable is posed by on the GPU - its node's, where its geometry has the joints - or null.
+ * @param {any} node @param {import('../geometry/Geometry.js').Geometry} geometry
+ * @returns {import('../scene/deform.js').Skin | null}
+ */
+export const skinOf = (node, geometry) => (node.skin && geometry.deform?.joints ? node.skin : null)
+
+/**
+ * How many blend shapes a drawable mixes on the GPU - where its node has weights and its geometry the
+ * targets - or 0.
+ * @param {any} node @param {import('../geometry/Geometry.js').Geometry} geometry
+ * @returns {number}
+ */
+export const morphCount = (node, geometry) => (node.morphWeights ? geometry.deform?.targets.length ?? 0 : 0)
+
+/**
  * How an item is placed and cut - every pass that draws it, the picture's own included: its
  * instances, and the clip that cuts it.
  * @param {DrawItem} item
@@ -19,9 +34,8 @@ export function placementDefines(item) {
   const defines = item.instances ? ['INSTANCED'] : []
   if (item.clip) defines.push('CLIP')
   // a skinned or morphed mesh, posed on the GPU - in every pass, so its shadow and pick follow it
-  const node = /** @type {any} */ (item.node)
-  if (node.skin && item.geometry.deform?.joints) defines.push('SKINNED')
-  const targets = node.morphWeights ? item.geometry.deform?.targets.length ?? 0 : 0
+  if (skinOf(item.node, item.geometry)) defines.push('SKINNED')
+  const targets = morphCount(item.node, item.geometry)
   if (targets) defines.push(`MORPH ${targets}`, `MORPH_STRIDE ${morphStride(item.geometry)}`)
   return defines
 }
@@ -33,12 +47,12 @@ export function placementDefines(item) {
  * @param {DrawItem} item @param {import('./resources.js').Resources} resources
  */
 export function setPlacementUniforms(program, item, resources) {
-  const node = /** @type {any} */ (item.node)
-  if (node.skin && item.geometry.deform?.joints) {
-    node.skin.update(item.worldMatrix)
-    program.set('uJoints', resources.jointTexture(node.skin))
+  const node = /** @type {any} */ (item.node), skin = skinOf(node, item.geometry)
+  if (skin) {
+    skin.update(item.worldMatrix)
+    program.set('uJoints', resources.jointTexture(skin))
   }
-  if (node.morphWeights && item.geometry.deform?.targets.length) {
+  if (morphCount(node, item.geometry)) {
     program.set('uMorphs', resources.morphTexture(item.geometry))
     program.set('uMorphWeights', node.morphWeights)
     program.set('uMorphVertices', item.geometry.vertexCount)
