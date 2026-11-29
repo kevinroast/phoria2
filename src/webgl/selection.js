@@ -6,6 +6,7 @@
 // apart everything the defines do: drawSignature and drawDefines are written side by side here, and
 // with `checking.on` (the tests) every draw works its defines out again and compares.
 import { EXTENSION_MAP_DEFINES, definesOf, featuresOf, featuresOfMask, secondUvDefines, sharedSamplers } from '../material/features.js'
+import { SLOT_OF_DEFINE } from '../material/maps.js'
 import { warnOnce } from '../validate.js'
 import { hookFor, hooksLoading } from './hooks.js'
 import { hasParts } from './parts.js'
@@ -212,7 +213,7 @@ const defineName = (d) => d.split(' ')[0].replace(/_FROM$/, '')
 const SHED = [
   {
     drops: (d) => EXTENSION_MAP_DEFINES.has(defineName(d)),
-    what: (dropped) => dropped.filter((d) => EXTENSION_MAP_DEFINES.has(d)).map((d) => d.toLowerCase().replace(/_(\w)/g, (_, c) => c.toUpperCase())).join(', '),
+    what: (dropped) => dropped.filter((d) => EXTENSION_MAP_DEFINES.has(d)).map((d) => SLOT_OF_DEFINE[d]).join(', '),
   },
   { drops: (d) => d === 'CAUSTICS', what: () => 'caustics' },
   { drops: (d) => d === 'SHADOW_GLASS' || d === 'SPOT_SHADOWS_GLASS', what: () => "glass's colour in its shadows" },

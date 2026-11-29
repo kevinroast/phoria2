@@ -7,6 +7,7 @@
 // the material is lit (not unlit). The geometry is given where a feature depends on it (vertex
 // colours, a second UV set); for the variant key it is left out.
 
+import { MAP_SLOTS } from './maps.js'
 /** @import { Material } from './Material.js' */
 /** @import { Texture } from './Texture.js' */
 /** @import { Geometry } from '../geometry/Geometry.js' */
@@ -38,51 +39,23 @@ const EMISSIVE = new Float32Array(3), SPECULAR = new Float32Array(4)
 const ALL = /** @type {const} */ (['mesh', 'points', 'lines'])
 
 /**
- * The maps a mesh reads - their material slot, sampler, define, and whether only lit materials read
- * them. A map that scales an effect (`needs`) is read only when the material has that effect - a
- * clearcoat map without a coat reads nothing. The matcap last: it takes no UVs.
+ * The maps a mesh reads (maps.js) - their material slot, sampler, define, and whether only lit
+ * materials read them. A map that scales an effect (`needs`) is read only when the material has that
+ * effect - a clearcoat map without a coat reads nothing.
  */
-export const MAPS = /** @type {const} */ ([
-  { slot: 'map', uniform: 'uMap', define: 'MAP', lit: false },
-  { slot: 'roughnessMap', uniform: 'uRoughnessMap', define: 'ROUGHNESS_MAP', lit: true },
-  { slot: 'metalnessMap', uniform: 'uMetalnessMap', define: 'METALNESS_MAP', lit: true },
-  { slot: 'normalMap', uniform: 'uNormalMap', define: 'NORMAL_MAP', lit: true },
-  { slot: 'bumpMap', uniform: 'uBumpMap', define: 'BUMP_MAP', lit: true },
-  { slot: 'aoMap', uniform: 'uAoMap', define: 'AO_MAP', lit: true },
-  { slot: 'emissiveMap', uniform: 'uEmissiveMap', define: 'EMISSIVE_MAP', lit: false },
-  { slot: 'lightMap', uniform: 'uLightMap', define: 'LIGHT_MAP', lit: true },
-  { slot: 'iridescenceThicknessMap', uniform: 'uIridescenceThicknessMap', define: 'IRIDESCENCE_THICKNESS_MAP', lit: true },
-  { slot: 'thicknessMap', uniform: 'uThicknessMap', define: 'THICKNESS_MAP', lit: true },
-  // the extensions' maps (glTF's KHR_materials_*): each scales or tints its effect across the surface
-  { slot: 'transmissionMap', uniform: 'uTransmissionMap', define: 'TRANSMISSION_MAP', lit: true, needs: 'transmission' },
-  { slot: 'clearcoatMap', uniform: 'uClearcoatMap', define: 'CLEARCOAT_MAP', lit: true, needs: 'clearcoat' },
-  { slot: 'clearcoatRoughnessMap', uniform: 'uClearcoatRoughnessMap', define: 'CLEARCOAT_ROUGHNESS_MAP', lit: true, needs: 'clearcoat' },
-  { slot: 'clearcoatNormalMap', uniform: 'uClearcoatNormalMap', define: 'CLEARCOAT_NORMAL_MAP', lit: true, needs: 'clearcoat' },
-  { slot: 'sheenColorMap', uniform: 'uSheenColorMap', define: 'SHEEN_COLOR_MAP', lit: true, needs: 'sheen' },
-  { slot: 'sheenRoughnessMap', uniform: 'uSheenRoughnessMap', define: 'SHEEN_ROUGHNESS_MAP', lit: true, needs: 'sheen' },
-  { slot: 'iridescenceMap', uniform: 'uIridescenceMap', define: 'IRIDESCENCE_MAP', lit: true, needs: 'iridescence' },
-  { slot: 'specularIntensityMap', uniform: 'uSpecularIntensityMap', define: 'SPECULAR_INTENSITY_MAP', lit: true },
-  { slot: 'specularColorMap', uniform: 'uSpecularColorMap', define: 'SPECULAR_COLOR_MAP', lit: true },
-  { slot: 'anisotropyMap', uniform: 'uAnisotropyMap', define: 'ANISOTROPY_MAP', lit: true, needs: 'anisotropy' },
-  { slot: 'translucencyMap', uniform: 'uTranslucencyMap', define: 'TRANSLUCENCY_MAP', lit: true, needs: 'translucency' },
-  { slot: 'translucencyColorMap', uniform: 'uTranslucencyColorMap', define: 'TRANSLUCENCY_COLOR_MAP', lit: true, needs: 'translucency' },
-  { slot: 'matcap', uniform: 'uMatcap', define: 'MATCAP', lit: true },
-])
+export const MAPS = MAP_SLOTS
 /** A map slot's sampler. */
 export const MAP_UNIFORMS = Object.fromEntries(MAPS.map((m) => [m.slot, m.uniform]))
 const MAP_DEFINES = Object.fromEntries(MAPS.map((m) => [m.slot, m.define]))
 /**
  * The extensions' maps' defines (glTF's KHR_materials_* textures): what a material too heavily mapped
  * for the device's texture units is drawn without - its effects kept, at their factors.
+ * @type {Set<string>}
  */
-export const EXTENSION_MAP_DEFINES = /** @type {Set<string>} */ (new Set(['transmissionMap', 'clearcoatMap', 'clearcoatRoughnessMap', 'clearcoatNormalMap', 'sheenColorMap',
-  'sheenRoughnessMap', 'iridescenceMap', 'specularIntensityMap', 'specularColorMap', 'anisotropyMap', 'translucencyMap',
-  'translucencyColorMap'].map((slot) => MAP_DEFINES[slot])))
-// the order the lit shader declares its maps' samplers in: a map can borrow one declared before it
-const SAMPLER_ORDER = ['map', 'emissiveMap', 'roughnessMap', 'metalnessMap', 'normalMap', 'bumpMap', 'aoMap', 'lightMap',
-  'iridescenceThicknessMap', 'thicknessMap', 'transmissionMap', 'clearcoatMap', 'clearcoatRoughnessMap', 'clearcoatNormalMap',
-  'sheenColorMap', 'sheenRoughnessMap', 'iridescenceMap', 'specularIntensityMap', 'specularColorMap', 'anisotropyMap',
-  'translucencyMap', 'translucencyColorMap']
+export const EXTENSION_MAP_DEFINES = new Set(MAPS.filter((m) => 'extension' in m).map((m) => m.define))
+// the maps that can share a sampler, in the table's order: the first of a texture's slots reads it for
+// the rest - the base map first, never another's
+const SAMPLER_ORDER = MAPS.filter((m) => m.slot !== 'matcap').map((m) => m.slot)
 
 /**
  * The maps a material reads that are the same texture as one it reads already - glTF packs several in

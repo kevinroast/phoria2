@@ -26,6 +26,26 @@ describe('the feature table', () => {
     expect(Number.isSafeInteger(2 ** FEATURES.length - 1)).toBe(true)
   })
 
+  it('has every map slot (material/maps.js) where the rest of phoria2 looks for it - the material, the schema, the lit shader', async () => {
+    const { MAP_SLOTS } = await import('../src/material/maps.js')
+    const schema = JSON.parse(readFileSync('schema/scene.schema.json', 'utf8'))
+    const shaders = readFileSync('src/webgl/shaders.js', 'utf8')
+    const missing = []
+    for (const { slot, uniform, define, linear } of MAP_SLOTS) {
+      const own = Object.getOwnPropertyDescriptor(Material.prototype, slot)
+      if (!own?.get || !own.set) missing.push(`${slot}: no getter and setter on Material`)
+      if (!schema.$defs.material.properties[slot]) missing.push(`${slot}: not in the schema's material`)
+      // declared in the lit shader - through sampler(), which lets it borrow a shared texture's, or plainly
+      if (!shaders.includes(`sampler('${uniform}', '${define}')`) && !shaders.includes(`uniform sampler2D ${uniform};`)) missing.push(`${slot}: no ${uniform} in the shaders`)
+      // Material makes a slot's texture in the table's colour space - its own list gone (a wrong flag in
+      // the table is for the glTF tests, which load each map in the space its kind of texture is)
+      if (new Material({ [slot]: tex() })[slot]?.colorSpace !== (linear ? 'linear' : 'srgb')) missing.push(`${slot}: not ${linear ? 'linear' : 'sRGB'}`)
+    }
+    expect(missing).toEqual([])
+    // the base map first: a texture's first slot reads it for the others, and uMap borrows from none
+    expect(MAP_SLOTS[0].slot).toBe('map')
+  })
+
   it("a material's variant key tells apart what its defines tell apart", () => {
     // the sort key used to leave these out, which the defines don't
     const keys = [{}, { doubleSided: true }, { triplanar: 2, map: tex() }, { map: tex() }, { blending: 'additive', transparent: true }]

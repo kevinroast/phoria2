@@ -1,6 +1,7 @@
 import { Color } from '../value/Color.js'
 import { checkNumber, checkOneOf, checkOptions, describe, fail, warnOnce } from '../validate.js'
 import { Texture } from './Texture.js'
+import { MAP_SLOTS } from './maps.js'
 
 /** @import { ColorInput } from '../types.js' */
 /** @import { TextureOptions } from './Texture.js' */
@@ -160,15 +161,13 @@ import { Texture } from './Texture.js'
  * @property {number} [dashOffset] Lines: moves the dashes along the lines - animate it for flow (default 0)
  */
 
-// the matcap last: the first map's repeat and offset are every map's, and a matcap has none
-const MAPS = ['map', 'roughnessMap', 'metalnessMap', 'normalMap', 'bumpMap', 'aoMap', 'emissiveMap', 'lightMap', 'iridescenceThicknessMap', 'thicknessMap',
-  // the extensions' own maps, each scaling or tinting its effect across the surface
-  'transmissionMap', 'clearcoatMap', 'clearcoatRoughnessMap', 'clearcoatNormalMap', 'sheenColorMap', 'sheenRoughnessMap', 'iridescenceMap',
-  'specularIntensityMap', 'specularColorMap', 'anisotropyMap', 'translucencyMap', 'translucencyColorMap', 'matcap']
+// the map slots (maps.js) - the matcap last: the first map's repeat and offset are every map's, and a
+// matcap has none
+/** @type {string[]} */
+const MAPS = MAP_SLOTS.map((m) => m.slot)
 // data maps hold numbers, not colours
-const LINEAR_MAPS = new Set(['roughnessMap', 'metalnessMap', 'normalMap', 'bumpMap', 'aoMap', 'iridescenceThicknessMap', 'thicknessMap',
-  'transmissionMap', 'clearcoatMap', 'clearcoatRoughnessMap', 'clearcoatNormalMap', 'sheenRoughnessMap', 'iridescenceMap', 'specularIntensityMap',
-  'anisotropyMap', 'translucencyMap'])
+/** @type {Set<string>} */
+const LINEAR_MAPS = new Set(MAP_SLOTS.filter((m) => m.linear).map((m) => m.slot))
 const FLAGS = ['unlit', 'flatShading', 'doubleSided', 'vertexColors', 'depthWrite', 'depthTest', 'sizeAttenuation', 'transparent', 'fog', 'thinWalled']
 const NUMBERS = { opacity: [0, 1], roughness: [0, 1], metalness: [0, 1], emissiveIntensity: [0, Infinity], size: [0, Infinity], width: [0, Infinity],
   alphaTest: [0, 1], normalScale: [-Infinity, Infinity], aoMapIntensity: [0, 1], triplanar: [0, Infinity], bumpScale: [-Infinity, Infinity],
