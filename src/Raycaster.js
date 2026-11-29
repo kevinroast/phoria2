@@ -73,7 +73,7 @@ export class Raycaster {
   setFromCamera(ndc, camera) {
     camera.updateWorld()
     this.camera = camera
-    if (/** @type {any} */ (camera.constructor).type === 'orthographic-camera') {
+    if (camera.isOrthographic) {
       // parallel rays: from the near plane, straight through to the far one
       const inv = mat4.invert(new Float32Array(16), mat4.multiply(new Float32Array(16), camera.projectionMatrix, camera.viewMatrix))
       if (!inv) return this

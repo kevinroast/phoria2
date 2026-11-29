@@ -68,6 +68,21 @@ export class Camera extends Node {
     if (options.target !== undefined) this.target = Vec3.fromInput(options.target, owner)
   }
 
+  /** @internal Draws in parallel - the same size at any distance - rather than in perspective. @returns {boolean} */
+  get isOrthographic() {
+    return false
+  }
+
+  /**
+   * @internal How tall the view is, in world units, this far ahead of the camera - a pixel's size there
+   * is this over the view's height in pixels. From the projection, for any camera.
+   * @param {number} distance @returns {number}
+   */
+  viewHeightAt(distance) {
+    const p = this.projectionMatrix
+    return p[11] === 0 ? 2 / p[5] : 2 * distance / p[5]
+  }
+
   /**
    * When set, the camera turns to face it every frame. In the same space as `position` (world
    * space for a camera that isn't parented). Orbit controls use it as their pivot. Assigning copies
@@ -133,6 +148,11 @@ export class PerspectiveCamera extends Camera {
 
   /** Vertical field of view in degrees. */
   fov = 50
+
+  /** @internal @param {number} distance @returns {number} */
+  viewHeightAt(distance) {
+    return 2 * distance * Math.tan(this.fov * Math.PI / 360)
+  }
   /**
    * Depth of field: the lens's radius, in world units - 0 (default) a pinhole, everything sharp.
    * Wider, what is nearer or further than `focusDistance` blurs. Shown in a refined picture (the
@@ -191,6 +211,16 @@ export class OrthographicCamera extends Camera {
 
   /** Height of the view in world units; the width follows the aspect. */
   height = 10
+
+  /** @internal @returns {boolean} */
+  get isOrthographic() {
+    return true
+  }
+
+  /** @internal The same at any distance. @returns {number} */
+  viewHeightAt() {
+    return this.height
+  }
 
   /** @param {CameraOptions & { height?: number }} [options] */
   constructor(options = {}) {

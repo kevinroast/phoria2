@@ -3,7 +3,7 @@
 // its shader hooks. One place says how, so a new kind of shape reaches every pass at once.
 import { hookFor, passDefines } from './hooks.js'
 import { morphStride, uvMatrix } from './resources.js'
-import { glassFilterParts, secondUvDefines } from '../material/features.js'
+import { featureDefines, glassFilterParts, secondUvDefines } from '../material/features.js'
 
 /** @import { DrawItem } from '../frame.js' */
 /** @import { Hook } from './hooks.js' */
@@ -57,6 +57,20 @@ export function setPlacementUniforms(program, item, resources) {
     program.set('uMorphWeights', node.morphWeights)
     program.set('uMorphVertices', item.geometry.vertexCount)
   }
+}
+
+/**
+ * How a point set's points are shaped - the same in every pass that draws them, the picture's and the
+ * pick's: sized by distance and round unless a map draws them, as the feature table says
+ * (SIZE_ATTENUATION, MAP), and drawn as camera-facing squares (SPRITES) where the node asks.
+ * @param {DrawItem} item
+ * @returns {string[]}
+ */
+export function pointsDefines(item) {
+  /** @type {string[]} */
+  const d = featureDefines(item.material, 'points', item.geometry).filter((x) => x === 'SIZE_ATTENUATION' || x === 'MAP')
+  if (/** @type {any} */ (item.node).drawsSprites) d.push('SPRITES')
+  return d
 }
 
 /**

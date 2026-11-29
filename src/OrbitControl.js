@@ -237,13 +237,13 @@ export class OrbitControl {
   }
 
   get #orthographic() {
-    return /** @type {any} */ (this.camera).constructor.type === 'orthographic-camera'
+    return this.camera.isOrthographic
   }
 
   // half the view's height at the target, in world units
   #halfHeight() {
     const cam = /** @type {any} */ (this.camera)
-    return this.#orthographic ? cam.height / 2 : this.spherical.distance * Math.tan(cam.fov * Math.PI / 360)
+    return cam.viewHeightAt(this.spherical.distance) / 2
   }
 
   /** Move the camera and target together by screen pixels; the scene follows the pointer. @param {number} dx @param {number} dy */
@@ -254,9 +254,7 @@ export class OrbitControl {
     const up = new Vec3(m[4], m[5], m[6]).normalize()
     const cam = /** @type {any} */ (this.camera)
     const height = this.element.clientHeight || 1
-    const worldPerPixel = this.#orthographic
-      ? cam.height / height
-      : 2 * this.spherical.distance * Math.tan((cam.fov * Math.PI / 180) / 2) / height
+    const worldPerPixel = cam.viewHeightAt(this.spherical.distance) / height
     const move = right.multiplyScalar(-dx * worldPerPixel).add(up.multiplyScalar(dy * worldPerPixel))
     this.camera.position.add(move)
     this.target.add(move)

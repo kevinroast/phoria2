@@ -57,7 +57,7 @@ function solidBounds(items) {
 export function explain(info) {
   const { frame, bounds } = info
   const cam = /** @type {any} */ (frame.camera.camera)
-  const ortho = cam.constructor.type === 'orthographic-camera'
+  const ortho = cam.isOrthographic
   const lines = []
   const warnings = []
 
@@ -88,7 +88,7 @@ export function explain(info) {
     const distance = Math.hypot(cam.position[0] - centre[0], cam.position[1] - centre[1], cam.position[2] - centre[2])
     // the drawn box as it lands on screen; a sphere's guess when part of it is behind the camera
     const fills = info.fills
-    const viewHeight = ortho ? cam.height : 2 * distance * Math.tan(cam.fov * Math.PI / 360)
+    const viewHeight = cam.viewHeightAt(distance)
     const fill = fills ? Math.max(fills.width, fills.height) : (2 * radius) / viewHeight
     const pct = (f) => `${Math.round(f * 100)}%`
     lines.push(`Bounds: ${vec(bounds.min)} to ${vec(bounds.max)}, centre ${vec(centre)}, radius ${fmt(radius)}; ` +
@@ -178,7 +178,7 @@ export function explain(info) {
   for (const { material } of items) for (const [, t] of material.allTextures) if (/** @type {any} */ (t).isRenderTexture) renderTextures.add(t)
   if (renderTextures.size) {
     const every = (/** @type {any} */ rt) => (rt.update === 'frame' ? 'each frame' : rt.update === 'manual' ? 'when asked (needsUpdate)' : `every ${rt.update} frames`)
-    const kind = (/** @type {any} */ rt) => (rt.camera.constructor.type === 'orthographic-camera' ? 'orthographic' : 'perspective')
+    const kind = (/** @type {any} */ rt) => (rt.camera.isOrthographic ? 'orthographic' : 'perspective')
     lines.push(`Render textures: ${[...renderTextures].map((rt) => `${rt.width} x ${rt.height} from a ${kind(rt)} camera, drawn ${every(rt)}${rt.scene ? ' (its own scene)' : ''}`).join('; ')}`)
   }
 

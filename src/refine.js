@@ -82,8 +82,8 @@ export function lensSample(n) {
  */
 export function lensFrame(frame, n, aperture, focus) {
   const p = frame.camera.projection
-  // an orthographic projection: nothing to focus
-  if (!(aperture > 0) || !(focus > 0) || p[11] === 0) return
+  // an orthographic camera: nothing to focus
+  if (!(aperture > 0) || !(focus > 0) || frame.camera.camera.isOrthographic) return
   const [x, y] = lensSample(n), dx = x * aperture, dy = y * aperture
   // the eye, moved across the view: its right and up are the view's first two rows
   const view = frame.camera.view.clone()

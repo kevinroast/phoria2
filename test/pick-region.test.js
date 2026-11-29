@@ -30,6 +30,34 @@ async function ready(scene) {
   return { renderer, frame, pickDraws }
 }
 
+describe('picking points', () => {
+  it('shapes them as the picture does - sized by distance, round unless mapped, drawn as squares - from the same table', async () => {
+    const { Texture } = await import('../src/index.js')
+    const map = new Texture({ image: { data: new Uint8Array(4), width: 1, height: 1 } })
+    const shaping = ['SIZE_ATTENUATION', 'MAP', 'SPRITES']
+    for (const [material, sized] of /** @type {const} */ ([[{}, false], [{ sizeAttenuation: false }, false], [{ map }, false], [{ map, sizeAttenuation: false }, true]])) {
+      const { gl, sources } = fakeGL()
+      const renderer = new WebGLRenderer({ canvas: fakeCanvas(gl) })
+      renderer.setSize(64, 64)
+      const scene = new Scene()
+      const positions = [0, 0, 0, 1, 0, 0]
+      scene.add(new Points({ geometry: new Geometry(sized ? { positions, sizes: [1, 2] } : { positions }), material }))
+      let loaded = 0
+      renderer.onReady = () => loaded++
+      let frame = renderer.render(scene, camera())
+      renderer.pick(frame, 32, 32)
+      await vi.waitFor(() => expect(loaded).toBeGreaterThan(0))
+      frame = renderer.render(scene, camera())
+      renderer.pick(frame, 32, 32)
+      const definesOf = (/** @type {string} */ s) => shaping.filter((d) => new RegExp(`#define ${d}\\b`).test(s))
+      const drawn = sources.filter((s) => s.includes('gl_PointSize') || s.includes('vPointIndex')).find((s) => !s.includes('PICK'))
+      const picked = sources.find((s) => s.includes('#define PICK') && s.includes('#define POINTS'))
+      expect(drawn && picked).toBeTruthy()
+      expect(definesOf(/** @type {string} */ (picked))).toEqual(definesOf(/** @type {string} */ (drawn)))
+    }
+  })
+})
+
 /** A 5 x 5 grid of unit boxes across the view, the middle one at the origin. @param {Scene} scene */
 const grid = (scene) => {
   const boxes = []

@@ -167,8 +167,7 @@ export class TransformHandle {
     this.node.position.copy(at)
     const view = this.#view, cam = /** @type {any} */ (view.camera)
     const height = view.canvas.clientHeight || 1
-    const perPixel = cam.constructor.type === 'orthographic-camera' ? cam.height / height
-      : 2 * cam.position.distanceTo(at) * Math.tan(cam.fov * Math.PI / 360) / height
+    const perPixel = cam.viewHeightAt(cam.position.distanceTo(at)) / height
     // round the target's footprint, at least
     // every frame: the quick bounds, not an animated character posed on the CPU each time
     const box = target.quickBounds(), size = box.isEmpty() ? 0 : Math.hypot(box.max[0] - box.min[0], box.max[2] - box.min[2]) / 2

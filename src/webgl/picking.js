@@ -4,7 +4,7 @@
 // Loaded the first time a View picks.
 import { CLIP, COMMON, CUTOUT, LINES_VERTEX, MESH_VERTEX, POINTS_VERTEX } from './shaders.js'
 import { hookFor, passDefines, setHookUniforms } from './hooks.js'
-import { setPlacementUniforms, setShapeUniforms, shapeDefines } from './shape.js'
+import { pointsDefines, setPlacementUniforms, setShapeUniforms, shapeDefines } from './shape.js'
 import { makeTarget } from './targets.js'
 import * as mat4 from '../math/mat4.js'
 import { drawKind } from '../scene/kinds.js'
@@ -55,7 +55,8 @@ void main() {
   }
 #endif
   cutOut();
-#ifdef ROUND
+#if defined(POINTS) && !defined(MAP)
+// a round point (no map draws it): its corners can't be picked
 #ifdef SPRITES
   vec2 p = vUv * 2.0 - 1.0;
 #else
@@ -251,12 +252,8 @@ export class Picker {
     // a mesh as the picture draws its shape - instanced, clipped, cut out, moved by its hooks
     const shape = kind === 'mesh' ? shapeDefines(item, true) : null
     const defines = ['PICK', ...(shape ? shape.defines : instances ? ['INSTANCED'] : [])]
-    const sprites = kind === 'points' && /** @type {any} */ (node).drawsSprites
-    if (kind === 'points') {
-      if (material.sizeAttenuation) defines.push('SIZE_ATTENUATION')
-      if (!material.map) defines.push('ROUND')
-      if (sprites) defines.push('SPRITES')
-    }
+    // points shaped as the picture shapes them
+    if (kind === 'points') defines.push('POINTS', ...pointsDefines(item))
     const hook = shape ? shape.hook : hookFor(material)
     if (hook && !shape) defines.push(...passDefines(hook, false))
     const program = this.programs.ready(`pick-${kind}`, defines, SOURCES[kind], hook?.source)
@@ -292,7 +289,7 @@ export class Picker {
       // sizes as drawn: world sizes scale by the real projection, not the zoomed one
       program.set('uSize', material.sizeAttenuation ? material.size : material.size * pixelRatio)
       program.set('uScale', frame.camera.projection[5] * height / 2)
-      if (sprites) {
+      if (/** @type {any} */ (node).drawsSprites) {
         // squares, in whatever order they were last drawn - each says which point it is
         program.set('uResolution', [REGION, REGION])
         const buffers = this.resources.sprites(geometry)

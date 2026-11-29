@@ -68,6 +68,20 @@ describe('Node transforms', () => {
   })
 })
 
+describe('cameras', () => {
+  it('say how tall their view is at a distance, and whether they draw in parallel - as their projection does', async () => {
+    const { OrthographicCamera, Camera } = await import('../src/scene/cameras.js')
+    const persp = new PerspectiveCamera({ fov: 60, aspect: 1.5 }), ortho = new OrthographicCamera({ height: 8, aspect: 1.5 })
+    expect([persp.isOrthographic, ortho.isOrthographic]).toEqual([false, true])
+    // each one's own answer, against the projection's - what any camera falls back on
+    const fromProjection = (/** @type {any} */ cam, /** @type {number} */ d) => Camera.prototype.viewHeightAt.call(cam, d)
+    expect(persp.viewHeightAt(10)).toBeCloseTo(fromProjection(persp, 10), 6)
+    expect(persp.viewHeightAt(10)).toBeCloseTo(2 * 10 * Math.tan(Math.PI / 6), 6)
+    expect([ortho.viewHeightAt(1), ortho.viewHeightAt(100)]).toEqual([8, 8])
+    expect(fromProjection(ortho, 100)).toBeCloseTo(8, 6)
+  })
+})
+
 describe('graph management', () => {
   it('adds, reparents and finds', () => {
     const a = new Group({ name: 'a' }), b = new Group({ name: 'b' })

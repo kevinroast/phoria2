@@ -887,7 +887,7 @@ export class View {
     if (direction.len() === 0) direction.set(0, 0.3, 1).normalize()
     const points = target instanceof Box3 ? corners(target) : this.#drawnPoints(target, direction)
     if (!points.length) return null
-    const ortho = cam.constructor.type === 'orthographic-camera'
+    const ortho = cam.isOrthographic
     const { center, size } = fitPoints(points, direction, { aspect: cam.aspect, fov: ortho ? undefined : cam.fov, padding })
     const radius = Math.max(1e-3, ...points.map((p) => Math.hypot(p[0] - center[0], p[1] - center[1], p[2] - center[2])))
     if (ortho) {
@@ -952,13 +952,9 @@ export class View {
    * @returns {Hit | null}
    */
   pick(x, y) {
-    if (typeof x === 'object') {
-      const rect = this.canvas.getBoundingClientRect()
-      y = x.clientY - rect.top
-      x = x.clientX - rect.left
-    }
+    ;[x, y] = this.#canvasPoint(x, y)
     const frame = this.#gpuFrame()
-    const found = frame ? this.renderer.pick(frame, x, /** @type {number} */ (y)) : undefined
+    const found = frame ? this.renderer.pick(frame, x, y) : undefined
     if (found === undefined) return this.pickAll(x, y)[0] ?? null
     return found && this.#exact(found, frame)
   }
@@ -975,13 +971,32 @@ export class View {
    * @returns {import('./value/Ray.js').Ray}
    */
   rayAt(x, y) {
-    if (typeof x === 'object') {
-      const rect = this.canvas.getBoundingClientRect()
-      y = x.clientY - rect.top
-      x = x.clientX - rect.left
-    }
-    const ndc = [(x / (this.#width || 1)) * 2 - 1, 1 - (/** @type {number} */ (y) / (this.#height || 1)) * 2]
-    return new Raycaster().setFromCamera(ndc, this.camera).ray
+    return new Raycaster().setFromCamera(this.#ndc(...this.#canvasPoint(x, y)), this.camera).ray
+  }
+
+  /**
+   * A canvas position - CSS pixels from its top left - given as those or as a pointer event.
+   * @param {number | { clientX: number, clientY: number }} x @param {number} [y]
+   * @returns {[number, number]}
+   */
+  #canvasPoint(x, y) {
+    if (typeof x !== 'object') return [x, /** @type {number} */ (y)]
+    const rect = this.canvas.getBoundingClientRect()
+    return [x.clientX - rect.left, x.clientY - rect.top]
+  }
+
+  /** A canvas position in normalised device coordinates: -1 to 1 across, y up. @param {number} x @param {number} y @returns {[number, number]} */
+  #ndc(x, y) {
+    return [(x / (this.#width || 1)) * 2 - 1, 1 - (y / (this.#height || 1)) * 2]
+  }
+
+  /**
+   * Where the pointer is, from one of its events: on the canvas, and in the page.
+   * @param {{ clientX: number, clientY: number }} e
+   */
+  #pointerAt(e) {
+    const [x, y] = this.#canvasPoint(e)
+    return { x, y, clientX: e.clientX, clientY: e.clientY, event: /** @type {PointerEvent} */ (e) }
   }
 
   /** The last frame, when it is big enough that picking on the GPU pays. */
@@ -1091,19 +1106,10 @@ export class View {
 
   /** Every hit under a canvas position, nearest first. @param {number | MouseEvent} x @param {number} [y] @returns {Hit[]} */
   pickAll(x, y) {
-    if (typeof x === 'object') {
-      const rect = this.canvas.getBoundingClientRect()
-      y = x.clientY - rect.top
-      x = x.clientX - rect.left
-    }
-    const ndc = [(x / this.#width) * 2 - 1, 1 - (/** @type {number} */ (y) / this.#height) * 2]
-    const raycaster = new Raycaster().setFromCamera(ndc, this.camera)
+    const raycaster = new Raycaster().setFromCamera(this.#ndc(...this.#canvasPoint(x, y)), this.camera)
     // a few pixels' tolerance for points and lines, as world units at the target's distance
     const cam = /** @type {any} */ (this.camera)
-    const distance = cam.position.distanceTo(cam.target ?? [0, 0, 0])
-    const worldPerPixel = cam.constructor.type === 'orthographic-camera'
-      ? cam.height / this.#height
-      : 2 * distance * Math.tan(cam.fov * Math.PI / 360) / this.#height
+    const worldPerPixel = cam.viewHeightAt(cam.position.distanceTo(cam.target ?? [0, 0, 0])) / (this.#height || 1)
     raycaster.threshold = 4 * worldPerPixel
     this.scene.updateWorldTree()
     return raycaster.intersect(this.scene)
@@ -1347,7 +1353,7 @@ export class View {
     const k = scale / this.#applied
     this.#applied = scale
     if (Math.abs(k - 1) < 1e-9) return
-    if (cam.constructor.type === 'orthographic-camera') cam.height *= k
+    if (cam.isOrthographic) cam.height *= k
     else if (cam.target) {
       const offset = cam.position.clone().sub(cam.target).multiplyScalar(k)
       cam.position.copy(cam.target).add(offset)
@@ -1487,10 +1493,7 @@ export class View {
       return
     }
     this.#labelHover = type === 'over' ? hit : null
-    if (e) {
-      const rect = this.canvas.getBoundingClientRect()
-      this.#pointer = { x: e.clientX - rect.left, y: e.clientY - rect.top, clientX: e.clientX, clientY: e.clientY, event: /** @type {PointerEvent} */ (e) }
-    }
+    if (e) this.#pointer = this.#pointerAt(e)
     if (type === 'out') this.#pointer = null
     this.#pickPending = true
     this.#schedule()
@@ -1551,10 +1554,7 @@ export class View {
 
   #listen() {
     const canvas = this.canvas
-    const at = (e) => {
-      const rect = canvas.getBoundingClientRect()
-      return { x: e.clientX - rect.left, y: e.clientY - rect.top, clientX: e.clientX, clientY: e.clientY, event: e }
-    }
+    const at = (e) => this.#pointerAt(e)
     const move = (e) => {
       // the pointer takes over from the keyboard
       if (this.#keyFocus) this.#keyboard?.clear()
