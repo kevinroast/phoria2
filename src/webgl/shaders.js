@@ -1956,7 +1956,7 @@ export const HOOK_SOURCE_NUMBERS = { vertex: 101, fragment: 102, lit: 103 }
  */
 export function shaderSource(kind, defines, hooks = null) {
   const header = `#version 300 es\n${defines.map((d) => `#define ${d}\n`).join('')}`
-  const [vs, fs] = (typeof kind === 'string' ? SOURCES[kind] : kind).map(withParts)
+  const [vs, fs] = (typeof kind === 'string' ? SOURCES[kind] : kind).map((source) => withParts(source, defines))
   if (!hooks) return [header + vs, header + fs]
   if (typeof kind === 'string') checkMarkers(kind, vs, fs, hooks)
   const first = 2 + defines.length

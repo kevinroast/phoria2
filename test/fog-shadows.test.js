@@ -7,6 +7,7 @@ import { ChangeWatch } from '../src/watch.js'
 import { lightBehind, toneCurve, TONE_MAPPING } from '../src/webgl/tone.js'
 import { Box3 } from '../src/value/Box3.js'
 import { fakeCanvas, fakeGL } from './fakes.js'
+import { forgetModules } from '../src/webgl/context.js'
 
 const camera = () => new PerspectiveCamera({ position: [0, 4, 10], target: [0, 0, 0], aspect: 1 })
 
@@ -274,6 +275,8 @@ describe('soft shadows (shadowSoftness)', () => {
   }
   /** The defines of the programs a scene compiles, once its shadow code has loaded. @param {Scene} s */
   const compiled = async (s) => {
+    // each renderer as the first on its page: its shadow code arrives after its first frame
+    forgetModules()
     const { renderer, defines } = recording()
     let ready = 0
     renderer.onReady = () => ready++

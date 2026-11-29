@@ -39,6 +39,20 @@ const MODULES = {
 }
 /** @typedef {keyof typeof MODULES} ModuleName */
 
+/**
+ * Each module's code, once any context has loaded it. A later context makes its module from this at
+ * once, in the frame that first asks: an import() of code already on the page still answers a moment
+ * later, and a frame drawn in that moment compiles programs without the module's part - a lit
+ * program without shadows - that the next frame replaces.
+ * @type {Map<string, any>}
+ */
+const CODE = new Map()
+
+/** @internal For the tests: as if no context had loaded any module's code. */
+export function forgetModules() {
+  CODE.clear()
+}
+
 /** @typedef {{ onReady: (() => void) | null }} ContextUser */
 
 /** @type {GLContext | null} */
@@ -168,8 +182,12 @@ export class GLContext {
   #module(name) {
     const self = /** @type {any} */ (this)
     if (self[name]) return self[name]
+    const make = /** @type {any} */ (MODULES[name]).make
+    if (CODE.has(name)) return (self[name] = make(CODE.get(name), this))
     this.#loaders[name]((/** @type {any} */ code) => {
-      self[name] = /** @type {any} */ (MODULES[name]).make(code, this)
+      CODE.set(name, code)
+      // unless made meanwhile, from the code another context's load brought
+      self[name] ??= make(code, this)
       this.#ready()
     })
     return self[name]

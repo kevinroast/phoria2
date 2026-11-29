@@ -9,7 +9,8 @@
 // - 'materials' and 'hooks' on their own, the first time a material has one of their features: until
 //   then the renderer leaves that material out, as one whose program is still compiling, and draws
 //   it when they arrive.
-// An unfilled part's line is a #pragma GLSL ignores, inside an #if that is off.
+// Each part's line sits directly inside an #if. A program gets only the parts whose #if its defines
+// turn on (withParts); any other part's line is left empty, inside an #if that is off.
 import { lazy } from '../lazy.js'
 
 /** @typedef {'shadows' | 'rect' | 'materials' | 'hooks'} PartGroup */
@@ -70,7 +71,40 @@ export function onParts(listener) {
   return () => listeners.delete(listener)
 }
 
-const PART = /^#pragma part ([\w-]+)$/gm
+// a part's line, with the condition on the line before it when there is one
+const PART = /^(?:(#if(?:def)? [^\n]*)\n)?#pragma part ([\w-]+)$/gm
 
-/** A shader source with its `#pragma part` lines filled. @param {string} source */
-export const withParts = (source) => (source.includes('#pragma part') ? source.replace(PART, (_, name) => partText(name)) : source)
+/**
+ * A shader source with its `#pragma part` lines filled. Given the program's defines, a part is filled
+ * only where the condition on the line before it holds, so a program's text depends on its defines
+ * alone - not on which optional groups other programs have loaded. The browser's shader cache finds
+ * a program by its text: with every loaded part filled in, a plain material compiled before and after
+ * the first glass on a page would be two different programs to it.
+ * @param {string} source @param {string[] | null} [defines] the program's, as its header lists them
+ */
+export function withParts(source, defines = null) {
+  if (!source.includes('#pragma part')) return source
+  return source.replace(PART, (_, condition, name) =>
+    condition === undefined ? partText(name) : `${condition}\n${!defines || holds(condition, defines) ? partText(name) : ''}`)
+}
+
+/**
+ * Whether an `#if` line holds for a program's defines. The three forms the parts are written inside:
+ * `#ifdef NAME`, `#if defined(A) || defined(B)` and `#if NAME > 0`. Any other counts as holding, so
+ * its part is filled as it would be without this check (test/lazy-parts.test.js checks that every
+ * part's condition is one of the three).
+ * @param {string} condition @param {string[]} defines each 'NAME' or 'NAME value'
+ */
+export function holds(condition, defines) {
+  /** @param {string} name */
+  const valueOf = (name) => {
+    for (const d of defines) if (d === name || d.startsWith(`${name} `)) return d.slice(name.length + 1)
+    return null
+  }
+  const single = /^#ifdef (\w+)$/.exec(condition)
+  if (single) return valueOf(single[1]) !== null
+  const count = /^#if (\w+) > 0$/.exec(condition)
+  if (count) return Number(valueOf(count[1])) > 0
+  if (/^#if defined\(\w+\)(?: \|\| defined\(\w+\))*$/.test(condition)) return [...condition.matchAll(/defined\((\w+)\)/g)].some((m) => valueOf(m[1]) !== null)
+  return true
+}

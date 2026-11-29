@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { Geometry, InstancedMesh, Mesh, PerspectiveCamera, Points, Scene, box } from '../src/index.js'
 import { WebGLRenderer } from '../src/webgl/WebGLRenderer.js'
 import { fakeCanvas, fakeGL } from './fakes.js'
+import { forgetModules } from '../src/webgl/context.js'
 
 const camera = () => new PerspectiveCamera({ position: [0, 0, 10], target: [0, 0, 0], aspect: 1 })
 
@@ -36,6 +37,8 @@ describe('picking points', () => {
     const map = new Texture({ image: { data: new Uint8Array(4), width: 1, height: 1 } })
     const shaping = ['SIZE_ATTENUATION', 'MAP', 'SPRITES']
     for (const [material, sized] of /** @type {const} */ ([[{}, false], [{ sizeAttenuation: false }, false], [{ map }, false], [{ map, sizeAttenuation: false }, true]])) {
+      // each renderer as the first on its page: its picking code arrives after it is first asked for
+      forgetModules()
       const { gl, sources } = fakeGL()
       const renderer = new WebGLRenderer({ canvas: fakeCanvas(gl) })
       renderer.setSize(64, 64)

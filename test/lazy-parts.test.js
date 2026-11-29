@@ -5,7 +5,8 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { Material, Mesh, PerspectiveCamera, Scene, WebGLRenderer, box } from '../src/index.js'
 import { loadsInFlight } from '../src/lazy.js'
-import { addParts, forgetParts, hasParts, onParts, partText, withParts } from '../src/webgl/parts.js'
+import { addParts, forgetParts, hasParts, holds, onParts, partText, withParts } from '../src/webgl/parts.js'
+import { shaderSource } from '../src/webgl/shaders.js'
 import { MATERIAL_PARTS } from '../src/webgl/parts-materials.js'
 import { HOOK_PARTS } from '../src/webgl/parts-hooks.js'
 import { SHADOW_PARTS } from '../src/webgl/parts-shadows.js'
@@ -60,6 +61,100 @@ describe('GLSL parts', () => {
     // a source with none is the same string
     const plain = 'void main() {}'
     expect(withParts(plain)).toBe(plain)
+  })
+
+  it('fills a part only for a program whose defines turn it on - its text the same whatever else has loaded', () => {
+    const coat = 'a\n#ifdef CLEARCOAT\n#pragma part clearcoat\n#endif\nb'
+    expect(withParts(coat, ['LIT', 'CLEARCOAT'])).toBe(`a\n#ifdef CLEARCOAT\n${MATERIAL_PARTS.clearcoat}\n#endif\nb`)
+    expect(withParts(coat, ['LIT', 'CLEARCOAT_MAP'])).toBe('a\n#ifdef CLEARCOAT\n\n#endif\nb')
+    // no defines given: filled, as a source with no condition before its line is
+    expect(withParts(coat)).toContain(MATERIAL_PARTS.clearcoat)
+
+    // a plain lit mesh under a sun's shadow: the same text with only the shadows' parts here, and
+    // with every group here - the first glass on a page doesn't make it another program
+    const defines = ['LIT', 'NUM_DIRECTIONAL 1', 'NUM_PUNCTUAL 0', 'SHADOW']
+    forgetParts()
+    addParts('shadows', SHADOW_PARTS)
+    const alone = shaderSource('mesh', [...defines, 'NUM_RECT 0'])
+    restore()
+    expect(shaderSource('mesh', [...defines, 'NUM_RECT 0'])).toEqual(alone)
+    expect(alone[1]).toContain(SHADOW_PARTS.shadow)
+    for (const part of [MATERIAL_PARTS.clearcoat, MATERIAL_PARTS.sheen, RECT_PARTS['rect-lights'], SHADOW_PARTS['spot-shadows']]) expect(alone[1]).not.toContain(part)
+    // and each part there for the defines that ask for it
+    const has = (/** @type {string[]} */ extra, /** @type {string} */ part) => shaderSource('mesh', [...defines, ...extra])[1].includes(part)
+    expect(has(['NUM_RECT 0', 'CLEARCOAT'], MATERIAL_PARTS.clearcoat)).toBe(true)
+    expect(has(['NUM_RECT 0', 'SHEEN'], MATERIAL_PARTS.sheen)).toBe(true)
+    expect(has(['NUM_RECT 2'], RECT_PARTS['rect-lights'])).toBe(true)
+    expect(has(['NUM_RECT 0', 'SPOT_SHADOWS'], SHADOW_PARTS['spot-shadows'])).toBe(true)
+    expect(has(['NUM_RECT 0', 'POINT_SHADOW_SOFT'], SHADOW_PARTS['shadow-soft'])).toBe(true)
+    expect(has(['NUM_RECT 0'], SHADOW_PARTS['shadow-soft'])).toBe(false)
+  })
+
+  it('knows the condition every part is written inside - each directly after an #if of a form it reads', async () => {
+    const { readFileSync } = await import('node:fs')
+    const source = readFileSync(new URL('../src/webgl/shaders.js', import.meta.url), 'utf8').split('\n')
+    const forms = [/^#ifdef \w+$/, /^#if \w+ > 0$/, /^#if defined\(\w+\)(?: \|\| defined\(\w+\))*$/]
+    let parts = 0
+    source.forEach((line, i) => {
+      if (!line.startsWith('#pragma part ')) return
+      parts++
+      // a condition of another form would be taken as always holding: its part filled into every program
+      expect(forms.some((form) => form.test(source[i - 1])), `${line} follows '${source[i - 1]}'`).toBe(true)
+      expect(source[i + 1].startsWith('#endif'), `${line} is followed by '${source[i + 1]}'`).toBe(true)
+    })
+    expect(parts).toBe((await markers()).length)
+
+    expect(holds('#ifdef SHADOW', ['LIT', 'SHADOW'])).toBe(true)
+    // a define's name is matched whole: SHADOW_SOFT isn't SHADOW, nor NUM_RECT 2 a define called NUM
+    expect(holds('#ifdef SHADOW', ['LIT', 'SHADOW_SOFT'])).toBe(false)
+    expect(holds('#ifdef NUM', ['NUM_RECT 2'])).toBe(false)
+    expect(holds('#if NUM_RECT > 0', ['NUM_RECT 2'])).toBe(true)
+    expect(holds('#if NUM_RECT > 0', ['NUM_RECT 0'])).toBe(false)
+    expect(holds('#if NUM_RECT > 0', ['LIT'])).toBe(false)
+    expect(holds('#if defined(SHADOW_SOFT) || defined(SPOT_SHADOWS_SOFT) || defined(POINT_SHADOW_SOFT)', ['SPOT_SHADOWS_SOFT'])).toBe(true)
+    expect(holds('#if defined(SHADOW_SOFT) || defined(SPOT_SHADOWS_SOFT)', ['SHADOW'])).toBe(false)
+    // one it can't read is taken to hold: filled, as before
+    expect(holds('#if defined(A) && !defined(B)', [])).toBe(true)
+  })
+
+  it("gives a page's later contexts the renderer's modules at once - no first frame, or program, without them", async () => {
+    const { DirectionalLight, plane } = await import('../src/index.js')
+    const { vi } = await import('vitest')
+    /** A renderer of its own context drawing a box in a sun's shadow: each frame's shadow maps and lit programs. */
+    const shadowed = () => {
+      const { gl, sources } = fakeGL()
+      const renderer = new WebGLRenderer({ canvas: fakeCanvas(gl) })
+      renderer.setSize(64, 64)
+      const scene = new Scene()
+      scene.add(new DirectionalLight({ direction: [-1, -2, -1], castShadow: true }))
+      scene.add(new Mesh({ geometry: plane({ width: 10, depth: 10 }), receiveShadow: true }))
+      scene.add(new Mesh({ geometry: box(), position: [0, 1, 0], castShadow: true, receiveShadow: true }))
+      const camera = new PerspectiveCamera({ position: [0, 4, 8], target: [0, 0, 0], aspect: 1 })
+      let ready = 0
+      renderer.onReady = () => ready++
+      const frame = () => {
+        renderer.render(scene, camera)
+        // the lit programs made so far: with the shadow's lookup, and without
+        const lit = sources.filter((s) => s.includes('#define LIT') && s.includes('gl_FragColor') === false && /void main/.test(s) && !s.includes('gl_Position'))
+        return { maps: renderer.info.shadowMaps, shadowed: lit.filter((s) => /#define SHADOW\n/.test(s)).length, plain: lit.filter((s) => !/#define SHADOW\n/.test(s)).length }
+      }
+      return { frame, ready: () => ready }
+    }
+    // the page's first: its first frame has no shadow - a lit program without one - until the code arrives
+    const first = shadowed()
+    expect(first.frame()).toEqual({ maps: 0, shadowed: 0, plain: 1 })
+    await vi.waitFor(() => expect(first.ready()).toBeGreaterThan(0))
+    expect(first.frame()).toMatchObject({ maps: 1, shadowed: 1 })
+    // the next context on the page: the shadow in its first frame, and no program made without it
+    const second = shadowed()
+    expect(second.frame()).toEqual({ maps: 1, shadowed: 1, plain: 0 })
+    // two contexts that both ask before the code is here are each told, and each draws its shadow
+    const { forgetModules } = await import('../src/webgl/context.js')
+    forgetModules()
+    const a = shadowed(), b = shadowed()
+    expect([a.frame().maps, b.frame().maps]).toEqual([0, 0])
+    await vi.waitFor(() => expect(a.ready() && b.ready()).toBeTruthy())
+    expect([a.frame().maps, b.frame().maps]).toEqual([1, 1])
   })
 
   it('loads a group the first time it is wanted, once, and tells its listeners when it is in', async () => {

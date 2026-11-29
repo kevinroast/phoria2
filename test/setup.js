@@ -8,9 +8,17 @@ import { HOOK_PARTS } from '../src/webgl/parts-hooks.js'
 import { addParts } from '../src/webgl/parts.js'
 import { LabelLayer } from '../src/labels.js'
 import { labelSlot } from '../src/labelSlot.js'
+import { forgetModules } from '../src/webgl/context.js'
+import { beforeEach } from 'vitest'
 
 addParts('shadows', SHADOW_PARTS)
 addParts('rect', RECT_PARTS)
 addParts('materials', MATERIAL_PARTS)
 addParts('hooks', HOOK_PARTS)
 labelSlot.module = { LabelLayer }
+
+// Each test starts as a page does: no renderer module's code loaded yet (src/webgl/context.js), so a
+// renderer's first frame asks for its passes, picking and effects and is told when they arrive - the
+// order the tests wait on. A second context on a page gets them at once: context-modules in
+// lazy-parts.test.js.
+beforeEach(() => forgetModules())
