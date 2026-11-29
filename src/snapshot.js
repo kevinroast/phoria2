@@ -1,6 +1,6 @@
 // view.toImage(): the canvas as an image file, with the HTML labels painted in so the export
 // matches what is on screen.
-import { PhoriaError } from './validate.js'
+import { PhoriaError, checkRange, fail, warnOnce } from './validate.js'
 
 /** @import { Leader } from './labels.js' */
 
@@ -18,6 +18,40 @@ import { PhoriaError } from './validate.js'
  *   antialiased edges and exact soft shadows (default 1: the picture as drawn). Needs float render
  *   targets; without them, the picture as drawn
  */
+
+/**
+ * How much larger than the canvas's drawing buffer toImage() draws: its `scale`, or the `width` or
+ * `height` asked for over the buffer's - kept within what the GPU draws (said once, for `owner`).
+ * Worked out over the buffer's unrounded size, the canvas's size times its pixel ratio: rounded once
+ * when it is drawn, a width asked for comes out exactly, not a pixel off at a fractional ratio.
+ * @param {{ scale?: number, width?: number, height?: number }} o
+ * @param {{ width: number, height: number }} buffer the drawing buffer, as it is
+ * @param {number} unroundedWidth @param {number} unroundedHeight the canvas's size times its pixel ratio
+ * @param {number} largest the widest or tallest the GPU draws
+ * @param {object} owner for the warning, once
+ * @returns {number}
+ */
+export function imageFactor(o, buffer, unroundedWidth, unroundedHeight, largest, owner) {
+  const sized = o.width !== undefined || o.height !== undefined
+  if (o.scale !== undefined && sized) fail('View', "toImage() takes 'scale' or a 'width' / 'height', not both")
+  const uw = unroundedWidth, uh = unroundedHeight
+  let factor = 1
+  if (o.scale !== undefined) factor = checkRange('View', 'toImage scale', o.scale, 0, Infinity, { above: true })
+  else if (sized) {
+    const fw = o.width === undefined ? null : checkRange('View', 'toImage width', o.width, 0, Infinity, { above: true }) / uw
+    const fh = o.height === undefined ? null : checkRange('View', 'toImage height', o.height, 0, Infinity, { above: true }) / uh
+    if (fw !== null && fh !== null && Math.abs(fw / fh - 1) > 0.01) {
+      fail('View', `toImage() draws the canvas's shape (${buffer.width} x ${buffer.height}): give a 'width' or a 'height' and the other follows, or 'scale'`)
+    }
+    factor = fw ?? /** @type {number} */ (fh)
+  }
+  if (factor === 1) return 1
+  if (Math.round(Math.max(uw, uh) * factor) > largest) {
+    warnOnce(owner, `toImage(): ${Math.round(uw * factor)} x ${Math.round(uh * factor)} is more than this GPU draws (${largest} across) - made as large as it can`)
+    factor = largest / Math.max(uw, uh)
+  }
+  return factor
+}
 
 /**
  * Encode a just-drawn WebGL canvas, painting label elements over it. Call in the same task as the

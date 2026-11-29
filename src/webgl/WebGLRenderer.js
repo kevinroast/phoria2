@@ -843,6 +843,11 @@ export class WebGLRenderer {
     return /** @type {WebGLTexture} */ (self.depthTexture)
   }
 
+  /** @internal The widest or tallest picture the GPU can draw, in pixels. @returns {number} */
+  get largestPicture() {
+    return this.#gpu.targets.largest
+  }
+
   /** Can refine samples be averaged here - can float targets be drawn to? */
   get canRefine() {
     return !this.#gpu.lost && this.#gpu.targets.float

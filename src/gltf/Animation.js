@@ -61,11 +61,17 @@ export class Animation {
 
   /** Stop and go back to the first frame. @returns {this} */
   stop() {
+    this.#stopped()
+    this.apply()
+    return this
+  }
+
+  /** Stopped, at the first frame and full weight - ready to play again - without posing anything. */
+  #stopped() {
     this.playing = false
     this.fade = null
+    this.time = 0
     this.weight = 1
-    this.seek(0)
-    return this
   }
 
   /** Jump to a time, in seconds, and pose the nodes there. @param {number} t @returns {this} */
@@ -86,18 +92,8 @@ export class Animation {
       return
     }
     this.fade = null
-    if (stop) {
-      this.playing = false
-      this.time = 0
-      this.weight = 1
-    } else this.weight = to
-  }
-
-  /** @internal Advance by dt seconds when playing, and pose the nodes there - this clip alone. @param {number} dt */
-  advance(dt) {
-    if (!this.playing) return
-    this.step(dt)
-    this.apply()
+    if (stop) this.#stopped()
+    else this.weight = to
   }
 
   /** @internal Advance by dt seconds when playing - its time and any fade - leaving the posing to mix(). @param {number} dt */
@@ -112,9 +108,7 @@ export class Animation {
         this.fade = null
         if (f.stop) {
           // faded right out: stopped, ready to play again at full weight, its last pose left to the rest
-          this.playing = false
-          this.time = 0
-          this.weight = 1
+          this.#stopped()
           return
         }
       }

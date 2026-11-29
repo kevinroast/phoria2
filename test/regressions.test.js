@@ -6,6 +6,7 @@ import { collect } from '../src/frame.js'
 import { chart, scaleColor, scaleLinear, scaleTime } from '../src/charts/index.js'
 import { TransformHandle } from '../src/edit/index.js'
 import { Animation, Model, parseGLTF } from '../src/gltf/index.js'
+import { mix } from '../src/gltf/Animation.js'
 import { Vec3 } from '../src/value/Vec3.js'
 import { Box3 } from '../src/value/Box3.js'
 import { uvMatrix } from '../src/webgl/resources.js'
@@ -522,14 +523,14 @@ describe('editors and glTF', () => {
     const clip = new Animation('wave', [{ node, path: 'position', interpolation: 'LINEAR', times: new Float32Array([0, 1]), values: new Float32Array([0, 0, 0, 2, 0, 0]) }])
     clip.loop = false
     clip.play()
-    clip.advance(0)
+    clip.step(0); mix([clip], new Map())
     expect(clip.playing).toBe(true)
-    clip.advance(0.5)
+    clip.step(0.5); mix([clip], new Map())
     expect(node.position[0]).toBeCloseTo(1, 5)
     const posed = new Group()
     const pose = new Animation('pose', [{ node: posed, path: 'position', interpolation: 'LINEAR', times: new Float32Array([0]), values: new Float32Array([3, 0, 0]) }])
     pose.play()
-    pose.advance(1 / 60)
+    pose.step(1 / 60); mix([pose], new Map())
     expect(posed.position[0]).toBe(3)
   })
 })

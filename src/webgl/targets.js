@@ -116,6 +116,7 @@ export class TargetPool {
   /** @type {Map<string, { target: Target, used: number }>} */ #entries = new Map()
   /** @type {boolean | undefined} */ #float
   /** @type {number | undefined} */ #samples
+  /** @type {number | undefined} */ #largest
   /** Frames drawn on the context, as the pool counts them. */
   frame = 0
 
@@ -151,6 +152,18 @@ export class TargetPool {
     return (this.#samples ??= Math.min(4, this.gl.getParameter(this.gl.MAX_SAMPLES) || 4))
   }
 
+  /**
+   * The widest or tallest the GPU draws: its largest renderbuffer, texture and viewport - a picture
+   * drawn larger (toImage) is made as large as it can.
+   */
+  get largest() {
+    if (this.#largest === undefined) {
+      const gl = this.gl, dims = gl.getParameter(gl.MAX_VIEWPORT_DIMS)
+      this.#largest = Math.min(gl.getParameter(gl.MAX_RENDERBUFFER_SIZE) || Infinity, gl.getParameter(gl.MAX_TEXTURE_SIZE) || Infinity, dims?.[0] || Infinity, dims?.[1] || Infinity)
+    }
+    return this.#largest
+  }
+
   /** How many targets are kept now. */
   get size() {
     return this.#entries.size
@@ -173,7 +186,7 @@ export class TargetPool {
   /** Forget every target - after a lost context, when they are already gone. */
   reset() {
     this.#entries.clear()
-    this.#float = this.#samples = undefined
+    this.#float = this.#samples = this.#largest = undefined
   }
 
   /** Free every target. */

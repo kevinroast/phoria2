@@ -1223,8 +1223,8 @@ export class View {
 
   /** @param {ImageOptions} [options] @returns {Promise<Blob>} */
   async #image(options) {
-    const { snapshot } = await import('./snapshot.js')
-    const factor = this.#imageScale(options ?? {})
+    const { snapshot, imageFactor } = await import('./snapshot.js')
+    const factor = imageFactor(options ?? {}, this.canvas, this.#width * this.#pixelRatio, this.#height * this.#pixelRatio, this.renderer.largestPicture, this)
     // drawn at the size asked for, and back to the canvas's own once it's read
     const restore = factor === 1 ? null : this.#scaleBuffer(factor)
     try {
@@ -1258,40 +1258,6 @@ export class View {
       this.#samples = samples
     }
     return snapshot(this.canvas, this.#labels?.shown ?? [], options ?? {}, this.#labels?.leaders ?? [])
-  }
-
-  /**
-   * How much larger than the drawing buffer toImage() draws: its scale, or the width or height asked
-   * for over the buffer's - kept within what the GPU can draw.
-   * @param {ImageOptions} o @returns {number}
-   */
-  #imageScale(o) {
-    const sized = o.width !== undefined || o.height !== undefined
-    if (o.scale !== undefined && sized) fail('View', "toImage() takes 'scale' or a 'width' / 'height', not both")
-    const bw = this.canvas.width, bh = this.canvas.height
-    // over the unrounded buffer size: the canvas's size times the ratio drawn at is rounded once, so a
-    // width asked for comes out exactly - not a pixel off at a fractional pixel ratio
-    const uw = this.#width * this.#pixelRatio, uh = this.#height * this.#pixelRatio
-    let factor = 1
-    if (o.scale !== undefined) factor = checkRange('View', 'toImage scale', o.scale, 0, Infinity, { above: true })
-    else if (sized) {
-      const fw = o.width === undefined ? null : checkRange('View', 'toImage width', o.width, 0, Infinity, { above: true }) / uw
-      const fh = o.height === undefined ? null : checkRange('View', 'toImage height', o.height, 0, Infinity, { above: true }) / uh
-      if (fw !== null && fh !== null && Math.abs(fw / fh - 1) > 0.01) {
-        fail('View', `toImage() draws the canvas's shape (${bw} x ${bh}): give a 'width' or a 'height' and the other follows, or 'scale'`)
-      }
-      factor = fw ?? /** @type {number} */ (fh)
-    }
-    if (factor === 1) return 1
-    // the GPU's largest drawing buffer
-    const gl = this.renderer.gl
-    const dims = gl.getParameter(gl.MAX_VIEWPORT_DIMS)
-    const most = Math.min(gl.getParameter(gl.MAX_RENDERBUFFER_SIZE) || Infinity, gl.getParameter(gl.MAX_TEXTURE_SIZE) || Infinity, dims?.[0] || Infinity, dims?.[1] || Infinity)
-    if (Math.round(Math.max(uw, uh) * factor) > most) {
-      warnOnce(this, `toImage(): ${Math.round(uw * factor)} x ${Math.round(uh * factor)} is more than this GPU draws (${most} across) - made as large as it can`)
-      factor = most / Math.max(uw, uh)
-    }
-    return factor
   }
 
   /**

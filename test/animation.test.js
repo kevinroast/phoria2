@@ -2,6 +2,14 @@
 import { describe, expect, it } from 'vitest'
 import { Group } from '../src/index.js'
 import { Animation } from '../src/gltf/index.js'
+import { mix } from '../src/gltf/Animation.js'
+
+/** On by dt seconds, as a model moves its clips each frame: stepped, then posed. @param {Animation} clip @param {number} dt */
+const run = (clip, dt) => {
+  clip.step(dt)
+  mix([clip], new Map())
+  return clip
+}
 
 const round = (v) => Array.from(v, (x) => Math.round(x * 1e4) / 1e4)
 /** A track moving a node's position from (0, 0, 0) at 0 s to (0, 4, 0) at 2 s, by an interpolation. */
@@ -74,25 +82,25 @@ describe('keyframes', () => {
 describe('clips over time', () => {
   it('advance only while playing, and pause where they are', () => {
     const { node, clip } = rise()
-    clip.advance(0.5)
+    run(clip, 0.5)
     expect(clip.time).toBe(0)
-    clip.play().advance(0.5)
+    run(clip.play(), 0.5)
     expect(clip.time).toBe(0.5)
     expect(round(node.position)).toEqual([0, 1, 0])
-    clip.pause().advance(0.5)
+    run(clip.pause(), 0.5)
     expect(clip.time).toBe(0.5)
     expect(clip.playing).toBe(false)
   })
 
   it('go round again when they loop - forwards, faster, or backwards', () => {
     const { clip } = rise()
-    clip.play().advance(2.5)
+    run(clip.play(), 2.5)
     expect(clip.time).toBe(0.5)
     clip.speed = 2
-    clip.advance(1)
+    run(clip, 1)
     expect(clip.time).toBe(0.5)
     clip.speed = -1
-    clip.advance(1)
+    run(clip, 1)
     expect(clip.time).toBe(1.5)
     expect(clip.playing).toBe(true)
   })
@@ -100,7 +108,7 @@ describe('clips over time', () => {
   it('stop on the last frame when they do not loop, and stop() goes back to the first', () => {
     const { node, clip } = rise()
     clip.loop = false
-    clip.play().advance(3)
+    run(clip.play(), 3)
     expect([clip.time, clip.playing]).toEqual([2, false])
     expect(round(node.position)).toEqual([0, 4, 0])
     clip.stop()
@@ -111,24 +119,24 @@ describe('clips over time', () => {
   it('play again from the start once a clip that does not loop has finished - or from the end, playing backwards', () => {
     const { node, clip } = rise()
     clip.loop = false
-    clip.play().advance(3)
-    clip.play().advance(0.5)
+    run(clip.play(), 3)
+    run(clip.play(), 0.5)
     expect([clip.time, clip.playing]).toEqual([0.5, true])
     expect(round(node.position)).toEqual([0, 1, 0])
     // paused part way, play() carries on from there
-    clip.pause().play().advance(0.5)
+    run(clip.pause().play(), 0.5)
     expect(clip.time).toBe(1)
     clip.speed = -1
-    clip.advance(2)
+    run(clip, 2)
     expect([clip.time, clip.playing]).toEqual([0, false])
-    clip.play().advance(0.5)
+    run(clip.play(), 0.5)
     expect([clip.time, clip.playing]).toEqual([1.5, true])
   })
 
   it('do nothing when they have no length', () => {
     const node = new Group()
     const clip = new Animation('Still', [{ node, path: 'position', times: new Float32Array([0]), values: new Float32Array([1, 2, 3]), interpolation: 'LINEAR' }])
-    clip.play().advance(1)
+    run(clip.play(), 1)
     expect(clip.time).toBe(0)
     clip.seek(0)
     expect(round(node.position)).toEqual([1, 2, 3])
