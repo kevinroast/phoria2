@@ -221,6 +221,22 @@ let renderers = 0
 const ENCODE = /** @type {[string, string]} */ ([FULLSCREEN_VERTEX, ENCODE_FRAGMENT])
 // a refine sample into the running average
 const ACCUMULATE = /** @type {[string, string]} */ ([FULLSCREEN_VERTEX, ACCUMULATE_FRAGMENT])
+// a level of the picture behind glass, half the one above: four taps 0.75 of a texel out each way,
+// so each row and column of the 4 x 4 block under it counts 1, 3, 3, 1. Level after level that adds
+// up to a smooth blur, where generateMipmap's 2 x 2 averages leave blocks and ripples along edges
+// that sweep about as the picture moves
+const BEHIND_DOWN = /** @type {[string, string]} */ ([FULLSCREEN_VERTEX, /* glsl */ `
+precision highp float;
+in vec2 vUv;
+uniform sampler2D uSource;
+uniform vec2 uTexel;
+out vec4 fragColor;
+void main() {
+  vec2 d = uTexel * 0.75;
+  fragColor = (texture(uSource, vUv - d) + texture(uSource, vUv + vec2(d.x, -d.y)) +
+               texture(uSource, vUv + vec2(-d.x, d.y)) + texture(uSource, vUv + d)) * 0.25;
+}
+`])
 /**
  * The traits of the draw being chosen a program (selection.js) - one object, filled for each draw.
  * @type {import('./selection.js').DrawTraits}
@@ -810,13 +826,36 @@ export class WebGLRenderer {
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, from)
     gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, behind.framebuffer)
     gl.blitFramebuffer(0, 0, width, height, 0, 0, width, height, gl.COLOR_BUFFER_BIT, gl.NEAREST)
-    gl.bindFramebuffer(gl.FRAMEBUFFER, from)
     const texture = /** @type {WebGLTexture} */ (behind.texture)
-    // unit 15 is kept for making and uploading, so no draw's sampler is disturbed
-    gl.activeTexture(gl.TEXTURE15)
-    gl.bindTexture(gl.TEXTURE_2D, texture)
-    gl.generateMipmap(gl.TEXTURE_2D)
-    gl.bindTexture(gl.TEXTURE_2D, null)
+    // each level drawn from the one above (BEHIND_DOWN), into the target's own framebuffer. While a
+    // level is drawn, the texture reads only the level above, so it doesn't read what it draws.
+    // Its levels are set on unit 15, kept for making and uploading, so no draw's sampler is disturbed
+    const range = (/** @type {number} */ base, /** @type {number} */ max) => {
+      gl.activeTexture(gl.TEXTURE15)
+      gl.bindTexture(gl.TEXTURE_2D, texture)
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_BASE_LEVEL, base)
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAX_LEVEL, max)
+      gl.bindTexture(gl.TEXTURE_2D, null)
+    }
+    const programs = this.#gpu.programs
+    programs.fullscreenPasses(() => {
+      const down = programs.ready('behind-down', [], BEHIND_DOWN)
+      programs.bound.useProgram(down.program)
+      gl.bindFramebuffer(gl.FRAMEBUFFER, behind.framebuffer)
+      for (let level = 1; level < levels; level++) {
+        const above = level - 1
+        range(above, above)
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, level)
+        gl.viewport(0, 0, Math.max(1, width >> level), Math.max(1, height >> level))
+        down.set('uSource', texture)
+        down.set('uTexel', [1 / Math.max(1, width >> above), 1 / Math.max(1, height >> above)])
+        programs.drawFullscreen()
+      }
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0)
+      range(0, levels - 1)
+    })
+    gl.bindFramebuffer(gl.FRAMEBUFFER, from)
+    gl.viewport(0, 0, width, height)
     return texture
   }
 

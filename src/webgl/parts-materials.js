@@ -166,16 +166,40 @@ vec2 bentTo(vec3 n, vec3 v, float ior) {
   vec4 clip = uViewProjection * vec4(vWorldPosition + r * glassPath(r, n), 1.0);
   return clamp(clip.xy / clip.w * 0.5 + 0.5, 0.0, 1.0);
 }
+// one mip level of the picture behind, read with a smooth (cubic B-spline) filter in four bilinear
+// taps. A coarse level read plainly shows its texels as blocks, and they jump as the picture slides
+// under them
+vec4 behindLevel(vec2 uv, float level) {
+  vec2 size = vec2(textureSize(uBehind, int(level)));
+  vec2 p = uv * size - 0.5, i = floor(p), f = p - i;
+  vec2 w0 = f * (f * (3.0 - f) - 3.0) + 1.0, w1 = f * f * (3.0 * f - 6.0) + 4.0;
+  vec2 w2 = f * (f * (3.0 - 3.0 * f) + 3.0) + 1.0, w3 = f * f * f;
+  vec2 g0 = w0 + w1, g1 = w2 + w3;
+  vec2 a = (i + 0.5 - 1.0 + w1 / g0) / size, b = (i + 0.5 + 1.0 + w3 / g1) / size;
+  g0 /= 6.0; g1 /= 6.0;
+  return g0.y * (g0.x * textureLod(uBehind, a, level) + g1.x * textureLod(uBehind, vec2(b.x, a.y), level))
+       + g1.y * (g0.x * textureLod(uBehind, vec2(a.x, b.y), level) + g1.x * textureLod(uBehind, b, level));
+}
+// the picture behind at a fractional level: clear glass reads it as it is, rough glass blends the two
+// levels either side
+vec4 behindAt(vec2 uv, float lod) {
+  if (lod <= 0.0) return textureLod(uBehind, uv, 0.0);
+  ivec2 full = textureSize(uBehind, 0);
+  float top = floor(log2(float(max(full.x, full.y)))); // the 1-texel level
+  lod = min(lod, top);
+  float low = min(floor(lod), top - 1.0);
+  return mix(behindLevel(uv, low), behindLevel(uv, low + 1.0), lod - low);
+}
 vec4 behindGlass(vec3 n, vec3 v, float roughness) {
   float lod = log2(float(textureSize(uBehind, 0).x)) * roughness * clamp(uRefraction.x * 2.0 - 2.0, 0.0, 1.0);
-  vec4 behind = textureLod(uBehind, bentTo(n, v, uRefraction.x), lod);
+  vec4 behind = behindAt(bentTo(n, v, uRefraction.x), lod);
   // dispersion: each colour bent by an ior of its own, red least and blue most - fringes of colour
   // where what is behind changes. Refined, each sample spreads them a different amount, and the
   // three fringes average into a rainbow
   float spread = uRefraction.z * uSpectrum;
   if (spread > 0.0) {
-    behind.r = textureLod(uBehind, bentTo(n, v, uRefraction.x - spread), lod).r;
-    behind.b = textureLod(uBehind, bentTo(n, v, uRefraction.x + spread), lod).b;
+    behind.r = behindAt(bentTo(n, v, uRefraction.x - spread), lod).r;
+    behind.b = behindAt(bentTo(n, v, uRefraction.x + spread), lod).b;
   }
   return behind;
 }

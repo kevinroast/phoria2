@@ -215,24 +215,32 @@ describe('glass', () => {
     s.updateWorldTree()
     return s
   }
-  /** The GL fake, its copies and mip levels logged among the draws. */
+  /** The GL fake, its copies logged among the draws. */
   const logged = () => {
     const fake = fakeGL()
     const gl = new Proxy(fake.gl, {
-      get: (t, k) => (k === 'blitFramebuffer' || k === 'generateMipmap'
+      get: (t, k) => (k === 'blitFramebuffer'
         ? (/** @type {any[]} */ ...args) => { fake.drawLog.push(/** @type {any} */ ({ call: k })); return t[k]?.(...args) }
         : t[k]),
     })
     return { ...fake, gl }
   }
+  // the calls in order, each smaller level of the picture behind (a full-screen draw) as 'level'
+  const calls = (/** @type {any[]} */ log) => log.map((d) => (d.call === 'drawArrays' ? 'level' : d.call))
+  // a 64 x 48 picture's smaller levels: 32 x 24 down to 1 x 1
+  const LEVELS = ['level', 'level', 'level', 'level', 'level', 'level']
+  /** The last draw of a mesh: the glass. @param {any[]} log */
+  const lastMesh = (log) => log.findLast((d) => d.call === 'drawElements')
 
   it('bends what is behind it: the picture so far copied out, with smaller levels, before it is drawn', () => {
     const { gl, drawLog } = logged()
     const renderer = new WebGLRenderer({ canvas: fakeCanvas(gl) })
     renderer.setSize(64, 48)
     renderer.renderFrame(collect(withGlass({ transmission: 1, thickness: 0.5, ior: 1.4 }), camera()))
-    expect(drawLog.map((d) => d.call)).toEqual(['drawElements', 'blitFramebuffer', 'generateMipmap', 'drawElements'])
-    const glass = drawLog[3].program
+    expect(calls(drawLog)).toEqual(['drawElements', 'blitFramebuffer', ...LEVELS, 'drawElements'])
+    // each level drawn from the one above, half its size
+    expect(drawLog.filter((d) => d.call === 'drawArrays').map((d) => d.viewport.slice(2))).toEqual([[32, 24], [16, 12], [8, 6], [4, 3], [2, 1], [1, 1]])
+    const glass = lastMesh(drawLog).program
     expect(definesOf(glass)).toContain('REFRACTION')
     // no dispersion: no spread of the ior; and a plain frame bends by all of a spread
     expect(glass.values.uRefraction.map((/** @type {number} */ v) => +v.toFixed(3))).toEqual([1.4, 0.5, 0, 0])
@@ -248,7 +256,7 @@ describe('glass', () => {
     const frame = collect(withGlass({ transmission: 1, thickness: 1, ior: 1.5, dispersion: 2 }), camera())
     frame.spectrum = 0.25
     renderer.renderFrame(frame)
-    const glass = drawLog[3].program
+    const glass = lastMesh(drawLog).program
     // half spread: (ior - 1) / 40 times the dispersion
     expect(glass.values.uRefraction.map((/** @type {number} */ v) => +v.toFixed(4))).toEqual([1.5, 1, 0.025, 0])
     expect(glass.values.uSpectrum).toBe(0.25)
@@ -260,8 +268,8 @@ describe('glass', () => {
     renderer.setSize(64, 48)
     renderer.renderFrame(collect(withGlass({ transmission: 1, thickness: 0.1, thinWalled: true, doubleSided: true }), camera()))
     // the box, the copy, the glass's back faces, the copy again, its front faces
-    expect(drawLog.map((d) => d.call)).toEqual(['drawElements', 'blitFramebuffer', 'generateMipmap', 'drawElements', 'blitFramebuffer', 'generateMipmap', 'drawElements'])
-    expect(drawLog[6].program.values.uRefraction[3]).toBe(1)
+    expect(calls(drawLog)).toEqual(['drawElements', 'blitFramebuffer', ...LEVELS, 'drawElements', 'blitFramebuffer', ...LEVELS, 'drawElements'])
+    expect(lastMesh(drawLog).program.values.uRefraction[3]).toBe(1)
     // one-sided glass: one copy, one draw
     drawLog.length = 0
     renderer.renderFrame(collect(withGlass({ transmission: 1, thickness: 0.1 }), camera()))
@@ -301,7 +309,7 @@ describe('glass', () => {
       const renderer = new WebGLRenderer({ canvas: fakeCanvas(gl) })
       renderer.setSize(64, 48)
       renderer.renderFrame(collect(withGlass({ transmission: 1, thickness: 1, ...material }), camera()))
-      return drawLog[3].program.values.uAttenuation.map((/** @type {number} */ v) => +v.toFixed(3))
+      return lastMesh(drawLog).program.values.uAttenuation.map((/** @type {number} */ v) => +v.toFixed(3))
     }
     expect(tinted({})).toEqual([1, 1, 1, 0])
     expect(tinted({ attenuationColor: '#ff0000', attenuationDistance: 0.5 })).toEqual([1, 0, 0, 0.5])
