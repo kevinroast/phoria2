@@ -519,6 +519,14 @@ describe('material variants (KHR_materials_variants)', () => {
     model.variant = 'Green'
     expect(warn.mock.calls.some(([m]) => String(m).includes("no material variant 'Green' - this model has 'Red', 'Blue'"))).toBe(true)
     expect([model.variant, tri.material.name]).toEqual(['Red', 'Red paint'])
+    // a clone has them too, swapping its own parts
+    const copy = model.clone()
+    const twin = /** @type {Mesh} */ (copy.find('Triangle'))
+    expect([copy.variants, copy.variant]).toEqual([['Red', 'Blue'], 'Red'])
+    copy.variant = 'Blue'
+    expect([twin.material.name, tri.material.name]).toEqual(['Blue paint', 'Red paint'])
+    copy.variant = null
+    expect(twin.material).toBe(made)
     warn.mockRestore()
   })
 

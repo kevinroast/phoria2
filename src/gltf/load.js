@@ -15,7 +15,7 @@ import { Material } from '../material/Material.js'
 import { Texture } from '../material/Texture.js'
 import { PhoriaError, checkNumber, checkOptions, describe, warnOnce } from '../validate.js'
 import { useDecoders } from '../decoders.js'
-import { Animation, mix, restPose } from './Animation.js'
+import { Animation, copyAnimations, mix, restPose } from './Animation.js'
 import { Skin } from '../scene/deform.js'
 
 /** @import { Node } from '../scene/Node.js' */
@@ -55,6 +55,8 @@ const WRAP = { 33071: 'clamp', 33648: 'mirror', 10497: 'repeat' }
  */
 /** @type {WeakMap<Model, VariantPart[]>} */
 const VARIANT_PARTS = new WeakMap()
+/** A model's rest pose: each animated property as loaded, for mixing (Animation.js restPose). @type {WeakMap<Model, Map<object, Float32Array>>} */
+const REST_POSES = new WeakMap()
 
 /**
  * A buffer or buffer view's meshopt compression, by either extension's name.
@@ -151,6 +153,77 @@ export class Model extends Group {
     if (!a.playing) a.weight = fade > 0 ? 0 : 1
     a.fadeTo(1, fade)
     return a.play()
+  }
+
+  /**
+   * A copy, with its own animations, skins, blend shapes and variants, each moving the copy's parts -
+   * two of a character, each playing its own clip. Geometry, materials and textures are shared, as
+   * a clone's are. Without `deep`, the group alone: none of those.
+   * @param {{ deep?: boolean }} [options]
+   * @returns {this}
+   */
+  clone({ deep = true } = {}) {
+    const copy = super.clone({ deep })
+    if (!deep) return copy
+    // each node and its copy: clone() copies the children in order
+    /** @type {Map<Node, Node>} */
+    const nodes = new Map()
+    /** @param {Node} a @param {Node} b */
+    const pair = (a, b) => {
+      nodes.set(a, b)
+      a.children.forEach((child, i) => pair(child, b.children[i]))
+    }
+    pair(this, copy)
+    const nodeOf = (/** @type {Node} */ n) => nodes.get(n) ?? n
+    // the blend shapes' weights, one array per glTF mesh shared by its parts - and so its copy
+    /** @type {Map<Float32Array, Float32Array>} */
+    const weights = new Map()
+    const weightsOf = (/** @type {Float32Array} */ w) => {
+      let c = weights.get(w)
+      if (!c) weights.set(w, c = Float32Array.from(w))
+      return c
+    }
+    // the skins: one each, on the copy's joints
+    /** @type {Map<Skin, Skin>} */
+    const skins = new Map()
+    for (const [node, twin] of nodes) {
+      const from = /** @type {any} */ (node), to = /** @type {any} */ (twin)
+      if (from.skin) {
+        let skin = skins.get(from.skin)
+        if (!skin) skins.set(from.skin, skin = new Skin(from.skin.joints.map(nodeOf), from.skin.inverseBind))
+        to.skin = skin
+      }
+      if (from.morphWeights) {
+        to.morphWeights = weightsOf(from.morphWeights)
+        to.morphNames = from.morphNames
+      }
+    }
+    copy.cameras = /** @type {Camera[]} */ (this.cameras.map(nodeOf))
+    copy.variants = [...this.variants]
+    copy.#variant = this.#variant
+    VARIANT_PARTS.set(copy, (VARIANT_PARTS.get(this) ?? []).map((p) => ({ ...p, node: /** @type {Drawable} */ (nodeOf(p.node)) })))
+    const rest = REST_POSES.get(this)
+    if (rest) {
+      const moved = copyAnimations(this.animations, rest, nodeOf, weightsOf)
+      copy.animations = moved.animations
+      REST_POSES.set(copy, moved.rest)
+    }
+    return copy
+  }
+
+  /** @internal Its clips step and pose it, before its own update handlers run. @param {number} dt @param {number} t */
+  runHandlers(dt, t) {
+    const rest = REST_POSES.get(this)
+    if (rest && this.animations.length) {
+      for (const a of this.animations) a.step(dt)
+      mix(this.animations, rest)
+    }
+    super.runHandlers(dt, t)
+  }
+
+  /** @internal @returns {boolean} */
+  get hasHandlers() {
+    return (this.animations.length > 0 && REST_POSES.has(this)) || super.hasHandlers
   }
 
   /**
@@ -344,15 +417,10 @@ class Builder {
     this.model.variants = variants.map((/** @type {any} */ v, /** @type {number} */ i) => String(v?.name ?? `variant ${i}`))
     VARIANT_PARTS.set(this.model, this.#variantParts)
     this.model.animations = (json.animations ?? []).map((a, i) => this.#animation(a, i))
-    if (this.model.animations.length) {
-      const model = this.model
-      // the pose as loaded: what a mix gives the weight its clips leave over
-      const rest = restPose(model.animations)
-      model.onUpdate((_node, dt) => {
-        for (const a of model.animations) a.step(dt)
-        mix(model.animations, rest)
-      })
-    }
+    // the pose as loaded: what a mix gives the weight its clips leave over. The model steps its clips
+    // itself each frame (Model.runHandlers) - not an update handler, which a clone would copy still
+    // driving this model
+    if (this.model.animations.length) REST_POSES.set(this.model, restPose(this.model.animations))
   }
 
   /** @param {number} index @returns {Node} */

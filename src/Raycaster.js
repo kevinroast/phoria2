@@ -146,7 +146,8 @@ export class Raycaster {
     for (const item of items) {
       const n = /** @type {any} */ (item.node)
       if (n.drawMode !== 'triangles' || !n.geometry.vertexCount) continue
-      const box = n.geometry.bounds, [cx, cy, cz] = box.getCenter(), radius = box.getRadius()
+      // as it is posed now: a skinned character walked off its bind pose still hides what is behind it
+      const box = isDeformed(n) ? deformedBounds(n, POSED_BOX) : n.geometry.bounds, [cx, cy, cz] = box.getCenter(), radius = box.getRadius()
       const cut = item.clip ? { plane: item.clip.plane, cap: !!item.clip.cap } : null
       const world = Float32Array.from(item.worldMatrix)
       const matrices = item.instances ? item.instances.instanceMatrices : null

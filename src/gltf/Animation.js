@@ -229,6 +229,30 @@ export function restPose(animations) {
 }
 
 /**
+ * A model's animations for its copy: each clip's tracks moved to the copy's nodes and morph weights,
+ * its settings and where it has got to kept - and the rest pose, moved the same way.
+ * @param {Animation[]} animations @param {Map<object, Float32Array>} rest
+ * @param {(node: Node) => Node} nodeOf the copy of a node @param {(weights: Float32Array) => Float32Array} weightsOf the copy's weights for a mesh's
+ * @returns {{ animations: Animation[], rest: Map<object, Float32Array> }}
+ */
+export function copyAnimations(animations, rest, nodeOf, weightsOf) {
+  /** @type {Map<object, Float32Array>} */
+  const restCopy = new Map()
+  const copies = animations.map((a) => {
+    const tracks = a.tracks.map((t) => {
+      const copy = { ...t, node: nodeOf(t.node), weights: t.weights ? weightsOf(t.weights) : null }
+      const was = rest.get(targetOf(t))
+      if (was) restCopy.set(targetOf(copy), was)
+      return copy
+    })
+    const c = new Animation(a.name, tracks)
+    Object.assign(c, { time: a.time, speed: a.speed, loop: a.loop, playing: a.playing, weight: a.weight, fade: a.fade && { ...a.fade } })
+    return c
+  })
+  return { animations: copies, rest: restCopy }
+}
+
+/**
  * Pose a model from the clips playing: one at full weight writes its values as they are; more, or one
  * fading, are mixed - each property the weighted sum of the clips that animate it, with what weight
  * is left over (when they add up to less than 1) given to its rest pose.

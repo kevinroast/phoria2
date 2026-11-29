@@ -231,6 +231,25 @@ describe('glTF morph targets', () => {
     expect(source).toContain('#define MORPH_STRIDE 1')
   })
 
+  it('hide labels behind them where they are posed, not where they were modelled', async () => {
+    const { Geometry, Ray } = await import('../src/index.js')
+    const geometry = new Geometry({ positions: [-1, -1, 0, 1, -1, 0, 0, 1, 0], indices: [0, 1, 2] })
+    // its one target carries the whole triangle 10 along x - far out of its modelled sphere
+    const shift = new Float32Array([10, 0, 0, 10, 0, 0, 10, 0, 0])
+    geometry.deform = { joints: null, weights: null, targets: [{ positions: shift, normals: null, reach: 10 }] }
+    const mesh = new Mesh({ geometry })
+    ;/** @type {any} */ (mesh).morphWeights = new Float32Array([1])
+    mesh.updateWorld()
+    const solids = Raycaster.solids([{ node: mesh, worldMatrix: mesh.worldMatrix, instances: null, clip: null }])
+    const raycaster = new Raycaster()
+    // a label at x 10 behind it, seen from in front
+    raycaster.ray = new Ray([10, 0, 5], [0, 0, -1])
+    expect(raycaster.blocked(solids, 10)).toBe(true)
+    // and nothing where it was modelled
+    raycaster.ray = new Ray([0, 0, 5], [0, 0, -1])
+    expect(raycaster.blocked(solids, 10)).toBe(false)
+  })
+
   it('bound every copy of a morphed instanced mesh, as far as its weights reach', async () => {
     const { InstancedMesh, Geometry } = await import('../src/index.js')
     const geometry = new Geometry({ positions: [0, 0, 0, 1, 0, 0, 0, 1, 0], indices: [0, 1, 2] })
@@ -273,6 +292,47 @@ describe('glTF morph targets', () => {
     const morphed = sources.filter((s) => s.includes('#define MORPH 1') && s.includes('#define MORPH_STRIDE 2'))
     expect(morphed.some((s) => /#define CLIP\b/.test(s))).toBe(true)
     expect(morphed.some((s) => !/#define CLIP\b/.test(s))).toBe(true)
+  })
+})
+
+describe('a loaded model cloned', () => {
+  it('plays its own clips on its own parts, and leaves the original playing at its own speed', async () => {
+    const model = await parseGLTF(twoClips(), { waitForTextures: false })
+    const copy = model.clone()
+    const scene = new Scene()
+    scene.add(model, copy)
+    const box = /** @type {Mesh} */ (model.find('Box')), twin = /** @type {Mesh} */ (copy.find('Box'))
+    expect(twin).not.toBe(box)
+    // each has clips of its own, moving its own box
+    expect(copy.animations.map((a) => a.name)).toEqual(['Here', 'There'])
+    expect(copy.animations[0].tracks[0].node).toBe(twin)
+    model.play('There', { fade: 1 })
+    scene.update(0.5, 0.5)
+    // the original half way through its fade - once, not stepped twice by a copied handler
+    expect(box.position[0]).toBeCloseTo(3.5)
+    // the copy not playing: where it rests
+    expect(twin.position[0]).toBeCloseTo(5)
+    copy.play('There')
+    scene.update(0.5, 1)
+    expect(twin.position[0]).toBeCloseTo(2)
+    expect(box.position[0]).toBeCloseTo(2)
+  })
+
+  it("keeps its skin on its own joints, and its blend shapes apart from the original's", async () => {
+    const bent = await parseGLTF(skinnedBar(), { waitForTextures: false })
+    const copy = bent.clone()
+    const bar = /** @type {Mesh} */ (bent.find('Bar')), twin = /** @type {Mesh} */ (copy.find('Bar'))
+    expect(twin.skin).not.toBe(bar.skin)
+    expect(twin.skin?.joints).toEqual([copy.find('Root'), copy.find('Tip')])
+
+    const leafy = await parseGLTF(morphedTriangle(), { waitForTextures: false })
+    const other = leafy.clone()
+    const leaf = /** @type {Mesh} */ (leafy.find('Leaf')), copied = /** @type {Mesh} */ (other.find('Leaf'))
+    expect(copied.morphs).toEqual({ lift: 0.25 })
+    copied.morphs = { lift: 1 }
+    expect(leaf.morphs).toEqual({ lift: 0.25 })
+    // a shallow copy is the group alone
+    expect(leafy.clone({ deep: false }).animations).toEqual([])
   })
 })
 
