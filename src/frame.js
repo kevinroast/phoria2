@@ -299,16 +299,10 @@ export function collect(scene, camera, { display = true, labels = display, light
   }
   // lights in each limited group so far
   const inGroup = { directional: 0, punctual: 0, rect: 0 }
-  // shadows: what casts (seen or not - a shadow can fall into view from off screen) and what
-  // receives; only looked at further when a light casts
-  // - with its draw item, when the camera sees it: the same as the shadow's, which doesn't cull
-  /** @type {[any, FrameClip | null, DrawItem | null][]} */
-  const casters = []
-  /** @type {any[]} */
-  const receivers = []
-  // for each receiver, its place in casters when it casts too (most solids do), else -1: its box is the caster's
-  /** @type {number[]} */
-  const receiverCaster = []
+  // what casts and receives shadows, found on the way - only looked at further when a light casts
+  /** @type {ShadowCandidates} */
+  const found = { casters: [], receivers: [] }
+  const { casters, receivers } = found
   // the solids under each capped clip
   /** @type {Map<FrameClip, DrawItem[]>} */
   const capped = new Map()
@@ -344,10 +338,7 @@ export function collect(scene, camera, { display = true, labels = display, light
         // glass casts one too, if lighter: a glass on a table is seen to stand on it
         else if (node.material.transmission > 0) frame.glassy.push([node, clip])
       }
-      if (node.receiveShadow) {
-        receivers.push(node)
-        receiverCaster.push(casts ? casters.length - 1 : -1)
-      }
+      if (node.receiveShadow) receivers.push([node, casts ? casters.length - 1 : -1])
       if (item) {
         // point sprites with a map nearly always have soft alpha edges, so they blend too
         const blended = node.material.transparent || (node.drawMode === 'points' && node.material.map)
@@ -383,6 +374,27 @@ export function collect(scene, camera, { display = true, labels = display, light
   frame.outlines = frame.outlines.filter((o) => o.items.length)
   for (const [clip, items] of capped) frame.caps.push(capOf(clip, items))
 
+  shadowsOf(frame, found, view, scene, lightSample)
+  sortDraws(frame)
+  return frame
+}
+
+/**
+ * What casts and receives shadows, as the walk found them: each caster with its clip and its draw
+ * item when the camera sees it (the shadow's, which doesn't cull, is made when it doesn't); each
+ * receiver with its place among the casters when it casts too (most solids do), else -1 - its box is
+ * the caster's.
+ * @typedef {{ casters: [any, FrameClip | null, DrawItem | null][], receivers: [any, number][] }} ShadowCandidates
+ */
+
+/**
+ * The frame's shadows - the sun's map, the spot and rect lights' tiles, a point light's cube - each
+ * fitted round what casts into it and what receives, and the caustics glass throws in a light's
+ * shadow. A refine sample's lights are moved to its point on them first (lightSample).
+ * @param {FrameDescription} frame @param {ShadowCandidates} found @param {Mat4} view @param {Scene} scene
+ * @param {[number, number] | null} lightSample
+ */
+function shadowsOf(frame, { casters, receivers }, view, scene, lightSample) {
   // one shadow map, for the first directional light that casts; it goes first, so the shader
   // knows which light the map belongs to
   const sun = frame.lights.findIndex((l) => l.kind === 'directional' && l.castShadow)
@@ -412,10 +424,10 @@ export function collect(scene, camera, { display = true, labels = display, light
   if (spots.length > SPOT_TILES) warnOnce(scene, `more than ${SPOT_TILES} spot and rect-area lights cast shadows - the extras don't`)
   if (points.length > 1) warnOnce(scene, 'more than one point light casts shadows - only the first does')
   // and what receives: a receiver that casts too has its box already
-  const receiving = items.length ? receivers.map((n, i) => receiverCaster[i] >= 0 ? casterBoxes[receiverCaster[i]] : n.expandBounds(worldBox(casters.length + i))) : []
+  const receiving = items.length ? receivers.map(([n, caster], i) => caster >= 0 ? casterBoxes[caster] : n.expandBounds(worldBox(casters.length + i))) : []
   // where every caster is fitted round, those that cast add nothing as receivers (spot lights leave
   // their own fitting out of the casters, so they get all of them)
-  const receivingOnly = items.length ? receiving.filter((_, i) => receiverCaster[i] < 0) : []
+  const receivingOnly = items.length ? receiving.filter((_, i) => receivers[i][1] < 0) : []
   if (items.length && points.length) {
     const light = points[0]
     const fit = fitPointShadow(/** @type {Vec3} */ (light.position), light.range ?? 0, boxes, receivingOnly)
@@ -459,8 +471,15 @@ export function collect(scene, camera, { display = true, labels = display, light
     }
   }
 
-  frame.caustics = items.length ? causticsOf(frame, items, boxes, receivers, receiverCaster, view, scene) : null
+  frame.caustics = items.length ? causticsOf(frame, items, boxes, receivers, view, scene) : null
+}
 
+/**
+ * Sort the frame's draws: the opaque ones by renderOrder, then material variant, then each material's
+ * draws together, front to back; the see-through ones by renderOrder, then back to front.
+ * @param {FrameDescription} frame
+ */
+function sortDraws(frame) {
   // opaque: front to back lets the depth test reject hidden pixels early; grouping by material
   // variant - worked out once an item, for its kind - keeps shader switches down
   // a material's variant found once, however many items share it
@@ -497,7 +516,6 @@ export function collect(scene, camera, { display = true, labels = display, light
   for (let i = 0; i < keyed.length; i++) frame.opaque[i] = keyed[i].item
   // transparent: back to front so blending composes correctly
   frame.transparent.sort((x, y) => x.node.renderOrder - y.node.renderOrder || y.depth - x.depth)
-  return frame
 }
 
 /** Caustics are this many texels square. */
@@ -508,10 +526,10 @@ export const CAUSTIC_SIZE = 512
  * shadow - fitted round that glass and as far again each way, where the bent light lands, and deep
  * enough for what receives it. Null otherwise.
  * @param {FrameDescription} frame @param {DrawItem[]} items what casts @param {Box3[]} boxes their world boxes
- * @param {any[]} receivers @param {number[]} receiverCaster @param {Mat4} view @param {Scene} scene
+ * @param {[any, number][]} receivers each with its place among the casters, or -1 @param {Mat4} view @param {Scene} scene
  * @returns {CausticFrame | null}
  */
-function causticsOf(frame, items, boxes, receivers, receiverCaster, view, scene) {
+function causticsOf(frame, items, boxes, receivers, view, scene) {
   const asking = frame.lights.filter((l) => l.caustics && l.castShadow && (l.kind === 'directional' || l.kind === 'spot' || l.kind === 'rect'))
   if (!asking.length) return null
   if (asking.length > 1) warnOnce(scene, 'more than one light asks for caustics - only the first has them')
@@ -546,11 +564,10 @@ function causticsOf(frame, items, boxes, receivers, receiverCaster, view, scene)
   const surfaces = items.filter((item) => !item.material.transparent)
   /** @type {Box3[]} */
   const landing = []
-  for (let i = 0; i < receivers.length; i++) {
-    const node = receivers[i]
+  for (const [node, caster] of receivers) {
     if (node.material.transparent || node.drawMode !== 'triangles') continue
     landing.push(node.expandBounds(new Box3()))
-    if (receiverCaster[i] >= 0) continue
+    if (caster >= 0) continue
     const item = drawItem(node, view, null, null)
     if (item) surfaces.push(item)
   }
