@@ -58,7 +58,7 @@ export function materialFrom(m, index, texture) {
     material.attenuationColor.setLinear(c[0], c[1], c[2])
     if (volume.attenuationDistance > 0) material.attenuationDistance = volume.attenuationDistance
   }
-  // its colours split, by the same measure phoria2 takes (20 over the Abbe number)
+  // dispersion - how far the glass splits colours - the measure phoria2 uses too: 20 over the Abbe number
   if (x.KHR_materials_dispersion) material.dispersion = Math.max(0, x.KHR_materials_dispersion.dispersion ?? 0)
   if (coat) {
     material.clearcoat = clamp(coat.clearcoatFactor ?? 0)

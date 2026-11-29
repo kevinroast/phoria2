@@ -20,7 +20,7 @@ export class Ltc {
   /** @param {WebGL2RenderingContext} gl */
   constructor(gl) {
     this.gl = gl
-    // and the GLSL that shades with them, for every lit shader from now on
+    // register the GLSL that shades with the tables, for every lit shader built from now on
     addParts('rect', RECT_PARTS)
   }
 

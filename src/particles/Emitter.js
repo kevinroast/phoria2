@@ -154,8 +154,8 @@ export class Emitter extends Points {
   // where they change over its life. When the colours or looks change, every live particle is
   // painted again on the next step.
   #repaint = false
-  // Whether any colour changed since the last upload: with one colour, a particle born or moved
-  // into a slot is painted as the one before it, so a step sends its positions alone.
+  // Whether any colour changed since the last upload. With one colour, a particle born or moved
+  // into a slot has the colour already there, so a step uploads everything but the colours.
   #colorsChanged = true
 
   /** @param {EmitterOptions} [options] */
@@ -288,13 +288,13 @@ export class Emitter extends Points {
   step(dt) {
     if (dt <= 0) return
     const g = this.geometry
-    // In passes, each one loop doing one thing: a loop that also removes, paints and calls hooks is
-    // compiled unevenly - the same step took 0.7 ms or 10 ms at 50,000 particles depending on which
-    // of its branches the engine saw first. Every particle is still handled once a step.
+    // In passes, each a loop that does one thing. A single loop that also removes, paints and calls
+    // hooks is compiled unevenly: the same step of 50,000 particles can take 0.7 ms or 10 ms,
+    // depending on which of its branches the engine sees first. Every particle is handled once a step.
     let alive = moveAll(this.#alive, g.positions, this.#velocities, this.#ages, this.gravity, Math.exp(-this.drag * dt), dt)
     const angles = g.angles, spins = this.#spins
     if (angles && spins) for (let i = 0; i < alive; i++) angles[i] += spins[i] * dt
-    // the dead out: the last live particle into each one's place, then looked at in turn
+    // remove the dead: the last live particle moves into each dead one's slot, then is checked itself
     const ages = this.#ages, lives = this.#lifetimes
     for (let i = nextDead(ages, lives, 0, alive); i < alive; i = nextDead(ages, lives, i, alive)) {
       this.#remove(i)
@@ -346,7 +346,7 @@ export class Emitter extends Points {
 
   /** @internal @returns {Record<string, unknown>} */
   cloneOptions() {
-    // an emitter makes its own geometry, so neither form carries it
+    // an emitter makes its own geometry, so neither these options nor jsonOptions() carry one
     const rest = super.cloneOptions()
     delete rest.geometry
     return { ...rest, ...this.#saveSpawn(), max: this.#max, rate: this.rate, gravity: this.gravity.clone(),
@@ -425,7 +425,7 @@ export class Emitter extends Points {
     const c = /** @type {Float32Array} */ (this.geometry.colors), stops = this.#palettes[this.#palette[i]], i3 = i * 3
     if (stops.length === 1) {
       const [r, g, b] = stops[0]
-      // (compared as the array keeps it)
+      // compared as float32, which is how the colour array stores them
       if (c[i3] !== Math.fround(r) || c[i3 + 1] !== Math.fround(g) || c[i3 + 2] !== Math.fround(b)) {
         c[i3] = r
         c[i3 + 1] = g
@@ -543,8 +543,8 @@ export class Emitter extends Points {
 }
 
 /**
- * Every live particle a step on: older, its velocity pulled by gravity and slowed by drag, moved by
- * it. One plain loop over typed arrays, and nothing else.
+ * Every live particle moved on a step: it ages, gravity pulls its velocity and drag slows it, and the
+ * velocity moves it. One plain loop over typed arrays, and nothing else.
  * @param {number} alive @param {Float32Array} p positions @param {Float32Array} v velocities
  * @param {Float32Array} ages @param {ArrayLike<number>} gravity @param {number} keep what drag leaves
  * @param {number} dt @returns {number} alive, as given

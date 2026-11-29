@@ -31,9 +31,10 @@ const slotOf = (slot) => {
   return n
 }
 
-// the most numbers a node adds by itself with nothing unusual about it - which it is, its overlay, no
-// clip, its pointer bits, no highlight, no outline, where it is (3 + 4 + 3) - and a drawable on top:
-// its geometry (3), order, shadow bits, arrows (2), labels, data, instances (2), material
+// the most numbers a node adds by itself with nothing unusual about it - its id, whether it is shown,
+// its overlay, no clip, its pointer bits, no highlight, no outline, its position, rotation and scale
+// (3 + 4 + 3) - and the most a drawable adds on top: its geometry (3), order, shadow bits, arrows (2),
+// labels, data, instances (2), material
 const NODE = 17
 const DRAWABLE = 12
 
@@ -98,7 +99,7 @@ export class ChangeWatch {
     this.#previousCount = -1
   }
 
-  /** Room for n more numbers: the signature, to write them into. @param {number} n @returns {Float64Array} */
+  /** Make room for n more numbers; returns the signature array to write them into. @param {number} n @returns {Float64Array} */
   #reserve(n) {
     if (this.#count + n <= this.#values.length) return this.#values
     let size = this.#values.length * 2

@@ -137,7 +137,6 @@ export class Texture {
     }
   }
 
-  /** Call after redrawing a canvas or advancing a video. @returns {this} */
   /**
    * The pixels: null until loaded. A <video>'s frames upload by themselves while it plays.
    * @returns {TextureImage | null}

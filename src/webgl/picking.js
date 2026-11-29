@@ -122,7 +122,7 @@ export class Picker {
   }
 
   /**
-   * The same, without waiting: the read-back goes into a buffer, and the answer comes once the GPU
+   * pick() without waiting: the read-back goes into a buffer, and the answer comes once the GPU
    * has finished - the main thread never stalls, so hovering stays smooth at any size. One request
    * at a time; null when another is still out.
    * @param {FrameDescription} frame
@@ -172,7 +172,7 @@ export class Picker {
    */
   #drawRegion(frame, x, y, width, height, pixelRatio) {
     const gl = this.gl
-    // as a frame's start: what the context has in use isn't taken as known from before
+    // as at the start of a frame: what the context has in use isn't taken as known
     this.programs.bound.forget()
     // a projection that blows the region around the pixel up to fill the target
     const s = REGION
@@ -326,8 +326,8 @@ export class Picker {
 
 /**
  * Can a drawable be left out of the pick by its bounds? A plain solid mesh can - collect kept its
- * bounding sphere (reach -1: instances, frustumCulled: false, a vertex hook without bounds). Not points
- * or lines: a sprite or a wide line reaches past its bounds by pixels.
+ * bounding sphere. A mesh with no usable sphere has reach -1: instances, frustumCulled: false, a vertex
+ * hook without bounds. Not points or lines: a sprite or a wide line reaches past its bounds by pixels.
  * @param {DrawItem} item
  */
 function cullable(item) {

@@ -29,7 +29,7 @@ const RECT_TO_ELLIPSE = 2 / Math.sqrt(3)
  * @param {FrameLight} light
  */
 function spotSpread(light) {
-  // a refine sample's: sharp, from a point on the light (frame.js sampleLight)
+  // in a refine sample the shadow is sharp, cast from one point on the light (refine.js sampleLight)
   if (light.hardShadow) return 0
   if (light.kind !== 'rect') return softnessOf(light) * SOFT_SPREAD
   const hw = /** @type {Vec3} */ (light.halfWidth), hh = /** @type {Vec3} */ (light.halfHeight)
@@ -351,8 +351,8 @@ const ENV_LEVELS = 6
 // is soft anyway
 const GLASS_LAYER_SCALE = 2
 
-// each run of depth draws has a number: a program's once-a-run uniforms are set when its own differs
-// (Program run). Counted here for every context - a number is never a second run's
+// each run of depth draws has a number: a program sets its once-a-run uniforms when the number it
+// last set them for differs (Program run). One count for every context, so no two runs share a number
 let runs = 0
 
 /**
@@ -372,7 +372,7 @@ export class Passes {
   /** @type {WebGLTexture | null} */ #blueNoise = null
   /** Spot lights' shadows, a tile each. @type {{ texture: WebGLTexture, framebuffer: WebGLFramebuffer } | null} */ #spotShadow = null
   /** A point light's shadow: a depth cube, a framebuffer a face. @type {{ texture: WebGLTexture, framebuffers: WebGLFramebuffer[] } | null} */ #pointShadow = null
-  /** What each shadow map was last drawn from: one the same is kept (drawn.js). */
+  /** What each shadow map was last drawn from: a map whose inputs are the same is kept (drawn.js). */
   #drawn = { sun: new DrawnFrom(), spots: new DrawnFrom(), point: new DrawnFrom() }
 
   /** @param {WebGL2RenderingContext} gl @param {Programs} programs @param {Resources} resources @param {TargetPool} targets */
@@ -629,7 +629,7 @@ export class Passes {
       uniforms: { uPointShadowNearFar: [point.near, point.far], uPointShadowTexel: point.texelAngle, uPointShadowBias: point.texelAngle * 1.5,
         ...(softness > 0 ? { uPointShadowSoft: softness * SOFT_SPREAD } : {}) },
       soft: softness > 0 ? { define: 'POINT_SHADOW_SOFT', sampler: 'uPointShadowDepth', value: { texture: this.#pointShadow.texture, sampler: this.#depthReader() }, noise: this.#noise() } : null,
-      // (glass casts a point light's shadow as any caster does)
+      // no glass layer: glass casts a point light's shadow as any caster does
       glass: null,
       kept,
     }
@@ -712,18 +712,18 @@ export class Passes {
    * Draw things' depth from a view - shadow casters from a light, or, with `normals`, the solids
    * from the camera for ambient occlusion: each pixel's view-space normal too, culled as the
    * picture culls them so the depths match. With `filter`, glass casters into a glass layer: the
-   * light each lets through, by its faces towards the light only - once through solid glass.
+   * light each lets through, drawn by its faces towards the light only, so solid glass tints it once.
    * @param {DrawItem[]} casters @param {ArrayLike<number>} viewProjection
    * @param {{ normals?: ArrayLike<number> | null, filter?: boolean }} [options] normals: the view matrix
    */
   drawDepth(casters, viewProjection, { normals = null, filter = false } = {}) {
     const gl = this.gl
     const normalMatrix = normals || filter ? new Float32Array(9) : null
-    // a glass layer's faces reflect away more of the light the more it grazes them: the light's way
-    // at each, back through its view
+    // a glass layer's faces reflect away more of the light the more it grazes them: the shader finds
+    // the light's direction at each face through the inverse of the light's view
     const lightInverse = filter ? mat4.invert(new Float32Array(16), /** @type {Float32Array} */ (viewProjection)) ?? mat4.create() : null
-    // the light's own - its view, and for glass its way back - are the same for every caster: set
-    // once for each program this run of draws uses, not compared at each of thousands
+    // the light's uniforms - its view, and for glass the inverse of it - are the same for every
+    // caster: set once for each program this run of draws uses, not compared at each of thousands
     const run = ++runs
     for (const item of casters) {
       // the shape as the picture draws it: a cut-out's holes, the shape a hook moves and its

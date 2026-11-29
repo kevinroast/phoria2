@@ -63,15 +63,15 @@ export class Skin {
   }
 
   /**
-   * Each joint's matrix for now - its world matrix times its inverse bind matrix, brought into the
+   * Each joint's current matrix - its world matrix times its inverse bind matrix, brought into the
    * mesh's own space, so the mesh's world matrix places the result as it places anything else. Call
    * with world matrices up to date (the scene's update does that every frame).
    * @param {Mat4Like} meshWorld
    * @returns {Float32Array}
    */
   update(meshWorld) {
-    // asked by every pass and the bounds each frame: worked out again only when the mesh or a joint
-    // has moved since
+    // every pass and the bounds ask each frame: the matrices are worked out again only when the mesh
+    // or a joint has moved since they last were
     if (this.#unmoved(meshWorld)) return this.matrices
     if (!mat4.invert(INVERSE, meshWorld)) INVERSE.set(IDENTITY)
     const out = this.matrices
@@ -91,8 +91,8 @@ export class Skin {
   }
 
   /**
-   * Whether the mesh and every joint stand where they stood when the matrices were last worked out -
-   * and, either way, what they stand at now remembered.
+   * Whether the mesh and every joint stand where they stood when the matrices were last worked out.
+   * Either way, where they stand is remembered for the next call.
    * @param {Mat4Like} meshWorld @returns {boolean}
    */
   #unmoved(meshWorld) {
@@ -159,9 +159,10 @@ export function isDeformed(node) {
 }
 
 /**
- * A mesh's bounds in its own space as it is drawn now - posed, a little loose (deformedBounds), for a
- * skinned or morphed one, into `out`; its geometry's otherwise - that box itself, not a copy: read
- * it, don't change it. The one answer for culling, shadow fits, rays and bounds, every frame.
+ * A mesh's bounds in its own space, as it is currently drawn. For a skinned or morphed mesh they are
+ * its posed bounds, a little loose (deformedBounds), written into `out`. For any other they are its
+ * geometry's bounds - that box itself, not a copy: read it, don't change it. The one answer for
+ * culling, shadow fits, rays and bounds, every frame.
  * @param {any} node a drawable @param {Box3} out
  * @returns {Box3}
  */

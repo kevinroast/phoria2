@@ -2,7 +2,8 @@
 // loads, to a compressed format this GPU draws from directly - ASTC on phones, BC7 or BC1/BC3 on
 // desktops, ETC2 where that is all there is - each mip level as the file has it. A GPU with none of
 // them (or none in sRGB, for a colour map) gets plain RGBA. The transcoder is Basis Universal's own,
-// fetched the first time (decoders.js). Loaded the first time a texture is a .ktx2.
+// fetched the first time it is needed (decoders.js). This module is itself loaded the first time a
+// texture is a .ktx2.
 import { loadDecoder } from './decoders.js'
 
 /** @import { CompressedImage, DataImage } from './material/Texture.js' */

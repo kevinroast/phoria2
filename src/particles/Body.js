@@ -13,18 +13,18 @@ import { checkNumber, checkOptions } from '../validate.js'
  * @property {number} [drag] share of velocity lost per second (default 0)
  */
 
-/**
- * Velocity, gravity and drag for a node.
- *
- *     const body = new Body({ velocity: [0, 20, 0], gravity: [0, -9.8, 0] })
- *     rocket.onUpdate(body.update)
- */
 const OPTIONS = ['velocity', 'gravity', 'drag']
 const HINTS = {
   impulse: 'call body.impulse([x, y, z]) after creating it',
   mass: 'a Body has no mass - impulse() changes velocity directly',
 }
 
+/**
+ * Velocity, gravity and drag for a node.
+ *
+ *     const body = new Body({ velocity: [0, 20, 0], gravity: [0, -9.8, 0] })
+ *     rocket.onUpdate(body.update)
+ */
 export class Body {
   /** The options it takes, and hints for names people reach for instead. */
   static OPTIONS = OPTIONS

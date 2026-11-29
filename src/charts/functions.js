@@ -28,7 +28,7 @@ export const FUNCTION_OPTIONS = ['fn', 'samples', 'params', 't', 'u', 'v', 'coor
 export const CURVED_OPTIONS = ['coords', 'theta', 'phi', 'r', 'angles']
 
 const COORDS = ['cartesian', 'polar', 'cylindrical', 'spherical']
-/** A full turn, and a half, in radians or degrees. @param {boolean} deg */
+/** A full turn, in degrees or radians - phi's default range is half of it. @param {boolean} deg */
 const turn = (deg) => (deg ? 360 : 2 * Math.PI)
 
 /**
@@ -108,8 +108,8 @@ export function sampleFunction(input) {
     fail('chart()', `'params' is an object of values handed to fn as its last argument, such as { a: 2 }, got ${describe(params)}`)
   }
   const p = params ?? {}
-  // fn called directly, with its params last - nothing made for a call, as a surface takes
-  // thousands of them a frame when it moves with time
+  // fn called directly, with its params last - nothing is allocated for a call, as a surface makes
+  // thousands of calls a frame when it moves with time
   const call1 = (/** @type {number} */ a) => fn(a, p)
   const call2 = (/** @type {number} */ a, /** @type {number} */ b) => fn(a, b, p)
   const call3 = (/** @type {number} */ a, /** @type {number} */ b, /** @type {number} */ c) => fn(a, b, c, p)
@@ -183,7 +183,7 @@ function heights(spec, call, samples) {
       const xv = along(xr, i, nx), got = call(xv, zv), yv = height(got)
       // checked as it comes; the message made only when it is needed
       if (typeof yv !== 'number' || !Number.isFinite(yv)) number(got, `x ${round(xv)}, z ${round(zv)}`)
-      // across the tangents along z and along x: (0, dy/dz, 1) x (1, dy/dx, 0)
+      // the cross product of the tangents along z and along x: (0, dy/dz, 1) x (1, dy/dx, 0)
       normals[k * 3] = -slope(height(call(xv + hx, zv)), height(call(xv - hx, zv)), hx)
       normals[k * 3 + 1] = 1
       normals[k * 3 + 2] = -slope(height(call(xv, zv + hz)), height(call(xv, zv - hz)), hz)
@@ -211,7 +211,8 @@ function parametric(spec, call, samples, u, v) {
   noAxisRanges(spec, 'a parametric surface')
   const [nu, nv] = counts(samples, 2, DEFAULT_SAMPLES.parametric)
   const rows = [], normals = new Float32Array(nu * nv * 3)
-  // where fn puts (u, v), for the normals - nothing said if it's wrong there, just off the grid
+  // where fn puts (u, v), for the normals. These samples are a small step off the grid points, and a
+  // wrong value there raises no error
   const at = (/** @type {number} */ a, /** @type {number} */ b) => {
     const p = call(a, b)
     return Array.isArray(p) ? p : p && typeof p === 'object' ? [p.x, p.y, p.z] : [NaN, NaN, NaN]
@@ -437,8 +438,8 @@ export function placeData(input) {
   const tooltip = rest.tooltip ?? names.map((n) => fields[n].field)
 
   if (mark === 'curve') {
-    // one path per series - detail, or a colour field - each in order of theta, closed if it goes round
-    // (a colour field of names, that is - a colour by number runs along a path)
+    // one path per series, each in order of theta and closed if it goes round. The series are by
+    // detail, or by a colour field of names - a colour by number runs along a path
     const colorField = typeof rest.color === 'string' ? rest.color : rest.color?.field
     const named = colorField && typeof data[0]?.[colorField] === 'string' ? colorField : undefined
     const by = typeof rest.detail === 'string' ? rest.detail : rest.detail?.field ?? named
@@ -551,8 +552,8 @@ function hideAxes(channels, spec, names) {
   return channels
 }
 
-// where theta 0 can point: right (+x, the default), top, left or bottom - up the page for a polar
-// curve, and away from you on the floor, as north on a map seen from above
+// where theta 0 can point: right (+x, the default), top, left or bottom. Top is up the page for a
+// polar curve, and away from you for rings on the floor, as north on a map seen from above
 const ZEROS = { right: 0, top: Math.PI / 2, left: Math.PI, bottom: -Math.PI / 2 }
 
 /**
@@ -586,10 +587,10 @@ function radians(name, v, turns) {
 }
 
 /**
- * A surface's normal at grid point (a, b), into normals at k: across its tangents across and along
- * the grid, in the order it is laid out - the way its triangles face. Where the grid pinches to a
- * point - a sphere's pole, a radius of zero - the tangent there is nothing, so it is taken a hair
- * inside the grid instead: the limit the faces around the point lean towards.
+ * A surface's normal at grid point (a, b), into normals at k: the cross product of its tangents
+ * across and along the grid, in that order - the way its triangles face. Where the grid pinches to a
+ * point - a sphere's pole, a radius of zero - a tangent there has no length, so the normal is taken
+ * a hair inside the grid instead: the limit the faces around the point lean towards.
  * @param {Float32Array} normals @param {number} k
  * @param {(a: number, b: number) => ArrayLike<number>} at where (a, b) lands
  * @param {number} a @param {number} b @param {[number, number]} ar @param {[number, number]} br
@@ -728,7 +729,8 @@ function number(v, where) {
 }
 
 /**
- * A point - [x, y, z] or { x, y, z } - from fn. Where it was is said only if it's wrong.
+ * A point - [x, y, z] or { x, y, z } - from fn. `where` names the place sampled, and is called only
+ * for an error message.
  * @param {any} v @param {() => string} where @param {string} [what]
  */
 function point(v, where, what = 'a point') {

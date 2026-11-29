@@ -154,7 +154,7 @@ export class TransformHandle {
     add('disc', cylinder({ radius: 0.16, height: 0.02, segments: 32 }), COLOURS.disc, [0, 0, 0], 'free')
   }
 
-  // sit on the target, the same size on screen at any distance - but always round it
+  // sit on the target, the same size on screen at any distance - but always big enough to go round it
   #follow() {
     const target = this.#target
     if (!target) return
@@ -168,8 +168,8 @@ export class TransformHandle {
     const view = this.#view, cam = /** @type {any} */ (view.camera)
     const height = view.canvas.clientHeight || 1
     const perPixel = cam.viewHeightAt(cam.position.distanceTo(at)) / height
-    // round the target's footprint, at least
-    // every frame: the quick bounds, not an animated character posed on the CPU each time
+    // big enough to go round the target's footprint, at least. This runs every frame, so it takes the
+    // quick bounds: the exact ones would pose an animated character on the CPU each time
     const box = target.quickBounds(), size = box.isEmpty() ? 0 : Math.hypot(box.max[0] - box.min[0], box.max[2] - box.min[2]) / 2
     const r = Math.max(this.size / 2 * perPixel, size * 1.1)
     this.node.scale.set(r, r, r)
@@ -231,8 +231,8 @@ export class TransformHandle {
     if (result === null) return
     const placed = /** @type {Placement} */ (result ?? proposal)
     target.position.copy(placed.position)
-    // the turn about the vertical since the drag began, before the rotation it began with - so a
-    // yaw past 90 degrees, or a tilt, comes through as it was
+    // the turn about the vertical since the drag began, applied on top of the rotation it began
+    // with - so a yaw past 90 degrees, or a tilt, is kept as it was
     const turned = new Quat().setFromAxisAngle([0, 1, 0], placed.rotation - from.rotation)
     target.quaternion.copy(turned.multiply(from.quaternion))
     this.#follow()

@@ -1,8 +1,8 @@
 // Where lights' shadow maps look: fitted every frame to what casts shadows, so there is no shadow
 // camera to configure. In a directional light's view a shadow only travels along the depth, so the
 // casters' extent across the view is all the map has to cover; the depth runs on to the furthest
-// receiver. Spot, rect-area and point lights fit their cones and cubes the same way. Also what soft
-// shadows are made of, for the renderer and refine alike.
+// receiver. Spot, rect-area and point lights fit their cones and cubes the same way. Also the
+// constants soft shadows are built from, shared by the renderer and refine.
 import * as mat4 from './math/mat4.js'
 import { Mat4 } from './value/Mat4.js'
 
@@ -18,7 +18,7 @@ export const SHADOW_MAP_SIZE = 2048
  */
 export const SOFT_SPREAD = 0.2
 
-/** A light's shadowSoftness, held to 0-1 - set on the light directly it isn't checked. @param {{ shadowSoftness?: number }} light */
+/** A light's shadowSoftness, held to 0-1 here, as a value set on the light directly isn't checked. @param {{ shadowSoftness?: number }} light */
 export const softnessOf = (light) => Math.min(1, Math.max(0, light.shadowSoftness ?? 0))
 
 /** Soft shadows' blue-noise tile is this many texels square (a power of two: the shader wraps by mask). */
@@ -105,7 +105,7 @@ function steps(v) {
   return 2 ** (Math.ceil(Math.log2(Math.max(v, 1e-3)) * 16) / 16)
 }
 
-/** Spot shadows' map: four tiles of half its size, one a light. */
+/** Spot shadows' map: four tiles, each half its size across, one to a light. */
 export const SPOT_ATLAS_SIZE = 2048
 export const SPOT_TILES = 4
 

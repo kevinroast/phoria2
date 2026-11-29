@@ -19,7 +19,7 @@ const PATHS = {
   draco: 'https://cdn.jsdelivr.net/gh/google/draco@1.5.7/javascript/',
   basis: 'https://cdn.jsdelivr.net/gh/BinomialLLC/basis_universal@1.16.4/webgl/transcoder/build/',
 }
-/** Each decoder, once loading: its module. @type {Map<string, Promise<any>>} */
+/** Each decoder that has started loading: a promise of its module. @type {Map<string, Promise<any>>} */
 const LOADED = new Map()
 
 /**
@@ -48,7 +48,7 @@ export function decoderPaths() {
   return { ...PATHS }
 }
 
-/** Each decoder's files, once fetching: its script's text and its WebAssembly. @type {Map<string, Promise<{ code: string, binary: ArrayBuffer }>>} */
+/** Each decoder's files, once their fetch has started: a promise of its script's text and its WebAssembly. @type {Map<string, Promise<{ code: string, binary: ArrayBuffer }>>} */
 const FETCHED = new Map()
 
 /**

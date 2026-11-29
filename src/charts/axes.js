@@ -76,7 +76,7 @@ export function chartFrame({ box, axes, theme, overlap }) {
       rect(seg, [-w / 2, 0, z], [w / 2, 0, z], [w / 2, h, z], [-w / 2, h, z])
     }
     const k = 'xyz'.indexOf(axis)
-    // a wall shows when the camera is on its far side
+    // a wall shows when it is on the far side of the box from the camera
     frame.add(new Lines({
       geometry: new Geometry({ positions: p }), material: { color: wallColor }, pickable: false,
       showFrom: (camera) => -side * dir(camera)[k] > EDGE_ON,
@@ -132,10 +132,6 @@ export function chartFrame({ box, axes, theme, overlap }) {
 }
 
 /**
- * The values an axis marks: those it lists, or about as many as it asks for (five unless it says).
- * @param {AxisSpec} a
- */
-/**
  * Everything a frame shows, as a string: its kind, box, theme and overlap rule, and for each axis its
  * scale's kind, range and domain, its title, whether it is drawn, and each tick's place and text. Two
  * frames with the same key look the same - so an update that leaves the axes alone keeps its frame
@@ -150,6 +146,10 @@ export function frameKey(kind, { box, axes, theme, overlap }) {
   return JSON.stringify([kind, box, theme, overlap, axis(axes.x), axis(axes.y), axis(axes.z)])
 }
 
+/**
+ * The values an axis marks: those it lists, or about as many as it asks for (five unless it says).
+ * @param {AxisSpec} a
+ */
 function tickValues(a) {
   const axis = a.channel?.axis, ticks = axis ? axis.ticks : undefined
   if (!Array.isArray(ticks)) return a.scale.kind === 'band' ? a.scale.ticks() : a.scale.ticks(ticks ?? 5)
@@ -159,8 +159,8 @@ function tickValues(a) {
 
 /**
  * Axes as on a blackboard (frame: 'origin'): a line through zero for each, an arrowhead at its
- * positive end and its name there, small ticks across it with their values - where the walls of
- * chartFrame would box the chart in. An axis whose domain doesn't reach zero crosses the others at
+ * positive end and its name there, small ticks across it with their values - in place of the walls
+ * chartFrame boxes a chart in with. An axis whose domain doesn't reach zero crosses the others at
  * its start. Ticks at zero are left unlabelled, where the axes meet.
  * @param {{ box: [number, number, number], axes: Partial<Record<'x' | 'y' | 'z', AxisSpec>>, theme: 'dark' | 'light', overlap: 'dim' | 'hide' | 'show' }} options
  * @returns {Group}
@@ -189,7 +189,8 @@ export function originFrame({ box, axes, theme, overlap }) {
       return p
     }
     const [r0, r1] = a.scale.range
-    // +z runs towards the viewer in the scale's range (z: [d / 2, -d / 2]): its arrow at the start of the range
+    // z's range runs from the front of the box to the back (z: [d / 2, -d / 2]), so its positive end,
+    // where the arrow goes, is the low end of the range
     const lo = Math.min(r0, r1), hi = Math.max(r0, r1), ahead = name === 'z' ? r0 >= r1 ? lo : hi : hi
     const behind = ahead === hi ? lo : hi, sign = ahead === hi ? 1 : -1
     frame.add(new Lines({ geometry: new Geometry({ positions: [...at(behind), ...at(ahead + sign * overshoot)] }), material: { color, width: 1.5 }, arrows: 'end', pickable: false }))
@@ -220,10 +221,10 @@ export function originFrame({ box, axes, theme, overlap }) {
  * under the axes. A polar curve's rings stand upright with it, with spokes every 30°; a polar
  * surface's lie on the floor, with spokes; a cylinder's lie under it, its outermost repeated at its
  * top; a sphere's lie round its equator, with two upright circles through its poles at the outermost.
- * The rings are at round radii out to how far the shape reaches. Labelled - a polar plot, or data -
- * each ring says its radius, from the value at the centre (a dB floor, say), and the angles are
- * marked round the outermost every 30°, with spokes out to them - from where theta 0 points, turning
- * the way theta does (angles: { zero, clockwise }).
+ * The rings are at round radii out to how far the shape reaches. When labelled - for a polar plot,
+ * or for data - each ring says its radius, counted from the value at the centre (a dB floor, say),
+ * and the angles are marked round the outermost every 30°, with spokes out to them. The angles start
+ * where theta 0 points and turn the way theta does (angles: { zero, clockwise }).
  * @param {{ coords: string, upright: boolean, rows: any[], scales: { x?: Scale, y?: Scale, z?: Scale },
  *   theme: 'dark' | 'light', overlap?: 'dim' | 'hide' | 'show', rings?: import('./functions.js').Rings | null }} options
  * @returns {Group | null}

@@ -22,6 +22,12 @@ import { EASES } from './ease.js'
 
 /** @typedef {{ start: number, duration: number, run: (t: number) => void, label: string, ease: (t: number) => number }} Step */
 
+const OPTIONS = ['loop', 'speed']
+const HINTS = { repeat: "use 'loop: true'", autoplay: 'a timeline plays from the start - call pause() to hold it' }
+/** What add() takes, and hints for names people reach for instead. */
+export const STEP_OPTIONS = ['label', 'ease']
+export const STEP_HINTS = { name: "use 'label'", easing: "use 'ease'" }
+
 /**
  * Steps played in order, each a function of its progress.
  *
@@ -30,12 +36,6 @@ import { EASES } from './ease.js'
  *     story.add(2, (t) => { capsule.visible = t > 0 }, { label: 'Separation' })
  *     view.start((dt) => story.update(dt))
  */
-const OPTIONS = ['loop', 'speed']
-const HINTS = { repeat: "use 'loop: true'", autoplay: 'a timeline plays from the start - call pause() to hold it' }
-/** What add() takes, and hints for names people reach for instead. */
-export const STEP_OPTIONS = ['label', 'ease']
-export const STEP_HINTS = { name: "use 'label'", easing: "use 'ease'" }
-
 export class Timeline {
   /** The options it takes, and hints for names people reach for instead. */
   static OPTIONS = OPTIONS

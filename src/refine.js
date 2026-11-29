@@ -24,9 +24,9 @@ import { across, Vec3 } from './value/Vec3.js'
 export const REVEAL = 16
 
 /**
- * The default number of samples: 64 - past that a picture changes by less than the eye sees (a
- * large softbox's penumbrae, the slowest to settle, within 2/255 on all but half a percent of
- * pixels of 256 samples' average) - and on a touch screen, where the GPU is a phone's, half that.
+ * The default number of samples: 64, or half that on a touch screen, where the GPU is a phone's.
+ * Past 64 a picture changes by less than the eye sees: a large softbox's penumbrae, the slowest to
+ * settle, are within 2/255 of 256 samples' average on all but half a percent of pixels.
  * @returns {number}
  */
 export function defaultSamples() {
@@ -112,8 +112,8 @@ export function lightSample(n) {
 }
 
 /**
- * Sample n's shift of soft shadows' blue-noise tile, in texels: from Halton (11, 13), its own
- * sequences again.
+ * Sample n's shift of soft shadows' blue-noise tile, in texels: from Halton sequences of its own
+ * (bases 11 and 13).
  * @param {number} n from 0
  * @returns {[number, number]}
  */
@@ -159,9 +159,8 @@ function shear(m, tx, ty) {
 
 /**
  * Make a collected frame refine sample n: its pixel shift, its blue-noise shift, its share of glass's
- * dispersion and - with a camera
- * that has an aperture - its point on the lens. (Its lights are moved as it is collected:
- * collect's lightSample, with lightSample(n).)
+ * dispersion and - with a camera that has an aperture - its point on the lens. Its lights are not
+ * moved here but as it is collected: collect's lightSample option, given lightSample(n).
  * @param {FrameDescription} frame @param {number} n from 0 @param {Camera} camera
  * @param {number} width @param {number} height the picture, in pixels
  */
@@ -177,11 +176,12 @@ export function sampleFrame(frame, n, camera, width, height) {
 /**
  * A refine sample's view of a casting light: moved to a point across its size, its shadow sharp
  * from there. Averaged over the samples, the shadows make the penumbra a light that size casts -
- * exactly, where soft shadows estimate it. A rect light's own size; a sun's from its shadowSoftness,
- * an angle (none: it stays sharp), its direction tilted with it. A spot or point light keeps its soft
- * shadow: its edge spreads with the gap whatever the distance to what casts - no one size of light
- * does that (sized for the garden, a lantern's own bars, a hand's width from the flame, blurred
- * away) - and the samples average its grain away instead (sampleFrame shifts the blue noise).
+ * exactly, where soft shadows estimate it. A rect light has its own size; a sun's comes from its
+ * shadowSoftness, an angle its direction is tilted across (with none, it stays sharp). A spot or
+ * point light keeps its soft shadow: its edge spreads with the gap whatever the distance to what
+ * casts, and no one size of light does that - a lantern sized for the garden would blur away the
+ * shadows of its own bars, a hand's width from the flame. The samples average its grain away
+ * instead (sampleFrame shifts the blue noise).
  * @param {FrameLight} light changed in place - a frame's own copy
  * @param {[number, number]} sample in the unit square
  */

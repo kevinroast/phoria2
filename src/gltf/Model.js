@@ -120,7 +120,8 @@ export class Model extends Group {
     }
     pair(this, copy)
     const nodeOf = (/** @type {Node} */ n) => nodes.get(n) ?? n
-    // the blend shapes' weights, one array per glTF mesh shared by its parts - and so its copy
+    // the blend shapes' weights: one array per glTF mesh, shared by its parts - so one copy of it,
+    // shared by the copy's parts
     /** @type {Map<Float32Array, Float32Array>} */
     const weights = new Map()
     const weightsOf = (/** @type {Float32Array} */ w) => {

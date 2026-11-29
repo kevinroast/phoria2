@@ -1,7 +1,7 @@
 // Caustics: the light glass bends on its way through, gathered into bright lines and pools on what
-// is behind it, spread thin round them, split into colours by a prism. One light's (the first that
-// asks, light.caustics), over its view of the glass - the method of the WebGL water demos, with the
-// bent light kept apart from the straight:
+// is behind it, spread thin round them, split into colours by a prism. Only one light casts them -
+// the first that asks (light.caustics) - over its view of the glass. The method is that of the WebGL
+// water demos, with the bent light kept apart from the straight:
 //
 // 1. what the light lands on - the solids, casting or only receiving - drawn into a depth map from it;
 // 2. the glass with thickness drawn from it too, nearest kept: its depth, normal (as its sides and its
@@ -14,20 +14,20 @@
 //    the far side's own normal (a prism's second face, a lens's back), and on to where it meets the
 //    depth map: where each lands, how far from the light, and how strong (a spot's cone where it left
 //    the light). Caught inside (total internal reflection), it's lost. A sheet with no far side of its
-//    own - water's surface - takes its thickness for the depth, and out of it as a mirror of its
-//    front. Rays that miss the glass, or that a solid stops first, don't count - the straight light is
-//    the shadow's;
+//    own - water's surface - is as deep as its thickness, and the ray leaves it through a mirror image
+//    of its front. Rays that miss the glass, or that a solid stops first, don't count: straight light
+//    is left to the shadow map;
 // 5. the grid drawn as triangles at where its rays landed, adding up: each as bright as it shrank -
 //    its area before over its area after - so where rays bunch it is bright, where they spread, dim,
 //    and light the glass doesn't bend lands as it was, 1 - tinted by the glass it came through. With
 //    it, where it landed: its distance from the light, weighted by how much. With dispersion, once a
 //    colour of the spectrum (SPECTRUM, red to violet), each bent by an ior of its own - red least -
 //    and adding its own red, green and blue: a rainbow, its colours running into each other;
-// 6. blurred as the light's size would soften them (a refine sample, from a point on the light, a
-//    little only - the samples soften them) - which smooths the grid away too - into what is shown.
-//    Drawn every frame (a hook on the glass - water's waves), each frame's is laid half over the
-//    last's: lines thinner than a texel snap from texel to texel as they move, and shimmer; steadied
-//    over two frames they glide.
+// 6. blurred as the light's size would soften them - which smooths the grid away too - into what is
+//    shown. A refine sample, lit from one point on the light, is blurred only a little: the samples
+//    together soften them. When the caustics are drawn every frame (a hook on the glass - water's
+//    waves), each frame's is laid partly over the last's (STEADY): lines thinner than a texel snap
+//    from texel to texel as they move, and shimmer; steadied over two frames they glide.
 //
 // Receivers (shaders.js): the caustic light's straight share loses what went through thick glass
 // (causticStraight), and gains the bent light that landed at their distance from the light
@@ -52,8 +52,8 @@ import { DrawnFrom } from './drawn.js'
 export const CAUSTIC_GRID = 512
 // brightest a caustic gets, where rays bunch to a point: so a fold doesn't blow up
 const BRIGHTEST = 32
-// drawn every frame, how much of each frame's goes over the last's - a little lag for fine light
-// that moves smoothly rather than flickering
+// when the caustics are drawn every frame, how much of each frame's goes over the last's: a little
+// lag, so fine lines of light move smoothly rather than flicker
 const STEADY = 0.35
 // the spectrum's colours dispersion draws, red to violet: each one's place in the ior's spread (-1 the
 // red end, 1 the violet) and its share of red, green and blue - bumps along the spectrum, scaled so
@@ -440,8 +440,8 @@ export class Caustics {
       landing.set('uDirection', caustic.direction)
       landing.set('uCone', cone)
       landing.set('uReach', caustic.reach)
-      // refined, each sample's colours nudged across their slice of the spectrum, so the bands run into
-      // each other (spectrum 0-2, 1 when not refining)
+      // when refining, each sample's colours are nudged across their slice of the spectrum, so the
+      // bands run into each other (spectrum is 0-2, 1 when not refining)
       landing.set('uShift', /** @type {number} */ (shift) + (spectrum - 1) / (SPECTRUM.length - 1))
       landing.set('uGrid', grid)
       this.programs.drawFullscreen()

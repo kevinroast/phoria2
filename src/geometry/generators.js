@@ -194,7 +194,8 @@ export function roundedBox(options) {
   const along = inner.map((e) => {
     const out = []
     for (let i = segments; i >= 0; i--) out.push(-e - radius * Math.tan((i / segments) * Math.PI / 4))
-    // fully rounded along this axis (radius half its side): no flat middle, so no row twice
+    // fully rounded along this axis (radius half its side): there is no flat middle, so the row at
+    // the centre is added once, not twice
     for (let i = e > 0 ? 0 : 1; i <= segments; i++) out.push(e + radius * Math.tan((i / segments) * Math.PI / 4))
     return out
   })
@@ -515,7 +516,7 @@ export function icosphere(options) {
 }
 
 /**
- * A profile turned about the Y axis (or `axis`, with y up the profile becoming that axis), as on a
+ * A profile turned about the Y axis (or `axis`, where the profile's y runs along that axis), as on a
  * lathe: pistons, bottles, bolts, vases, pulleys. Corners sharper
  * than about 30 degrees stay sharp; gentler ones are shaded smooth. A profile that starts or ends
  * on the axis (radius 0) closes over it. Give the profile from the bottom up round the outside, as in

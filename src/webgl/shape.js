@@ -25,7 +25,7 @@ export const skinOf = (node, geometry) => (node.skin && geometry.deform?.joints 
 export const morphCount = (node, geometry) => (node.morphWeights ? geometry.deform?.targets.length ?? 0 : 0)
 
 /**
- * How an item is placed and cut - every pass that draws it, the picture's own included: its
+ * How an item is placed and cut, in every pass that draws it - the picture's own included: its
  * instances, and the clip that cuts it.
  * @param {DrawItem} item
  * @returns {string[]}

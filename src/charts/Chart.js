@@ -45,7 +45,7 @@ export class Chart extends Group {
   scales = {}
   /**
    * @internal How far the hover tint moves towards its colour, 0-1: gentler for marks tinted
-   * whole - a surface, a curve - than for a bar or point of their own (the View's default).
+   * whole - a surface, a curve - than for a single bar or point, which takes the View's default.
    * @type {number | undefined}
    */
   highlightAmount = undefined
@@ -225,9 +225,9 @@ export class Chart extends Group {
       linkColor: (v) => /** @type {ColorScale} */ (linkColors)(v),
     })
 
-    // a different kind of chart (or channels) means new marks; the same kind keeps them, to animate
-    // (the box only for marks whose nodes are sized by it - a shape whose proportions change, as a
-    // torus turns into a sphere, still tweens)
+    // a different kind of chart (or channels) means new marks; the same kind keeps them, to animate.
+    // The box counts only for marks whose nodes are sized by it. A surface, curve or vector field
+    // isn't one: when its proportions change, as a torus turns into a sphere, it still tweens
     const sized = !['surface', 'curve', 'vector'].includes(spec.mark)
     const signature = JSON.stringify([spec.mark, Object.entries(ch).map(([k, c]) => [k, c.field, c.type]), sized && box, theme, overlap, o.stack, o.layout, o.flat, o.contours, Object.keys(spec.link)])
     if (signature !== this.#signature) {
@@ -284,7 +284,8 @@ export class Chart extends Group {
   /** @param {ReturnType<typeof normalise>} spec @param {'dark' | 'light'} theme */
   #setLegend(spec, theme) {
     const c = spec.channels.color, o = spec.options.legend, scale = this.scales.color
-    // what it shows: the same as last time keeps it, with only its switched-off entries brought up to date
+    // a legend that would show the same as the one in place is kept, with only its switched-off
+    // entries brought up to date
     const shown = c?.field && o !== false && scale && typeof document !== 'undefined'
     const key = shown ? legendKey(c, scale, theme, o) : null
     if (key !== null && key === this.#legendKey && this.#legendEl) {
@@ -424,7 +425,8 @@ export class Chart extends Group {
     const still = /** @type {any} */ (this.root).motionReduced === true
     if (!still) this.#mark?.tick?.(dt)
     // a function of time: sampled again at the new time, and only the mark redrawn - the scales,
-    // axes and legend stay as they are (pin y, so none of them has to follow the values)
+    // axes and legend stay as they are (give y a range to pin it, so none of them has to follow
+    // the values)
     if (this.#input.time === true && !still && dt > 0 && this.#mark) {
       this.#time += dt
       const sampled = sampleFunction(this.#timed(this.#input))
@@ -565,7 +567,7 @@ function scalesFor(spec, box, domains) {
     // the other end of a range is on the axis too
     const end = name === 'x' ? ch.x2 : name === 'y' ? ch.y2 : null
     const values = [...rows.map((r) => c.get(r)), ...(end?.field ? rows.map((r) => end.get(r)) : []), ...(Array.isArray(listed) ? listed : [])]
-    // (axis: false has no format of its own - the channel's, for tooltips)
+    // axis: false has no format of its own, so the scale takes the channel's - the one tooltips use
     const o = { range: ranges[name], format: (c.axis ? c.axis.format : undefined) ?? c.format }
     // bars are in bands along x and z - unless they span x to x2, along a number axis
     const banded = c.type === 'nominal' || c.type === 'ordinal' || (spec.mark === 'bar' && name !== 'y' && !(name === 'x' && ch.x2))
@@ -587,7 +589,7 @@ function scalesFor(spec, box, domains) {
   if (color?.field || spec.mark === 'surface') {
     const c = color?.field ? color : ch.y
     const ticks = spec.options.legend?.ticks
-    // as on an axis, a number key reaches the values listed as its ticks
+    // as an axis does, a legend for numbers takes in the values listed as its ticks
     const values = [...rows.map((r) => c.get(r)), ...(c.type === 'quantitative' && Array.isArray(ticks) ? ticks : [])]
     out.color = colorScale(c, values, spec.mark === 'surface' && !color?.field ? 'viridis' : undefined)
   }
@@ -612,7 +614,7 @@ function stackTotals(spec) {
   return [...totals.values()]
 }
 
-// a number for each object a key names by itself - a format function, a legend's container element
+// an id for each object a legend's key tells apart by identity - a format function, a container element
 /** @type {WeakMap<object, number>} */
 const objectIds = new WeakMap()
 let objectsSeen = 0
@@ -626,7 +628,7 @@ const idOf = (o) => {
 
 /**
  * What a legend shows, as a string: its channel's title and format, the scale's kind, domain and
- * colours, its theme, place, ticks and container. The same as last time keeps it.
+ * colours, its theme, place, ticks and container. An update that leaves it unchanged keeps the legend.
  * @param {Channel} c @param {ColorScale} scale @param {string} theme @param {any} options the legend option
  */
 function legendKey(c, scale, theme, options) {

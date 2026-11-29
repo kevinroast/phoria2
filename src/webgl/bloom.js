@@ -123,9 +123,9 @@ void main() {
 // linear for the chain to encode at its end.
 // Where the canvas is see-through, the glow brings its own cover: as much as its brightest channel
 // shows, in sRGB - what the page blends with. So over a black page it is exactly the glow drawn on a
-// black background, and over a light one a haze of its colour. (Its cover worked out from the glow's
-// linear light was far too little - 1/255 for a glow that shows as 12/255 - so the colour came out
-// past its cover, which a page can't show and an exported picture lost.)
+// black background, and over a light one a haze of its colour. Cover worked out from the glow's
+// linear light would be far too little - 1/255 for a glow that shows as 12/255 - leaving the colour
+// past its cover, which a page can't show and an exported picture loses.
 const COMPOSITE_FRAGMENT = /* glsl */ `
 precision highp float;
 in vec2 vUv;

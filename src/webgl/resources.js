@@ -197,7 +197,7 @@ export class Resources {
   /** @param {WebGL2RenderingContext} gl */
   constructor(gl) {
     this.gl = gl
-    /** The context's vertex array bound: asked for through it, so a run of one shape binds it once. */
+    /** The context's bound vertex array: binds go through it, so a run of one shape binds it once. */
     this.bound = boundOf(gl)
   }
 
@@ -495,7 +495,7 @@ export class Resources {
     if (texture.mipmaps && (!compressed || compressed.levels.length > 1)) {
       if (!compressed) gl.generateMipmap(gl.TEXTURE_2D)
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, nearest ? gl.NEAREST_MIPMAP_NEAREST : gl.LINEAR_MIPMAP_LINEAR)
-      // sharp at glancing angles - as far as the GPU goes
+      // anisotropic filtering keeps it sharp at glancing angles, up to the GPU's limit
       const aniso = this.#anisotropic()
       if (aniso && !nearest) gl.texParameterf(gl.TEXTURE_2D, aniso.ext.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(texture.anisotropy, aniso.max))
     } else {
@@ -520,8 +520,8 @@ export class Resources {
     const type = float ? gl.FLOAT : gl.UNSIGNED_BYTE
     const [width, height] = sizeOf(image)
     if (entry.version < 0 || entry.width !== width || entry.height !== height || entry.internal !== internal) {
-      // new storage: the first upload, or the image changed size or kind - every mip level again, if a
-      // compressed image (with only its own levels) was here before
+      // new storage: the first upload, or the image changed size or kind. The mip level limit goes back
+      // to its default, in case a compressed image (limited to its own levels) held this texture
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAX_LEVEL, 1000)
       if (data) gl.texImage2D(gl.TEXTURE_2D, 0, internal, width, height, 0, gl.RGBA, type, data.data)
       else gl.texImage2D(gl.TEXTURE_2D, 0, internal, gl.RGBA, type, /** @type {TexImageSource} */ (image))
@@ -679,7 +679,6 @@ export class Resources {
     return entry
   }
 
-  /** @param {Texture} texture */
   /**
    * A render texture's targets at its size, made again when that changes: the texture materials
    * sample - sRGB, so it is drawn in linear light and read back as linear, with mip levels for
@@ -700,7 +699,7 @@ export class Resources {
     const { width, height } = rt
     const picture = makeTarget(gl, { width, height, color: gl.SRGB8_ALPHA8, depth: samples ? null : 'stencil', levels, filter: rt.filter })
     const draw = samples ? makeTarget(gl, { width, height, color: gl.SRGB8_ALPHA8, depth: 'stencil', samples }) : picture
-    // how it repeats, and - sharp at glancing angles - its anisotropy, as an image's would be
+    // its wrapping and its anisotropic filtering (sharp at glancing angles), set as an image's are
     gl.activeTexture(gl.TEXTURE0 + UPLOAD_UNIT)
     gl.bindTexture(gl.TEXTURE_2D, picture.texture)
     const wrap = { repeat: gl.REPEAT, clamp: gl.CLAMP_TO_EDGE, mirror: gl.MIRRORED_REPEAT }[rt.wrap]
@@ -910,7 +909,7 @@ function sameDepthRow(row, m) {
 /**
  * The first n points' order furthest from the camera first: by their depth in view, given the
  * model-view matrix. A radix sort on depth in 65,536 steps across the points' range - two passes of
- * a byte, linear in n, where a comparison sort was 20 times slower at 100k points. Points within a
+ * a byte, linear in n, where a comparison sort is 20 times slower at 100k points. Points within a
  * step of each other keep their own order.
  * @param {Float32Array} p @param {number} n @param {ArrayLike<number>} m @param {SortScratch} scratch
  * @returns {Uint32Array}

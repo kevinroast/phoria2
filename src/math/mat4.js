@@ -89,8 +89,9 @@ export function determinant(a) {
 }
 
 /**
- * out = a * b - b read from `at` on, so a matrix inside a larger array (an instance's) needs no view of
- * its own. @template {Mat4Like} T @param {T} out @param {Mat4Like} a @param {Mat4Like} b @param {number} [at]
+ * out = a * b. b is read from index `at` onwards, so a matrix held inside a larger array (an
+ * instance's) needs no view of its own.
+ * @template {Mat4Like} T @param {T} out @param {Mat4Like} a @param {Mat4Like} b @param {number} [at]
  * @returns {T}
  */
 export function multiply(out, a, b, at = 0) {

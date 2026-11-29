@@ -10,8 +10,8 @@ import { boundOf } from './glstate.js'
 export const SAMPLER_UNITS = 15
 /**
  * Whether a program over the device's texture units can be drawn with less: a lit mesh's, which the
- * renderer draws again without its extensions' maps, then without the frame's extras (WebGLRenderer
- * SHED). Any other over is a bug, said at once.
+ * renderer draws again without its extensions' maps, then without the frame's extras (selection.js
+ * SHED). Any other program over them is a bug, thrown at once.
  * @param {string} key its kind, then its defines
  */
 const sheddable = (key) => key.startsWith('mesh|')
@@ -241,7 +241,8 @@ export class Programs {
       const loc = gl.getUniformLocation(program, info.name)
       const target = samplerTarget(gl, info.type)
       if (target && info.size > 1) throw new Error(`phoria2: shader '${key}' has an array of samplers ('${name}'), which nothing binds`)
-      // (one that differs at every draw is sent as it is: remembering it would compare and copy for nothing)
+      // a uniform that differs at every draw (EVERY_DRAW) is sent as it is: remembering it would compare
+      // and copy for nothing
       const setter = target ? bindTo(gl, target, loc, unit++) : EVERY_DRAW.has(name) ? sendFor(gl, info.type, loc) : setterFor(gl, info.type, loc)
       if (!setter) throw new Error(`phoria2: shader '${key}' has uniform '${name}' of a type nothing sets (0x${info.type.toString(16)})`)
       setters.set(name, setter)
@@ -267,8 +268,8 @@ export class Programs {
 
 /**
  * Uniforms that differ at every draw - where a thing is: sent without being remembered. Any other
- * uniform is compared with what its program was last sent, which for these is 16 numbers compared and
- * 16 copied, eleven thousand times a frame, to send them all the same.
+ * uniform is compared with what its program was last sent, which for these would be 16 numbers compared
+ * and 16 copied at every draw - thousands of times a frame - only to send them all the same.
  */
 const EVERY_DRAW = new Set(['uModel'])
 

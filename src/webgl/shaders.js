@@ -81,12 +81,11 @@ vec3 fogged(vec3 c) { return c; }
 #endif
 `
 
-// depth or stencil only - of what isn't cut away
-// How a map is read: by UV, or projected from the mesh's three axes (triplanar) - the same in every pass
-// that reads one, so a cut-out's shadow has the holes it is drawn with. Needs vUv declared first.
 // the samplers a mesh's maps are read through
 const MAP_SAMPLERS = MAPS.filter((m) => m.slot !== 'matcap').map((m) => m.uniform)
 
+// How a map is read: by UV, or projected from the mesh's three axes (triplanar) - the same in every pass
+// that reads one, so a cut-out's shadow has the holes it is drawn with. Needs vUv declared first.
 const SAMPLING = /* glsl */ `
 #ifdef UV2
 in vec2 vUv2;
@@ -151,6 +150,8 @@ void cutOut() {}
 #endif
 `
 
+// depth or stencil only - of what isn't cut away. A define adds the output a pass needs beside it:
+// NORMALS, GLASS_FILTER, CAUSTIC_GLASS
 export const CLIP_ONLY_FRAGMENT = /* glsl */ `
 precision highp float;
 in vec3 vWorldPosition;
@@ -606,7 +607,8 @@ const LIGHT_CONTRIBUTION = /* glsl */ `
 
 /**
  * A translucent surface lit from behind by the same light: `light` is what arrives at the far side,
- * worked out by the code given - shadowed as the far side is, as what lights it comes through.
+ * worked out by the code given. That code shadows it as the far side is shadowed, since the light
+ * that comes through is the light that lands there.
  * @param {string} light GLSL declaring vec3 light
  */
 export const throughLight = (light) => /* glsl */ `
@@ -1962,9 +1964,9 @@ export function shaderSource(kind, defines, hooks = null) {
 }
 
 /**
- * Says so, once, when a drawable's shaders lack a line a hook needs - without it the hook is left
- * out without a sound (1.4.0 shipped like that: its build stripped the lines as comments). Passes'
- * own pairs aren't checked: they take only some hooks, by design. Exported for the tests.
+ * Warns, once, when a drawable's shaders lack a line a hook needs - without it the hook is left
+ * out without a sound, as happens when a build strips the lines as comments. Passes' own pairs
+ * aren't checked: they take only some hooks, by design. Exported for the tests.
  * @param {ShaderKind} kind @param {string} vs @param {string} fs @param {HookSource} hooks
  */
 export function checkMarkers(kind, vs, fs, hooks) {

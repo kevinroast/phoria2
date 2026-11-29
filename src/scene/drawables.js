@@ -138,7 +138,8 @@ function instanceLabels(owner, v) {
 
 /** Scratch for a drawable's world box, unioned into the caller's at once. */
 const OWN = new Box3()
-// a morphed instanced mesh's one copy, posed, before its instances place it
+// scratch for the local box of an instanced mesh's one copy - posed, when it is morphed - before its
+// instances place it
 const INSTANCE_LOCAL = new Box3()
 
 const DRAWABLE_OPTIONS = [...NODE_OPTIONS, 'geometry', 'material', 'castShadow', 'receiveShadow', 'renderOrder', 'frustumCulled', 'data']
@@ -223,8 +224,8 @@ export class Drawable extends Node {
   /** @internal @param {Box3} box */
   expandBounds(box) {
     if (!this.geometry.vertexCount) return box
-    // into a scratch box, not a clone: asked for every shadow caster every frame. A skinned or
-    // morphed mesh's, as it is posed now
+    // into a scratch box, not a clone: asked for every shadow caster every frame. For a skinned or
+    // morphed mesh it is the box of its pose now
     const own = OWN.copy(localBounds(this, OWN)).applyMatrix4(this.worldMatrix)
     return box.union(padForHooks(own, this.material))
   }
@@ -366,17 +367,17 @@ function identities(count, from, keep) {
   return m
 }
 
-/**
- * Many copies of one geometry and material, drawn together. Set each copy with setInstance().
- * Picking reports which instance was hit. An instance scaled to 0 is hidden - it draws nothing, and
- * framing, culling, shadows and labels leave it out - so a pool of instances can keep spares.
- */
 /** Whether two 4x4 matrices hold the same numbers. @param {ArrayLike<number>} a @param {ArrayLike<number>} b */
 function sameMatrix(a, b) {
   for (let i = 0; i < 16; i++) if (a[i] !== b[i]) return false
   return true
 }
 
+/**
+ * Many copies of one geometry and material, drawn together. Set each copy with setInstance().
+ * Picking reports which instance was hit. An instance scaled to 0 is hidden - it draws nothing, and
+ * framing, culling, shadows and labels leave it out - so a pool of instances can keep spares.
+ */
 export class InstancedMesh extends Mesh {
   static type = 'instanced-mesh'
   static get OPTIONS() { return [...DRAWABLE_OPTIONS, 'count', 'instances', 'instanceMatrices', 'instanceColors', 'labels'] }
@@ -509,8 +510,8 @@ export class InstancedMesh extends Mesh {
   #bounds = null
 
   /**
-   * @internal Every copy, as expandBounds finds them - not the one mesh's posed vertices a Mesh's
-   * exact bounds are, which would leave the copies out.
+   * @internal The same as expandBounds, which takes in every copy. A Mesh's exact bounds are the
+   * posed vertices of the one mesh, which would leave the copies out.
    * @param {Box3} box
    */
   expandExactBounds(box) {

@@ -39,9 +39,10 @@ export class Geometry {
   /** @internal Bumped by needsUpdate() so renderers know to re-upload. */
   version = 0
   /**
-   * @internal Of its arrays, the only ones the last needsUpdate() changed - said by whoever changed
-   * them and knows (an Emitter, whose colours seldom change), so a renderer refills just those
-   * ('positions', 'colors', ...). null: any of them. needsUpdate() clears it; set it after.
+   * @internal The names of the only arrays the last needsUpdate() changed ('positions', 'colors',
+   * ...), so a renderer refills just those. Set by code that knows what it changed - an Emitter, whose
+   * colours seldom change. null: any of them may have changed. needsUpdate() clears it, so set it
+   * after that call.
    * @type {readonly string[] | null}
    */
   changedOnly = null
@@ -86,7 +87,7 @@ export class Geometry {
     if (options.colors) this.colors = toFloat32('colors', options.colors, 3, n)
     for (const name of POINT_ARRAYS) if (options[name]) this[name] = toFloat32(name, options[name], 1, n)
     if (options.indices) {
-      // -1: no indices at all refer to no vertex, so an empty geometry can say so
+      // starts at -1, so an empty index list passes the check below even when there are no vertices
       let max = -1
       for (let i = 0; i < options.indices.length; i++) {
         const v = options.indices[i]
@@ -203,7 +204,8 @@ export class Geometry {
       }
     }
     this.normals = normals
-    // normals follow from the positions, which a generator would make again: it is still its shape
+    // #changed(), not needsUpdate(), so `source` is kept: the positions are still what the generator
+    // made, and the normals follow from them
     return this.#changed()
   }
 

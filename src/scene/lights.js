@@ -465,8 +465,10 @@ export class RectAreaLight extends AimedLight {
    * Caustics: the light glass bends on its way through, focused into bright lines and pools on what
    * is behind it - the bright spot under a glass, a prism's rainbow, the net of light on a pool's
    * floor. Needs castShadow; one light a scene, the first that asks. Bent by glass with
-   * `thickness` (thin walls only tint its shadow), from the light's middle (refined, from all over it - a big light's soften) and its view only. Drawn again only when the light or the
-   * glass changes (every frame with a shader hook); needs a device that can draw to float textures.
+   * `thickness` (thin walls only tint its shadow), from the light's middle and its view only - with
+   * the view's `refine`, from all over the light, so a big light's caustics soften. Drawn again only
+   * when the light or the glass changes (every frame with a shader hook); needs a device that can
+   * draw to float textures.
    */
   caustics = false
 

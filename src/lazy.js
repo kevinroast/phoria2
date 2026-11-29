@@ -10,7 +10,8 @@ const RETRY_MS = 5000
 const inflight = new Set()
 
 /**
- * Every load under way, done - for a frame that must be complete (toImage) - or null when none is.
+ * A promise that settles when every load under way has finished - for a frame that must be complete
+ * (toImage) - or null when none is under way.
  * @returns {Promise<unknown> | null}
  */
 export const loadsInFlight = () => (inflight.size ? Promise.all(inflight) : null)

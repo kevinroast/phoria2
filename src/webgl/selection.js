@@ -66,7 +66,8 @@ const hookId = (hook) => {
 // The signature is one number: the draw's own 9 flag bits, then the material's part from bit 9, then a
 // skinned or morphed mesh's part from bit 40. Both parts are small numbers handed out in turn, so the
 // whole stays exact - a number is an exact integer only to 2^53; past it the low bits (instanced,
-// clipped) were lost, one draw taking another's program. Room for 2^31 material parts, 2^13 deform parts.
+// clipped) would be lost, one draw taking another's program. Room for 2^31 material parts and 2^13
+// deform parts.
 const SIGNATURE_DEFORM = 2 ** 40
 /** Each material part of a signature, by what it is made of. @type {Map<string, number>} */
 const OWN_NUMBERS = new Map()
@@ -81,8 +82,8 @@ const numberFor = (numbers, key) => {
 
 /**
  * A skinned or morphed mesh's part of its signature - skinned or not, how many blend shapes and
- * whether they move normals, as placementDefines makes its defines - as a small number. Asked every
- * draw: nothing made.
+ * whether they move normals, as placementDefines makes its defines - as a small number. Called for
+ * every draw, so it makes no objects.
  * @param {DrawItem} item @returns {number}
  */
 function deformPart(item) {
@@ -152,7 +153,7 @@ export function drawDefines(t, memo, state) {
       if (state.environment) d.push('ENV_MAP')
       else if (state.studio) d.push('STUDIO')
     }
-    // the maps it reads on the second UV set read it - where the geometry has one
+    // a map set to the second UV set reads it - where the geometry has one
     d.push(...secondUvDefines(material, geometry, memo.slots))
     // maps of the same texture read through one sampler
     d.push(...sharedSamplers(material, memo.features))

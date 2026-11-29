@@ -233,7 +233,7 @@ export class PhoriaView extends Base {
   }
 
   /**
-   * Listening for 'hover' starts the hover picking it needs - not done for a tag nobody asks.
+   * Listening for 'hover' starts the hover picking it needs, which a tag without a listener doesn't do.
    * @param {string} type @param {any} listener @param {any} [options]
    */
   addEventListener(type, listener, options) {
@@ -250,7 +250,7 @@ export class PhoriaView extends Base {
     return this.#ready
   }
 
-  // a change only a new view can take - several in a row make one
+  // a change only a new view can take: remake the view - once, for several changes in a row
   #remakeSoon() {
     if (this.#remake) return
     this.#remake = true

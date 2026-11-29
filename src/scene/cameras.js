@@ -22,7 +22,8 @@ export function aimAt(node, target) {
   const dir = target.clone().sub(node.position).normalize()
   // world up keeps the picture upright, and turns it smoothly with the view right up to straight up
   // or down - the orbit stops a thousandth of a radian short. Only within a hair of exactly vertical
-  // (the 'top' preset's view), where up would no longer say which way the screen faces, is north up
+  // (the 'top' preset's view), where world up can't say which way the screen faces, is north (-Z)
+  // used as up instead
   const up = Math.hypot(dir[0], dir[2]) < 5e-4 ? [0, 0, -1] : UP
   mat4.targetTo(tmp, node.position, target, up)
   const q = quat.normalize(new Float32Array(4), quat.fromMat3(new Float32Array(4), mat3.fromMat4(tmp3, tmp)))
@@ -34,9 +35,9 @@ export function aimAt(node, target) {
  */
 
 /**
- * A perspective camera's lens, optional - the type of view.camera, which is either kind of camera as
- * presets switch it, so the lens can be set without a cast. An orthographic camera has no lens and
- * ignores these; view.explain() warns when one is set on it.
+ * A perspective camera's lens settings, each optional. They are part of view.camera's type, which
+ * may be either kind of camera as presets switch it, so the lens can be set without a cast. An
+ * orthographic camera has no lens and ignores these; view.explain() warns when one is set on it.
  * @typedef {{ fov?: number, aperture?: number, focusDistance?: number | null }} CameraLens
  */
 

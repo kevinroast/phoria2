@@ -278,7 +278,8 @@ export class LabelLayer {
    */
   #leader(entry, box, opacity) {
     const { x, y } = box
-    // the label's own text colour and underline (read once per look), unless CSS on .phoria-leader says otherwise
+    // the label's own text colour and underline - read once, and again when its text, content or class
+    // changes - unless CSS on .phoria-leader says otherwise
     if (!entry.color) {
       const cs = getComputedStyle(entry.el)
       entry.color = cs.color

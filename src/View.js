@@ -28,10 +28,10 @@ import { isInstanced } from './scene/kinds.js'
 
 // HTML labels and overlays (labels.js, with labelLayout.js) are loaded the first time a view has a
 // label or an overlay to show - a scene with none never carries them (phoria2/charts brings them up
-// front). Once here (labelSlot.js), every view makes its layer at once; the views that asked first
-// are drawn again when they arrive.
+// front). Once loaded the code is kept in labelSlot.js, and any view makes its layer straight away;
+// the views that asked while it was loading are drawn again when it arrives.
 const loadLabels = lazy('labels', () => import('./labels.js'))
-/** Views that asked for labels before they were here. @type {Set<View>} */
+/** Views that asked for labels while their code was still loading. @type {Set<View>} */
 const waitingForLabels = new Set()
 /** @import { ImageOptions } from './snapshot.js' */
 /** @import { Tooltip, TooltipContent } from './tooltip.js' */
@@ -213,7 +213,7 @@ export class View {
   #applied = 1
   #watch = new ChangeWatch()
   /** @type {(() => void)[]} */ #cleanup = []
-  /** Made the first frame with a label or an overlay, once their code is here (labelLayer). @type {import('./labels.js').LabelLayer | null} */
+  /** The label layer, made on the first frame with a label or an overlay once the labels' code has loaded. @type {import('./labels.js').LabelLayer | null} */
   #labels = null
   /** @type {LabelStats | null} */ #labelStats = null
   // pointer interaction
@@ -274,7 +274,7 @@ export class View {
   constructor(options = {}) {
     checkOptions('View', options, OPTIONS, HINTS)
     this.canvas = resolveCanvas(options.canvas)
-    // one it made itself goes with it
+    // a canvas the view made itself is removed from the page on dispose()
     this.#ownCanvas = options.canvas === undefined
 
     if (options.scene === undefined) this.scene = new Scene()
@@ -308,7 +308,7 @@ export class View {
     }
     // shadows and HDR environments load their code on first use, then want another frame
     this.renderer.onReady = () => {
-      // picking may have just arrived, so look under the pointer again
+      // the picking code may have just loaded, so look under the pointer again
       this.#pickPending = true
       this.invalidate()
     }
@@ -418,8 +418,8 @@ export class View {
   }
 
   /**
-   * Draw a frame, the debug helpers on the end of it while it is drawn - off again after: never
-   * picked, explained or kept in lastFrame.
+   * Draw a frame with the debug helpers added to the end of its draw lists, and take them off
+   * afterwards, so they are never picked, explained or kept in lastFrame.
    * @param {FrameDescription} frame @param {Parameters<WebGLRenderer['renderFrame']>[1]} options
    */
   #draw(frame, options) {
@@ -651,7 +651,7 @@ export class View {
     }
     waitingForLabels.add(this)
     loadLabels((module) => {
-      // (filled as the module runs - and here too, for a module already run)
+      // kept in the slot for every view - unless a chart, which imports labels up front, has filled it
       labelSlot.module ??= { LabelLayer: module.LabelLayer }
       for (const view of waitingForLabels) view.invalidate()
       waitingForLabels.clear()
@@ -741,7 +741,8 @@ export class View {
     // the stats corner's cpu: the whole frame's work - from the tick's start (the app's frame
     // callback, the scene's update, the change check) or else from here
     const started = this.#tickStarted || performance.now()
-    // fitting the camera to the scene moves it, after the signature was taken
+    // fitting the camera moves it after the tick took the scene's signature, so the signature is taken
+    // again once this frame is drawn (noted here, as the fit below clears #autoFrame)
     const fitting = this.#autoFrame
     if (this.#autoFrame) {
       // fitted to the canvas as laid out now: a page still being built (a grid of tiles filling up)
@@ -750,7 +751,8 @@ export class View {
       const bounds = this.scene.bounds
       // the app moved the camera itself: leave it where it put it
       if (!samePlace(cameraPlace(this.camera), this.#autoFrameFrom)) this.#autoFrame = false
-      // what is drawn from the preset's direction, not every candidate label set
+      // frame() fits what is drawn from the preset's direction, leaving out showFrom sets turned away -
+      // the bounds above count every candidate label set
       else if (!bounds.isEmpty()) this.frame(this.scene)
     }
     const frame = this.#collect()
@@ -774,8 +776,9 @@ export class View {
     // a new picture: the average starts again from it
     this.#samples = 0
     // remember what was drawn - including what drawing changed, such as fitting the camera - so
-    // the next frame compares against it and doesn't draw the same picture again. Not when this
-    // frame's tick has just taken it and nothing since has moved: a second walk of every node
+    // the next frame compares against it and doesn't draw the same picture again. Skipped when this
+    // frame's tick has just done so and nothing has moved since: that would be a second walk of
+    // every node
     if (this.renderMode === 'auto' && (fitting || !this.#watchFresh)) this.#watch.changed(this.scene, this.camera, this.time)
     this.#watchFresh = false
     // things may have moved under a still pointer - or the keyboard's focus moved on screen
@@ -1396,7 +1399,7 @@ export class View {
       if (draw) {
         this.render()
       } else if (this.#refining()) {
-        // still: one more sample - or, if some of it was still compiling, the average starts again
+        // nothing changed: one more sample - or, if some of it was still compiling, the average restarts
         const n = this.#samples
         this.#samples = this.#refineSample(n, false, n + 1 === /** @type {Required<RefineOptions>} */ (this.#refine).samples) ? n + 1 : 0
       }
@@ -1432,7 +1435,7 @@ export class View {
     if (!p || this.#dragging) return this.#setHovered(null)
     const frame = this.#gpuFrame()
     if (frame && this.#hoverBusy) {
-      // look again when the request out now lands
+      // a hover pick is already out on the GPU: look again when it lands
       this.#pickPending = true
       return
     }

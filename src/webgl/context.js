@@ -70,8 +70,8 @@ export class GLContext {
   /** Shared by several renderers, each copying its picture out. */
   isShared
   #watchingCompiles = false
-  // each module's loader - this context's own: a loader loads once, and every context makes its own
-  // from the code
+  // each module's loader - this context's own: a loader hands its code over once, and every context
+  // makes a module of its own from the code
   #loaders = Object.fromEntries(Object.entries(MODULES).map(([name, m]) => [name, lazy(m.feature, /** @type {() => Promise<any>} */ (m.code))]))
   /** @type {() => void} */ #removeListeners
 
@@ -119,8 +119,8 @@ export class GLContext {
       canvas.removeEventListener('webglcontextrestored', restored)
       stopHearing()
     }
-    // ...or, let go of long enough ago that it was lost, asks for it back: drawing waits until the
-    // browser restores it, then goes ahead as after any lost context
+    // a canvas let go of long enough ago that its context was lost asks for it back: drawing waits
+    // until the browser restores it, then goes ahead as after any lost context
     if (before && gl.isContextLost()) {
       this.lost = true
       before.lose?.restoreContext()

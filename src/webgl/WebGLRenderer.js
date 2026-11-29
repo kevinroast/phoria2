@@ -127,7 +127,7 @@ const HINTS = { alpha: 'the canvas is always transparent where the scene has no 
  * @returns {Required<BloomOptions> | null}
  */
 export function bloomSettings(owner, value) {
-  // bloom has always taken any number and clamped it when drawing: out of range is said, not thrown
+  // bloom takes any number and clamps it when drawing: one out of range is warned of, not thrown
   return effectSettings(owner, 'bloom', value, BLOOM, BLOOM_HINTS, { strength: [0, Infinity], radius: [0, 1], threshold: [0, Infinity] }, true)
 }
 /**
@@ -167,8 +167,8 @@ export const GROUND_SHADOW_HINTS = { intensity: "use 'opacity'", strength: "use 
  * @template {Record<string, number | null>} T
  * @param {string} owner @param {string} name @param {unknown} value @param {T} defaults
  * @param {Record<string, string>} hints @param {Record<string, [number, number]>} ranges
- * @param {boolean} [warnOutOfRange] say a number out of its range rather than throw - for settings
- *   that took any number before their ranges were checked
+ * @param {boolean} [warnOutOfRange] warn of a number out of its range rather than throw - for settings
+ *   that take any number and are drawn as the nearest in range
  * @returns {T | null}
  */
 function effectSettings(owner, name, value, defaults, hints, ranges, warnOutOfRange = false) {
@@ -207,7 +207,7 @@ export function groundShadowSettings(owner, value) {
   return effectSettings(owner, 'groundShadow', value, GROUND_SHADOW, GROUND_SHADOW_HINTS, { opacity: [0, 1], softness: [0, 1], height: [0, Infinity], size: [0, Infinity] })
 }
 
-// soft shadows' blue noise, where a plain frame reads it
+// the shift of soft shadows' blue noise in a frame that sets none - any but a refine sample
 const NO_SHIFT = [0, 0]
 /** @type {import('./passes.js').ShadowMap[]} */
 const NO_SHADOWS = []
@@ -696,8 +696,8 @@ export class WebGLRenderer {
     const outline = passes && frame.outlines.length ? passes.outlineMask(frame.outlines, frame, width, height, this.pixelRatio, this.outlineAntialias) : null
 
     // the post chain, always in this order: bloom (drawn plainly while its code loads), the encode
-    // out of linear light, FXAA. With any step, the scene is drawn into a picture of its own first
-    // a refine sample shows its average through the chain, or nothing; jittered samples antialias it,
+    // out of linear light, FXAA. With any step, the scene is drawn into a picture of its own first.
+    // A refine sample shows its average through the chain, or nothing; jittered samples antialias it,
     // so no FXAA
     const shows = !accumulate || accumulate.show
     const bloom = glows && shows ? gpu.loadBloom() : null
@@ -708,15 +708,16 @@ export class WebGLRenderer {
     // a refine sample's average is in linear light, whatever its samples were drawn in
     const chainLinear = state.linear || !!accumulate
     if (bloom && bloomSettings) steps.push({ run: (picture, output) => bloom.apply(picture, output, width, height, bloomSettings, { toneMapping: TONE_MAPPING[this.toneMapping], linear: chainLinear }), linear: chainLinear })
-    // (a target that encodes itself needs no step for it)
+    // the encode out of linear light - a step a target that encodes itself doesn't need
     if (chainLinear && !target?.srgb && shows) steps.push({ run: (picture, output) => this.#encode(picture, output, width, height), linear: false })
     if (fxaa) steps.push({ run: (picture, output) => fxaa.fxaa(picture, output, width, height), linear: false })
     // a shown average with nothing else to do (into a target that encodes itself): copied there as it is
     if (accumulate && shows && !steps.length) steps.push({ run: (picture, output) => this.#pass('accumulate', ['LINEAR_INPUT'], ACCUMULATE, picture, output, width, height), linear: true })
     const output = target ? target.framebuffer : null
-    // a float picture, to keep what is past white apart from the tone maps' last steps to it - for bloom,
-    // which works in light (what is brighter than white glows more: additive points piling up), and
-    // for a refine sample's light. Drawn as sRGB, blended as on the canvas, unless the frame is linear
+    // a float picture, which keeps a colour past white apart from one the tone maps bring close to white,
+    // where 8 bits hold both as white - for bloom, which works in light (what is brighter than white
+    // glows more: additive points piling up), and for a refine sample's light. Drawn as sRGB, blended
+    // as on the canvas, unless the frame is linear
     const sceneFloat = state.linear || ((!!bloom || !!accumulate) && float)
     const scene = steps.length || accumulate ? this.#sceneTargets(width, height, sceneFloat) : null
 
@@ -1049,7 +1050,7 @@ export class WebGLRenderer {
     // over glass, posed. A frame's first draw of each kind works it out for the rest (selection.js)
     const memo = materialMemo(material, kind, state)
     if (memo.loading) {
-      // as a program still compiling: drawn once its code is here
+      // its GLSL is loading: counted as a program compiling is, and drawn once the code is here
       this.info.compiling++
       this.#waitingForParts++
       return
@@ -1152,7 +1153,8 @@ export class WebGLRenderer {
       program.set('uHighlight', [hl.color[0], hl.color[1], hl.color[2], hl.amount])
       program.highlighted = true
     } else if (program.highlighted) {
-      // said once, not at every draw: a program keeps it until a highlighted draw changes it
+      // 'no highlight' is set once, not at every draw: a program keeps the uniform until a highlighted
+      // draw changes it
       program.set('uHighlightIndex', -2)
       program.highlighted = false
     }
@@ -1302,7 +1304,7 @@ export class WebGLRenderer {
     // then the plane, just where the count says
     gl.stencilFunc(gl.NOTEQUAL, 0, 0xff)
     gl.stencilOp(gl.KEEP, gl.KEEP, gl.KEEP)
-    // the counting set state directly
+    // the counting set render state directly, so what GLState remembers starts again (#beginDraws)
     this.#beginDraws()
     this.#draw(this.#capItem(cap), frame, false, state)
     this.#endDraws()

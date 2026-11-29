@@ -257,7 +257,8 @@ export class Raycaster {
 
   /**
    * @param {Mesh} mesh @param {Float32Array} world @param {number | null} instance @param {Hit[]} hits
-   * @param {Cut | null} [cut] what is past it isn't there; with a cap, the faces behind the cut are
+   * @param {Cut | null} [cut] a hit on the cut-away side doesn't count; with a cap, the backs of faces
+   *   seen through the cut can be hit
    */
   #mesh(mesh, world, instance, hits, cut = null) {
     const g = mesh.geometry

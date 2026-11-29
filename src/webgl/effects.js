@@ -268,9 +268,10 @@ const GROUND_SIZE = 512
 const GROUND_BLUR_SIZE = GROUND_SIZE / 2
 // the widest blur, in texels of that
 const GROUND_BLUR_RADIUS = 32
-// how dark glass's ground shadow is, against a solid's - round it; never under it, which is seen
-// through the glass (darkening it turned a glass of whisky nearly black from above). Clear glass,
-// letting all the light through, still bends it away; glass that stops it all - a dark drink - more
+// how dark glass's ground shadow is, against a solid's - a pair: for clear glass, which lets all the
+// light through but still bends it away, and for glass that stops it all (a dark drink). The shadow
+// lies round the glass, never under it: the ground there is seen through the glass, and darkening it
+// turns a glass of whisky nearly black from above
 const GLASS_GROUND_SHADOW = [0.7, 1]
 
 export class Effects {
@@ -290,7 +291,7 @@ export class Effects {
     this.#groundDrawn.forget()
   }
 
-  /** What the ground shadow was last drawn from: the same is kept (drawn.js). */
+  /** What the ground shadow was last drawn from: while that is the same, it is kept (drawn.js). */
   #groundDrawn = new DrawnFrom()
 
   /**

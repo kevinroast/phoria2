@@ -2,7 +2,7 @@
 // decoded by Google's Draco glTF decoder, fetched the first time a model needs it (decoders.js).
 // Decoded in workers - a few, the primitives shared out among them - so a big model doesn't hold up
 // the page, and on the page itself where workers can't run (no Worker, or a content security policy
-// that forbids them). Loaded the first time a model has a Draco primitive.
+// that forbids them). This module is loaded the first time a model has a Draco primitive.
 import { fetchDecoder, loadDecoder } from '../decoders.js'
 
 const SCRIPT = 'draco_wasm_wrapper_gltf.js', WASM = 'draco_decoder_gltf.wasm'
@@ -123,7 +123,7 @@ function workers() {
     const cores = (typeof navigator !== 'undefined' && navigator.hardwareConcurrency) || 2
     const count = Math.min(4, Math.max(1, cores - 1))
     try {
-      // the script's address is kept: a worker reads it after it starts
+      // the script's object URL is never revoked: a worker reads it after it starts
       const url = URL.createObjectURL(new Blob([workerScript(code)], { type: 'text/javascript' }))
       return Array.from({ length: count }, () => {
         const worker = new Worker(url)
@@ -151,9 +151,9 @@ export async function decodeDraco(bytes, attributes) {
     try {
       return await decoders[next++ % decoders.length].decode(bytes, attributes)
     } catch (e) {
-      // the data's fault: so it would be here too
+      // the data is at fault: decoding on the page would fail the same way
       if (e instanceof DecodeError) throw e
-      // the workers can't run (a policy forbids them): here, from now on
+      // the workers can't run (a policy forbids them): decode on the page, this time and from now on
       pool = Promise.resolve(null)
     }
   }

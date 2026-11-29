@@ -27,7 +27,7 @@ import { localBounds } from './scene/deform.js'
 
 /** Per-scene light limits for the WebGL 2 renderer; extras are dropped with a warning. */
 export const LIGHT_LIMITS = { punctual: 4, directional: 2, rect: 4 }
-// what is said when a group is over its limit
+// the warning for each group when it is over its limit
 const OVER_LIMIT = {
   directional: `more than ${LIGHT_LIMITS.directional} directional lights - the extras are ignored; use scene.environment for more light`,
   punctual: `more than ${LIGHT_LIMITS.punctual} point and spot lights - the extras are ignored`,
@@ -138,7 +138,8 @@ function worldBox(i) {
  */
 
 /**
- * What orders a material's opaque draws among the others': one for all its draws of a kind.
+ * The sort keys that place a material's opaque draws among other materials': one set of keys, shared
+ * by all its draws of a kind.
  * @typedef {object} DrawGroup
  * @property {string} kind mesh, points or lines
  * @property {number} variant its shader variant's number
@@ -265,9 +266,9 @@ function worldBox(i) {
  * matrices to be current (scene.update() or scene.updateWorld()); the camera is brought up to date
  * here, since it often isn't in the scene. A frame drawn off screen - into a render texture - takes
  * `display: false`: no labels, overlays, outlines or interaction, only what is drawn; `labels: false`
- * leaves out only the labels - a refine sample's, whose picture has outlines but whose labels the
- * plain frame placed. A refine sample also takes `lightSample`, a point in the unit square: each
- * casting light is moved there across its size, its shadow sharp (refine.js sampleLight).
+ * leaves out only the labels. A refine sample takes that: its picture has outlines, but its labels
+ * are the ones the plain frame placed. A refine sample also takes `lightSample`, a point in the unit
+ * square: each casting light is moved there across its size, its shadow sharp (refine.js sampleLight).
  * @param {Scene} scene
  * @param {Camera} camera
  * @param {{ display?: boolean, labels?: boolean, lightSample?: [number, number] | null }} [options]
@@ -400,13 +401,14 @@ export function collect(scene, camera, { display = true, labels = display, light
 }
 
 /**
- * What casts and receives shadows, as the walk found them - thousands in a big scene, so as lists side
- * by side, kept from frame to frame and written over, not a list of small ones made each frame.
+ * What casts and receives shadows, as the walk found them. There are thousands in a big scene, so
+ * they are held as lists side by side, kept from frame to frame and written over, not as a list of
+ * small objects made each frame.
  * @typedef {object} ShadowCandidates
  * @property {any[]} casters the nodes that cast
  * @property {(FrameClip | null)[]} clips each caster's clip
- * @property {(DrawItem | null)[]} seen each caster's draw item when the camera sees it (the shadow's,
- *   which doesn't cull, is made when it doesn't)
+ * @property {(DrawItem | null)[]} seen each caster's draw item when the camera sees it, else null -
+ *   shadowsOf then makes one for the shadow, without culling
  * @property {number} casting how many cast
  * @property {any[]} receivers the nodes that receive
  * @property {number[]} receiverCaster each receiver's place among the casters when it casts too (most
@@ -428,7 +430,7 @@ function candidates() {
   return found
 }
 
-/** Done with: its lists let go of the scene's nodes, and kept for the next walk. @param {ShadowCandidates} found */
+/** Hand a walk's lists back: they let go of the scene's nodes and are kept for the next walk. @param {ShadowCandidates} found */
 function release(found) {
   const { casters, clips, seen, receivers } = found
   for (let i = 0; i < found.casting; i++) casters[i] = clips[i] = seen[i] = null
@@ -472,9 +474,10 @@ function shadowsOf(frame, found, view, scene, lightSample) {
   if (lightSample && items.length) for (const light of [...(sun >= 0 ? [frame.lights[sun]] : []), ...spots]) sampleLight(light, lightSample)
   if (spots.length > SPOT_TILES) warnOnce(scene, `more than ${SPOT_TILES} spot and rect-area lights cast shadows - the extras don't`)
   if (points.length > 1) warnOnce(scene, 'more than one point light casts shadows - only the first does')
-  // and what receives: a receiver that casts too has its box already
-  // where every caster is fitted round, those that cast add nothing as receivers (spot lights leave
-  // their own fitting out of the casters, so they get all of them)
+  // the receivers' world boxes, as two lists: all of them, and only those that don't cast (a receiver
+  // that casts too shares its caster's box). A fit round every caster - the sun's, a point light's -
+  // takes the second list, as a receiver that casts adds nothing to it; a spot light leaves its own
+  // fitting out of its casters, so its fit takes the first
   const receiving = receiverBoxes, receivingOnly = onlyBoxes
   let all = 0, only = 0
   if (items.length) {
@@ -539,9 +542,8 @@ function shadowsOf(frame, found, view, scene, lightSample) {
  */
 function sortDraws(frame) {
   // opaque: front to back lets the depth test reject hidden pixels early; grouping by material
-  // variant - worked out once an item, for its kind - keeps shader switches down
-  // a material's variant found once, however many items share it
-  // - its features, as a number (featureMask), kept on the frame for the renderer
+  // variant keeps shader switches down. A material's features are found once for each kind it is
+  // drawn as, however many items share it - as a number (featureMask), kept on the frame for the renderer
   const masks = frame.masks = { mesh: new Map(), points: new Map(), lines: new Map() }
   const variantOfItem = (/** @type {DrawItem} */ item) => {
     const kind = kindOf(item.node), m = item.material
@@ -549,12 +551,12 @@ function sortDraws(frame) {
     if (mask === undefined) masks[kind].set(m, mask = featureMask(m, kind))
     return variantOfMask(mask, kind, !!m.shader)
   }
-  // Within a variant, a material's draws together - switching materials rebinds every map and sets
-  // its uniforms again, and three materials of 1,000 boxes interleaved by depth bound 4,000 textures
-  // a frame - its group placed by its nearest draw, and front to back within it. When every draw
-  // has its own material this is front to back, as before.
-  // Each material's keys worked out once - its variant (for the kind it's first drawn as), its number
-  // and its nearest draw - however many items share it
+  // Within a variant, a material's draws go together: switching materials rebinds every map and sets
+  // its uniforms again, and three materials of 1,000 boxes interleaved by depth bind 4,000 textures
+  // a frame. Each material's group is placed by its nearest draw, and is front to back within. When
+  // every draw has its own material the order is plain front to back.
+  // Each material's keys are worked out once - its variant (for the kind it's first drawn as), its
+  // number and its nearest draw - however many items share it
   /** @type {Map<unknown, DrawGroup>} */
   const byMaterial = new Map()
   const opaque = frame.opaque
@@ -574,8 +576,8 @@ function sortDraws(frame) {
     const others = m.others ??= {}
     item.group = others[kind] ??= { kind, variant: variantNumber(variantOfItem(item)), material: m.material, near: m.near, others: null }
   }
-  // (answering -1, 0 or 1: a difference of depths is a number made for every comparison - tens of
-  // thousands a frame)
+  // the comparison answers -1, 0 or 1, not a difference of depths: a difference is a number made for
+  // every comparison - tens of thousands a frame
   opaque.sort((x, y) => {
     const ox = x.node.renderOrder, oy = y.node.renderOrder
     if (ox !== oy) return ox < oy ? -1 : 1
@@ -615,8 +617,9 @@ function causticsOf(frame, items, boxes, found, view, scene) {
   const sun = light.kind === 'directional'
   if (sun ? frame.shadow?.light !== light : !((light.shadowTile ?? -1) >= 0)) return null
   // glass with thickness bends it; thin walls only tint its shadow
-  // each piece twice as far again round it, where its light lands (a prism throws it well past itself) -
-  // glass spread over a room covers that room, not as far again round all of it
+  // the region is each piece's box, grown each way by twice how far its light falls past it (a prism
+  // throws it well past itself). Each piece is grown by its own reach, so glass spread over a room
+  // covers that room, not as far again round all of it
   const region = new Box3()
   /** @type {DrawItem[]} */
   const glass = []
@@ -724,11 +727,11 @@ function drawItem(node, view, planes, clip) {
   if (instances && instances.count === 0) return null
   if (!geometry.vertexCount) return null
 
-  // a skinned or morphed mesh by where it is posed now
+  // its local bounds - a skinned or morphed mesh's are those of its current pose
   const box = localBounds(node, POSED), lo = box.min, hi = box.max
   // the bounds' middle and reach, into a scratch vector - every drawable, every frame
   const center = CENTER.set((lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2).applyMatrix4(worldMatrix)
-  // (lengths by hand: Math.hypot is slow, and makes a number each call - four a drawable, every frame)
+  // lengths by hand: Math.hypot is slow, and makes a number each call - four a drawable, every frame
   const dx = hi[0] - lo[0], dy = hi[1] - lo[1], dz = hi[2] - lo[2]
   const radius = Math.sqrt(dx * dx + dy * dy + dz * dz) / 2
   const w = worldMatrix
@@ -747,7 +750,7 @@ function drawItem(node, view, planes, clip) {
 
   // distance in front of the camera, along its view direction
   const depth = -(view[2] * center[0] + view[6] * center[1] + view[10] * center[2] + view[14])
-  // its sphere, kept for what culls again - picking, round the pointer
+  // its bounding sphere, kept for later culls - picking culls round the pointer
   const reach = !instances && node.frustumCulled && typeof pad === 'number' ? radius * scale + pad : -1
   return { node, geometry, material, worldMatrix, instances, depth, clip: cuts, x: center[0], y: center[1], z: center[2], reach, group: null }
 }
@@ -867,9 +870,10 @@ function project(position, viewProjection, view, yScale) {
   return { ndc: /** @type {[number, number]} */ ([ndc[0], ndc[1]]), depth, visible, scale: w > 0 ? yScale / w : 0 }
 }
 
-// The six planes (a, b, c, d with the normal pointing inwards) of a view-projection matrix.
-/** @param {Float32Array} m @returns {Float32Array[]} */
-/** @internal The six planes of a view-projection's frustum, facing in. @param {ArrayLike<number>} m */
+/**
+ * @internal The six planes of a view-projection matrix's frustum, each as a, b, c, d with its normal
+ * pointing inwards. @param {ArrayLike<number>} m
+ */
 export function frustumPlanes(m) {
   const rows = (i) => [m[i], m[4 + i], m[8 + i], m[12 + i]]
   const r0 = rows(0), r1 = rows(1), r2 = rows(2), r3 = rows(3)

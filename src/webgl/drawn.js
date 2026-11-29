@@ -120,8 +120,8 @@ export class DrawnFrom {
     for (let c = 0; c < casters.length; c++) {
       const { node, geometry, material, worldMatrix, instances, clip } = casters[c]
       // shader hooks that move or cut the shape, perhaps with time: the map is drawn every frame. A
-      // fragment hook that only colours - a pattern on a floor - leaves a depth map as it was; glass
-      // is drawn with what its hooks do to its normal as well (caustics), so any hook there
+      // fragment hook that only colours - a pattern on a floor - leaves a depth map as it was; a glass
+      // layer is drawn with what its hooks do to its normal as well (caustics), so there any hook counts
       if (material.shader && (glass || changesShape(material.shader))) this.#keepable = false
       /** @type {ArrayLike<number> | null} */
       const weights = morphCount(node, geometry) ? /** @type {any} */ (node).morphWeights : null
@@ -165,7 +165,7 @@ export class DrawnFrom {
       else r[this.#n++] = 0
       if (glass) {
         const [fr, fg, fb] = glassFilter(material, worldMatrix)
-        // its maps may have made a new, longer record
+        // the record is asked for again: writing the cut-out's map may have grown it into a new array
         r = this.#room(8)
         n = this.#n
         r[n++] = fr
@@ -204,7 +204,7 @@ export class DrawnFrom {
   same() {
     const a = this.#next, b = this.#last, n = this.#n
     let same = this.#held && this.#keepable && n === this.#lastLength
-    // a number that isn't one (a value left undefined) is the same as itself
+    // NaN (a value left undefined) counts as the same as NaN
     for (let i = 0; same && i < n; i++) same = a[i] === b[i] || (a[i] !== a[i] && b[i] !== b[i])
     this.#last = a
     this.#lastLength = n

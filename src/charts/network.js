@@ -77,7 +77,7 @@ export function networkMark(ctx) {
       }
       // each link's width and flow scale against the largest - found once, not once a link
       linkMax = { width: largest(linkCh.width), flow: largest(linkCh.flow) }
-      // more nodes than room - arriving and leaving ones together, in a transition
+      // there can be more nodes than room: a transition draws arriving and leaving ones together
       grow(nodesMesh, n)
       nodesMesh.count = n
       nodesMesh.data = t.rows
@@ -255,7 +255,8 @@ export function networkMark(ctx) {
     const n = keys.length, rand = seeded(o.seed ?? 1)
     const warm = keys.some((key) => placed.has(key))
     const steps = o.steps ?? (warm ? 60 : 300)
-    // links between every pair: breadth first from each node; parts not joined sit a hop beyond the furthest
+    // the number of links between every pair of nodes, found breadth first from each node; parts not
+    // joined count as a hop beyond the furthest
     const near = keys.map(() => /** @type {number[]} */ ([]))
     for (const [a, b] of pairs) {
       near[a].push(b)
@@ -358,7 +359,7 @@ function tiers(rows, pairs, layout, [w, h, d]) {
   }
   for (let t = 0; t < count; t++) {
     const members = rows.map((_, i) => i).filter((i) => tierOf[i] === t)
-    // sit under the nodes they link to in the tier above: order by those nodes' angles - each found
+    // sit under the nodes they link to in the tiers above: order by those nodes' angles - each found
     // once, before sorting
     if (t > 0) {
       const pull = new Map(members.map((i, m) => {

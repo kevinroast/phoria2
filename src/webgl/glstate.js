@@ -38,9 +38,9 @@ export class Bound {
   }
 
   /**
-   * Not known any more - a frame begins (an app may have drawn with the context itself), a context
-   * came back: the next of each is sent. Given a vertex array, only if it is the one bound: it is
-   * about to be deleted, which unbinds it.
+   * Forget what is in use, so the next of each is sent - when a frame begins (an app may have drawn
+   * with the context itself) or a context comes back. Given a vertex array, forget only that, if it
+   * is the one bound: it is about to be deleted, which unbinds it.
    * @param {WebGLVertexArrayObject | null} [array]
    */
   forget(array) {

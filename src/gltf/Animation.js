@@ -45,7 +45,7 @@ export class Animation {
   /** Start (or carry on) playing - from the start again, for a clip that doesn't loop and has finished. @returns {this} */
   play() {
     if (!this.loop && this.duration) {
-      // at the end it is heading for: start over (from the end, playing backwards)
+      // already at the end it plays towards: start over - from the last frame, when playing backwards
       if (this.speed >= 0 && this.time >= this.duration) this.seek(0)
       else if (this.speed < 0 && this.time <= 0) this.seek(this.duration)
     }
@@ -107,7 +107,8 @@ export class Animation {
       if (u >= 1) {
         this.fade = null
         if (f.stop) {
-          // faded right out: stopped, ready to play again at full weight, its last pose left to the rest
+          // faded right out: it stops, ready to play again at full weight, and poses nothing - the
+          // clips still playing and the rest pose do that
           this.#stopped()
           return
         }
@@ -118,8 +119,9 @@ export class Animation {
     let t = this.time + dt * this.speed
     if (this.loop) t = ((t % this.duration) + this.duration) % this.duration
     else if (this.speed >= 0 ? t >= this.duration : t <= 0) {
-      // it has run off the end it is heading for - not the one it starts at, as on the first frame -
-      // and stops there, posed on its last frame now, as the mix leaves out what isn't playing
+      // it has reached the end it plays towards - the test follows its direction, so a clip on its
+      // first frame isn't taken to be at the end - and stops there. It is posed on its last frame
+      // here, as mix() leaves out clips that aren't playing
       this.time = Math.min(Math.max(t, 0), this.duration)
       this.playing = false
       this.apply()

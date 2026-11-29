@@ -13,15 +13,16 @@ const FUNC = new RegExp(String.raw`^(rgba?|hsla?)\(\s*(${NUMBER})(%|deg)?[\s,]+(
 
 const HELP = "use '#rrggbb', a CSS name, 'rgb(...)', 'hsl(...)', 0xrrggbb or [r, g, b] with components 0-1"
 
-/**
- * An RGB colour. Input is sRGB, as everywhere in phoria2; the components are stored **linear**,
- * ready for lighting maths. `toJSON()` gives sRGB '#rrggbb' back.
- */
-// colour strings already worked out, as linear rgb - emptied when full, as a palette never fills it
+// colour strings already worked out, as linear rgb. The cache is just emptied when full, which is
+// enough: a palette never fills it
 /** @type {Map<string, number[]>} */
 const PARSED = new Map()
 const PARSED_MAX = 1024
 
+/**
+ * An RGB colour. Input is sRGB, as everywhere in phoria2; the components are stored **linear**,
+ * ready for lighting maths. `toJSON()` gives sRGB '#rrggbb' back.
+ */
 export class Color extends Float32Array {
   static get [Symbol.species]() { return Float32Array }
 

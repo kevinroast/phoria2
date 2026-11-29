@@ -255,9 +255,9 @@ class Builder {
     this.model.variants = variants.map((/** @type {any} */ v, /** @type {number} */ i) => String(v?.name ?? `variant ${i}`))
     VARIANT_PARTS.set(this.model, this.#variantParts)
     this.model.animations = (json.animations ?? []).map((a, i) => this.#animation(a, i))
-    // the pose as loaded: what a mix gives the weight its clips leave over. The model steps its clips
-    // itself each frame (Model.runHandlers) - not an update handler, which a clone would copy still
-    // driving this model
+    // the pose as loaded: a mix gives it whatever weight the playing clips leave over. The model steps
+    // its clips itself each frame (Model.runHandlers), not from an update handler: a clone would copy
+    // the handler, and the copy would still drive this model
     if (this.model.animations.length) REST_POSES.set(this.model, restPose(this.model.animations))
   }
 
@@ -564,8 +564,8 @@ class Builder {
     } else {
       url = this.#resolve(image.uri)
     }
-    // a KTX2 image is transcoded as it loads: Texture knows one by its .ktx2 name, which an embedded
-    // one's address hasn't - so it gets one as a fragment, which fetching leaves off
+    // a KTX2 image is transcoded as it loads: Texture knows one by the .ktx2 in its url, which an
+    // embedded image's object url lacks - so '.ktx2' is added as a fragment, which fetching leaves off
     const KTX2 = /\.ktx2($|[?#])/i
     if ((image.mimeType === 'image/ktx2' || KTX2.test(image.uri ?? '')) && !KTX2.test(url)) url += '#.ktx2'
     const texture = new Texture({

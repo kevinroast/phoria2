@@ -107,7 +107,8 @@ export class Ray {
     let s = denom > 1e-12 ? (a * e - b * dd) / denom : 0
     s = Math.min(1, Math.max(0, s))
     let t = b * s - dd
-    // nearest behind the ray's start: from the start, the nearest point of the segment is another one
+    // the closest approach is behind the ray's start: the ray's nearest point is then its start, and
+    // the segment's is whichever of its points is nearest to that
     if (t < 0) {
       t = 0
       s = c > 1e-12 ? Math.min(1, Math.max(0, e / c)) : 0

@@ -93,7 +93,7 @@ export function barMark(ctx) {
     nodes: [mesh],
     layout(rows) {
       const { x, y, z } = ctx.scales, ch = ctx.spec.channels
-      // bars from x to x2 fill their span, side by side as a histogram's do, unless width says
+      // bars from x to x2 fill their span, side by side as a histogram's do, unless width says otherwise
       const spans = !!ch.x2
       const share = ctx.spec.options.width ?? (spans ? 1 : 0.7)
       const w = (x.bandwidth ?? ctx.box[0] / 20) * share / (1 - 0.2)
@@ -165,7 +165,7 @@ export function pointMark(ctx) {
     layout(rows) {
       const { x, y, z } = ctx.scales, ch = ctx.spec.channels
       const stride = sized ? 7 : 6, state = new Float32Array(rows.length * stride)
-      // straight into the state, a row at a time - no arrays made a row
+      // written straight into the state, a row at a time - no array is made for each row
       rows.forEach((row, i) => {
         let o = i * stride
         state[o++] = pos(x, ch.x, row)
@@ -322,9 +322,9 @@ function replace(old, options) {
 }
 
 /**
- * The same geometry with new values, when they fit it - as many vertices and indices, normals or
- * not as before - so a surface redrawn every frame (time, a tween) keeps its GPU buffers rather
- * than making new ones; otherwise a new geometry, as replace().
+ * The same geometry with new values, when they fit it - as many vertices and indices as it has, and
+ * normals exactly when it has them - so a surface redrawn every frame (time, a tween) keeps its GPU
+ * buffers rather than making new ones; otherwise a new geometry, as replace().
  * @param {Geometry} old @param {{ positions: Float32Array, normals?: Float32Array, colors: Float32Array, indices: Uint32Array }} options
  */
 function refill(old, options) {
@@ -366,9 +366,9 @@ export function surfaceMark(ctx) {
       state[o] = x(ch.x.get(row)); state[o + 1] = y(Number(ch.y.get(row)) || 0); state[o + 2] = z(ch.z.get(row))
       state[o + 3] = rgb[0]; state[o + 4] = rgb[1]; state[o + 5] = rgb[2]
       if (!lit) continue
-      // a normal scales by the other two axes' units: the cross product of the tangents, each scaled
-      // (z's scale runs backwards, which turns it the way the triangles wind, as they turn too) - the
-      // way the two-sided shading turns to the viewer
+      // a normal scales by the other two axes' units, as the cross product of the scaled tangents does.
+      // z's scale runs backwards, which flips the normal just as it flips the triangles' winding, so
+      // the normal faces the way the triangles do - the side two-sided shading turns to the viewer
       const n = /** @type {Float32Array} */ (normals), m = i * 3
       const nx0 = n[m] * ky * kz, ny0 = n[m + 1] * kx * kz, nz0 = n[m + 2] * kx * ky, l = Math.hypot(nx0, ny0, nz0) || 1
       state[o + 6] = nx0 / l; state[o + 7] = ny0 / l; state[o + 8] = nz0 / l
@@ -426,7 +426,7 @@ export function surfaceMark(ctx) {
       if (lines && contours) {
         const y = /** @type {Scale} */ (ctx.scales.y)
         const [lo, hi] = [Math.min(...y.range), Math.max(...y.range)]
-        // heights as given, or about count of the y axis's ticks, without its ends
+        // the heights given, or about contours.count of the y axis's ticks, leaving out its two ends
         const values = contours.values ?? y.ticks(contours.count).filter((v) => y(v) > lo + 1e-6 && y(v) < hi - 1e-6)
         const segments = contourSegments(positions, nx, nz, values.map((v) => y(v)), contours.place)
         lines.geometry = replace(lines.geometry, { positions: segments.length ? segments : [0, 0, 0, 0, 0, 0] })

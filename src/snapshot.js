@@ -21,7 +21,8 @@ import { PhoriaError, checkRange, fail, warnOnce } from './validate.js'
 
 /**
  * How much larger than the canvas's drawing buffer toImage() draws: its `scale`, or the `width` or
- * `height` asked for over the buffer's - kept within what the GPU draws (said once, for `owner`).
+ * `height` asked for over the buffer's - kept within what the GPU draws, with a warning (once per
+ * `owner`) when that makes it smaller than asked.
  * Worked out over the buffer's unrounded size, the canvas's size times its pixel ratio: rounded once
  * when it is drawn, a width asked for comes out exactly, not a pixel off at a fractional ratio.
  * @param {{ scale?: number, width?: number, height?: number }} o
@@ -107,7 +108,8 @@ function paintLeader(ctx, { from, to, color, opacity }, scale) {
 
 /**
  * A label as it looks: its box and its text. One showing an element of its own (Label's content)
- * paints the text it was given in its place - a canvas can't draw HTML - or isn't painted at all.
+ * paints the text it was given in its place - a canvas can't draw HTML - or, given no text, isn't
+ * painted at all.
  * @param {CanvasRenderingContext2D} ctx @param {HTMLElement} el @param {DOMRect} frame @param {number} scale
  */
 function paintLabel(ctx, el, frame, scale) {

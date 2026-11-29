@@ -17,12 +17,13 @@ import { MAP_SLOTS } from './maps.js'
 /**
  * Small pieces of GLSL run inside phoria2's own shader, so lighting, shadows, fog, clipping,
  * picking and outlines keep working. Every hook can read `uTime` (the View's clock, in seconds)
- * and the uniforms given, and call - p a vec2 or vec3, every result 0-1 - `hash(x)` (the same on every
- * GPU for the same bits), `vnoise(p)` (value noise), `snoise(p)` (simplex noise; `snoised(p)` with its
- * gradient), and `vfbm(p)` / `sfbm(p)` / `sfbmd(p)` (octaves of either, five unless given:
- * `sfbm(p, 8)`), `voronoi(p)` (cellular noise: vec3 of the nearest and second nearest distances and
- * a random 0-1 for the nearest cell); and `srgb(c)` (a colour as picked to linear), `hsv2rgb`, `palette` (cosine
- * palettes, linear), `fresnel(normal, position, power)` (rim light - `cameraPosition` is there too),
+ * and the uniforms given. It can call these, where p is a vec2 or vec3 and every result is 0-1:
+ * `hash(x)` (the same on every GPU for the same bits), `vnoise(p)` (value noise), `snoise(p)` (simplex
+ * noise; `snoised(p)` with its gradient), `vfbm(p)` / `sfbm(p)` / `sfbmd(p)` (octaves of either, five
+ * unless given: `sfbm(p, 8)`) and `voronoi(p)` (cellular noise: vec3 of the nearest and second nearest
+ * distances and a random 0-1 for the nearest cell). It can also call `srgb(c)` (a colour as picked,
+ * converted to linear), `hsv2rgb`, `palette` (cosine palettes, linear),
+ * `fresnel(normal, position, power)` (rim light - `cameraPosition` is there too),
  * `rotate2(a)` / `rotate3(axis, a)` matrices, `remap` and `saturate`.
  * @typedef {object} ShaderHooks
  * @property {string} [vertex] runs on each vertex before it is placed: change `local` (vec3, the
@@ -161,8 +162,8 @@ import { MAP_SLOTS } from './maps.js'
  * @property {number} [dashOffset] Lines: moves the dashes along the lines - animate it for flow (default 0)
  */
 
-// the map slots (maps.js) - the matcap last: the first map's repeat and offset are every map's, and a
-// matcap has none
+// the map slots, in the order of maps.js. The matcap is last because the first map's repeat and offset
+// apply to every map, and a matcap has none
 /** @type {string[]} */
 const MAPS = MAP_SLOTS.map((m) => m.slot)
 // data maps hold numbers, not colours
@@ -188,9 +189,9 @@ const DEFAULTS = {
 }
 const OPTIONS = ['name', ...Object.keys(COLORS), ...MAPS, ...FLAGS, ...Object.keys(NUMBERS), 'blending', 'shader']
 const HOOKS = ['vertex', 'fragment', 'lit', 'uniforms', 'bounds']
-// names the shader keeps for itself
 // the functions hooks can call
 const HELPERS = ['hash', 'vnoise', 'snoise', 'snoised', 'vfbm', 'sfbm', 'sfbmd', 'voronoi', 'srgb', 'hsv2rgb', 'palette', 'fresnel', 'rotate2', 'rotate3', 'remap', 'saturate']
+// names the shader keeps for itself, which a hook's uniform can't take
 const RESERVED = new RegExp(`^(gl_|phoria)|^(uTime|cameraPosition|${HELPERS.join('|')})$`)
 
 // what agents (and three.js habits) will reach for
@@ -248,7 +249,8 @@ export class Material {
   /** The options it takes, and hints for names people reach for instead. */
   static OPTIONS = OPTIONS
   static HINTS = HINTS
-  // values from DEFAULTS, in the constructor - one list, which toJSON leaves out
+  // these fields take their values from DEFAULTS in the constructor - the same list tells toJSON
+  // which values to leave out
   /** @type {string} */ name
   /** @type {number} */ opacity
   /** Drop pixels with less alpha than this - hard-edged cut-outs, drawn with the opaque pass. @type {number} */ alphaTest
@@ -492,7 +494,7 @@ export class Material {
     }
     if (value instanceof Texture) {
       // a data slot reads its texture as numbers, not colour: one left at the default colour space
-      // (loadTexture('n.png'), say) is switched; one set to srgb on purpose is kept, with a word
+      // (loadTexture('n.png'), say) is switched; one set to srgb on purpose is kept, with a warning
       if (LINEAR_MAPS.has(slot) && value.colorSpace === 'srgb') {
         if (!value.colorSpaceSet) {
           value.colorSpace = 'linear'
@@ -620,8 +622,9 @@ function shaderHooks(v) {
     own[name] = uniformValue(name, value)
   }
   const bounds = v.bounds === undefined || v.bounds === null ? null : Math.max(0, checkNumber('Material', 'shader bounds', v.bounds))
-  // changed in place later (`shader.uniforms.uTint = '#f80'`), a value is checked and kept as one given
-  // here is - a colour string as a Color - not left as given, where its type would be guessed wrong
+  // a uniform assigned later (`shader.uniforms.uTint = '#f80'`) gets the same check and conversion as
+  // one given here, so a colour string becomes a Color - left as a string, its type would be guessed
+  // wrong
   const live = new Proxy(own, {
     set(target, name, value) {
       if (typeof name !== 'string') return Reflect.set(target, name, value)
@@ -633,7 +636,7 @@ function shaderHooks(v) {
   return { vertex: v.vertex ?? '', fragment: v.fragment ?? '', lit: v.lit ?? '', uniforms: live, bounds }
 }
 
-/** A shader uniform's name: GLSL's, and not one phoria2 keeps. @param {string} name */
+/** Checks a shader uniform's name: a valid GLSL name, and not one phoria2 keeps for itself. @param {string} name */
 function checkUniformName(name) {
   if (!/^[A-Za-z_]\w*$/.test(name)) fail('Material', `shader uniform '${name}' isn't a GLSL name - letters, digits and _, not starting with a digit`)
   if (RESERVED.test(name)) fail('Material', `shader uniform '${name}' is a name phoria2 keeps${name === 'uTime' ? " - uTime is there already, the View's clock in seconds" : name === 'cameraPosition' ? " - cameraPosition is there already, the camera's world position" : HELPERS.includes(name) ? ` - ${name}() is a function every hook can call` : ''}`)

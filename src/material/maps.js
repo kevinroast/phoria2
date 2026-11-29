@@ -3,10 +3,10 @@
 // texture units all come from it. Each slot's sampler and define follow from its name:
 // roughnessMap is read through uRoughnessMap, switched on by ROUGHNESS_MAP.
 //
-// The order is Material's options' and the feature table's (each map a feature, its bit in turn). The
-// base map first: when two slots hold one texture, the first reads it for both (sharedSamplers), and
-// the base map's sampler is never another's - it is declared in the cut-out code too. The matcap
-// last: it takes no UVs.
+// The order here is the order of Material's options and of the feature table, where each map is a
+// feature and takes the next bit. The base map is first: when two slots hold one texture, the first
+// reads it for both (sharedSamplers), so the base map always reads through its own sampler - which the
+// cut-out code declares too. The matcap is last: it takes no UVs.
 
 /**
  * - `lit`: only lit materials read it

@@ -286,7 +286,7 @@ export class Node {
    * Add children. Returns the first one, so `const cube = scene.add(new Mesh({...}))` keeps a
    * reference. A list works too: `group.add(...parts)`. For a description, add(create({ type: 'mesh', ... })).
    * @template {Node} T
-   * @param {T} [first] (optional only in its type, so a spread list type-checks - add() needs one)
+   * @param {T} [first] optional only in its type, so a spread list type-checks - add() needs one
    * @param {...Node} more
    * @returns {T}
    */
@@ -403,7 +403,7 @@ export class Node {
   /**
    * @internal What of the pointer this node asks for, as bits - 1 a click handler, 2 a hover handler
    * (each its own or a listener's), 4 a tooltip, 8 a drag handler, 16 highlightWhole. Asked of every
-   * node at every frame (the redraw check, the frame's walk), so without handlersFor's lists.
+   * node at every frame (the redraw check, the frame's walk), so it builds no lists as handlersFor does.
    * @returns {number}
    */
   get pointerBits() {
@@ -467,7 +467,7 @@ export class Node {
     this.updateWorld()
     const eye = this.worldPosition
     if (eye.equals(at, 1e-9)) return this
-    // looking straight along up needs a different one
+    // looking straight along up leaves the roll undefined: lean toward another axis instead
     const dir = at.clone().sub(eye).normalize()
     const along = Math.abs(dir.dot(toward)) > 0.9999
     const lean = along ? (Math.abs(toward[1]) > 0.9 ? [0, 0, -1] : UP) : toward

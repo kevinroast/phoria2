@@ -26,7 +26,8 @@ import { MAP_SLOTS } from './maps.js'
  * @property {string | null} define the #define that switches its code on
  * @property {readonly ('mesh' | 'points' | 'lines')[]} kinds
  * @property {boolean} [lit] only for lit materials
- * @property {boolean} [geometric] when() also asks the geometry (given one) - checked again for its defines
+ * @property {boolean} [geometric] when() also reads the geometry, if given one - definesOf() calls it
+ *   again with the geometry drawn
  * @property {string} [slot] a map's feature: the material slot it reads (none apply to a material with no maps)
  * @property {'materials'} [part] its GLSL loads the first time a material has it (webgl/parts.js)
  * @property {(m: Material, geometry?: Geometry | null) => boolean} when
@@ -53,16 +54,16 @@ const MAP_DEFINES = Object.fromEntries(MAPS.map((m) => [m.slot, m.define]))
  * @type {Set<string>}
  */
 export const EXTENSION_MAP_DEFINES = new Set(MAPS.filter((m) => 'extension' in m).map((m) => m.define))
-// the maps that can share a sampler, in the table's order: the first of a texture's slots reads it for
-// the rest - the base map first, never another's
+// the maps that can share a sampler, in the table's order: the first slot that holds a texture reads it
+// for the other slots that hold it. The base map is first, so it always reads through its own sampler
 const SAMPLER_ORDER = MAPS.filter((m) => m.slot !== 'matcap').map((m) => m.slot)
 
 /**
- * The maps a material reads that are the same texture as one it reads already - glTF packs several in
- * one image: roughness and metalness, a sheen's colour and its roughness, a coat and its roughness -
- * as defines for the lit shader: `METALNESS_MAP_FROM uRoughnessMap`, one texture unit for both (see
- * sampler() in webgl/shaders.js). A draw has 16 units; a heavily mapped material in a frame with
- * shadows and glass would run out without this.
+ * The maps a material reads that are the same texture as one it reads already, as defines for the
+ * lit shader: `METALNESS_MAP_FROM uRoughnessMap`, one texture unit for both (see sampler() in
+ * webgl/shaders.js). glTF packs several maps in one image: roughness and metalness, a sheen's colour
+ * and its roughness, a coat and its roughness. A draw has 16 units; a heavily mapped material in a
+ * frame with shadows and glass would run out without this.
  * @param {Material} m @param {MaterialFeatures} features
  * @returns {string[]}
  */
@@ -141,9 +142,10 @@ export const FEATURES = [
   { name: 'cutout', define: 'ALPHA_TEST', kinds: MESH, when: (m) => m.alphaTest > 0 },
   { name: 'glass', define: 'TRANSMISSION', kinds: MESH, lit: true, part: 'materials', when: (m) => m.transmission > 0, uniforms: (m, { set }) => {
     set('uTransmission', m.transmission)
-    // what bends what is behind it (read where the picture behind is there to bend - REFRACTION): its
-    // ior, its thickness, and dispersion's half spread of the ior across the colours, as
-    // KHR_materials_dispersion has it - red bent by the ior less that, blue by it more
+    // how it bends what is behind it - read only under REFRACTION, when there is a picture of what is
+    // behind to bend: its ior, its thickness, dispersion's half spread of the ior across the colours
+    // (as KHR_materials_dispersion has it: red is bent by the ior less the spread, blue by the ior plus
+    // it) and 1 for a thin wall
     set('uRefraction', [m.ior, m.thickness, (m.ior - 1) * 0.025 * m.dispersion, m.thinWalled ? 1 : 0])
     // its body's tint over a distance - 0 for a body that doesn't tint (no Infinity in a uniform)
     const a = m.attenuationColor
@@ -220,15 +222,15 @@ const BITS = Object.fromEntries(Object.entries(BY_KIND).map(([kind, list]) => [k
 const has = (mask, bit) => Math.floor(mask / bit) % 2 === 1
 
 /**
- * Glass: a material that lets light through, lit - it bends what is behind it, and colours the light
+ * Glass: a lit material that lets light through - it bends what is behind it, and colours the light
  * it casts a shadow with. @param {Material} m
  */
 export const isGlass = (m) => m.transmission > 0 && !m.unlit
 
 /**
- * What of a light glass lets through, as its coloured shadow: all of it where it isn't there (1 -
- * opacity), and where it is, its transmission's share, tinted by its colour and by its body over its
- * thickness (scaled as the mesh is).
+ * The share of a light that glass lets through, which colours its shadow: all of the light where the
+ * glass isn't there (1 - opacity), and where it is, its transmission's share, tinted by its colour and
+ * by its body over its thickness (scaled as the mesh is).
  * @param {Material} m @param {ArrayLike<number>} worldMatrix
  * @returns {number[]} linear rgb
  */
@@ -238,10 +240,11 @@ export function glassFilter(m, worldMatrix) {
 }
 
 /**
- * glassFilter in parts, for the passes that work it out at each pixel - by a thickness map's share of
- * the thickness, and what the faces reflect away at the light's angle: `through`, what its colour
- * lets through (rgb) and what its opacity leaves (a); and `body`, its body's tint through its whole
- * `thickness` (rgb) and its ior (w). Face on with no map, close to a + rgb * body.
+ * glassFilter in parts, for the passes that work it out at each pixel, where they allow for a
+ * thickness map's share of the thickness and for what the faces reflect away at the light's angle.
+ * `through` is what its colour lets through (rgb) and what its opacity leaves (a); `body` is its
+ * body's tint through its whole `thickness` (rgb) and its ior (w). Face on with no map, the result
+ * at a pixel is close to glassFilter's: through.a + through.rgb * body.rgb.
  * @param {Material} m @param {ArrayLike<number>} worldMatrix
  * @returns {{ through: number[], body: number[] }}
  */
@@ -294,8 +297,8 @@ export function featuresOfMask(mask, kind) {
 
 /**
  * Which of a kind's features apply to a material, as one number: their bits added up. One walk of
- * the table, nothing made - most materials have no maps, and their ten are passed over without
- * asking each slot.
+ * the table, nothing allocated - most materials have no maps, and for them every map's feature is
+ * passed over without asking its slot.
  * @param {Material} m @param {'mesh' | 'points' | 'lines'} kind
  */
 export function featureMask(m, kind) {
