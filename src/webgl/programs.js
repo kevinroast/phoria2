@@ -2,14 +2,18 @@
 // most of a first frame, so it runs in parallel where the browser can (KHR_parallel_shader_compile):
 // programs are started without waiting, drawing skips the ones still compiling, and the renderer
 // draws again when they are done. Nothing waits on a status check until a program is used.
-import { EXTENSION_MAP_DEFINES } from '../material/features.js'
 import { shaderSource } from './shaders.js'
 
 // textures a program can sample: WebGL 2 guarantees 16 units, and the last is kept for uploads and
 // making targets (resources.js, TEXTURE15), so a draw's samplers never have it taken from under them
 export const SAMPLER_UNITS = 15
-/** Whether a program's key - its kind, then its defines - has any of the extensions' maps. @param {string} key */
-const extensionMapped = (key) => key.split(/[|,]/).some((d) => EXTENSION_MAP_DEFINES.has(d))
+/**
+ * Whether a program over the device's texture units can be drawn with less: a lit mesh's, which the
+ * renderer draws again without its extensions' maps, then without the frame's extras (WebGLRenderer
+ * SHED). Any other over is a bug, said at once.
+ * @param {string} key its kind, then its defines
+ */
+const sheddable = (key) => key.startsWith('mesh|')
 
 /** @import { HookSource, ShaderKind } from './shaders.js' */
 
@@ -179,10 +183,9 @@ export class Programs {
     const { program, key, shaders, sources } = p
     if (!gl.getProgramParameter(program, gl.LINK_STATUS) && !gl.isContextLost()) {
       const compiled = shaders.every((s) => gl.getShaderParameter(s, gl.COMPILE_STATUS))
-      // compiled, but too much for the device to link - a material sampling more textures than it has
-      // units, its extensions' maps among them: drawn without those (WebGLRenderer), not a bug - and
-      // not its hooks' fault, when it has hooks
-      if (compiled && extensionMapped(key)) {
+      // compiled, but too much for the device to link - a lit mesh sampling more textures than it has
+      // units: drawn with less (WebGLRenderer), not a bug - and not its hooks' fault, when it has hooks
+      if (compiled && sheddable(key)) {
         p.failed = gl.getProgramInfoLog(program) || 'failed to link'
         p.tooManyTextures = true
         p.ready = true
@@ -223,9 +226,10 @@ export class Programs {
     // without them, as a hook that doesn't compile is; one of phoria2's own is a bug, said at once
     if (unit > SAMPLER_UNITS) {
       const why = `shader '${key}' samples ${unit} textures, more than the ${SAMPLER_UNITS} a draw can have`
-      if (extensionMapped(key)) {
-        // the extensions' maps' textures, more than a draw has: drawn without them (WebGLRenderer)
-        p.failed = why
+      if (sheddable(key)) {
+        // a lit mesh's maps and the frame's shadows, glass and occlusion, more than a draw has: drawn
+        // with less (WebGLRenderer) - and, with nothing left to leave out, its hooks blamed
+        p.failed = p.hooked ? `${why} - give its hooks fewer texture uniforms` : why
         p.tooManyTextures = true
       } else if (!p.hooked) throw new Error(`phoria2: ${why}`)
       else p.failed = `${why} - give its hooks fewer texture uniforms`

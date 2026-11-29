@@ -74,7 +74,7 @@ const hookId = (hook) => {
  * hooks, and its programs by what else decides one - the draw's signature (see #draw).
  * `own` is the material's part of a draw's signature: its fog, the maps it reads from a second UV set
  * and its hooks.
- * @typedef {{ features: import('../material/features.js').MaterialFeatures, hook: import('./hooks.js').Hook | null, own: number, programs: Map<number, { program: import('./programs.js').Program, defines: string[], stripped?: boolean }>, loading: boolean }} DrawMemo
+ * @typedef {{ features: import('../material/features.js').MaterialFeatures, hook: import('./hooks.js').Hook | null, own: number, programs: Map<number, { program: import('./programs.js').Program, defines: string[], shed?: number }>, loading: boolean }} DrawMemo
  */
 
 /**
@@ -274,6 +274,26 @@ function deformKey(item) {
   if (n === undefined) DEFORM_NUMBERS.set(key, n = DEFORM_NUMBERS.size)
   return n
 }
+
+/** A define's name, without its value or a shared sampler's _FROM. @param {string} d */
+const defineName = (d) => d.split(' ')[0].replace(/_FROM$/, '')
+/**
+ * What a lit mesh is drawn without, in turn, on a device without the texture units for all of it -
+ * the least missed first: the extensions' maps (their effects kept, at their factors), the caustics
+ * on it, glass's colour in its shadows, its shadows' softness, ambient occlusion. A draw has 16 units,
+ * and a heavily mapped material in a frame with every kind of shadow, glass and caustics can want more.
+ * @type {{ drops: (define: string) => boolean, what: (dropped: string[]) => string }[]}
+ */
+const SHED = [
+  {
+    drops: (d) => EXTENSION_MAP_DEFINES.has(defineName(d)),
+    what: (dropped) => dropped.filter((d) => EXTENSION_MAP_DEFINES.has(d)).map((d) => d.toLowerCase().replace(/_(\w)/g, (_, c) => c.toUpperCase())).join(', '),
+  },
+  { drops: (d) => d === 'CAUSTICS', what: () => 'caustics' },
+  { drops: (d) => d === 'SHADOW_GLASS' || d === 'SPOT_SHADOWS_GLASS', what: () => "glass's colour in its shadows" },
+  { drops: (d) => d === 'SHADOW_SOFT' || d === 'SPOT_SHADOWS_SOFT' || d === 'POINT_SHADOW_SOFT', what: () => 'soft shadows' },
+  { drops: (d) => d === 'SSAO' || d === 'SSAO_DEPTH', what: () => 'ambient occlusion' },
+]
 
 // counting a cap's faces into the stencil: the solids' surfaces, colour and depth left alone
 const CLIP_MASK = /** @type {[string, string]} */ ([MESH_VERTEX, CLIP_ONLY_FRAGMENT])
@@ -1159,22 +1179,22 @@ export class WebGLRenderer {
       memo.programs.set(signature, chosen)
     }
     if (!this.#settled(chosen, kind, hook, state)) return
-    // whether it has too many textures is known only once it has compiled - in the background, where
-    // the browser compiles that way, so frames after it was asked for
-    if (chosen.program.tooManyTextures && !chosen.stripped) {
-      // more textures than the device can sample in one draw: drawn without the extensions' maps -
-      // their effects kept, at their factors - said once
-      const kept = chosen.defines.filter((d) => !EXTENSION_MAP_DEFINES.has(d.split(' ')[0].replace(/_FROM$/, '')))
-      const left = chosen.defines.filter((d) => EXTENSION_MAP_DEFINES.has(d)).map((d) => d.toLowerCase().replace(/_(\w)/g, (_, c) => c.toUpperCase()))
-      warnOnce(material, `material '${material.name}' samples more textures than this device can in one draw - drawn without ${left.join(', ')}`)
-      chosen = { defines: kept, program: this.#gpu.programs.get(kind, kept, undefined, hook?.source), stripped: true }
+    // more textures than the device can sample in one draw - known only once compiled, which can be
+    // frames after it was asked for: drawn with less, a step at a time (SHED), each said once
+    while (chosen.program.tooManyTextures) {
+      const less = this.#shed(chosen, material, kind, hook)
+      if (!less) break
+      chosen = less
       memo.programs.set(signature, chosen)
       if (!this.#settled(chosen, kind, hook, state)) return
     }
     const program = chosen.program
     if (program.failed) {
-      // a hook that doesn't compile: reported once; drawn without the hooks from the next frame
-      if (hook) hookFailed(material, hook, program.failed)
+      // nothing left to leave out, and no hooks to blame: phoria2's own mix, too much for the device
+      if (!hook) throw new Error(`phoria2: ${program.failed}`)
+      // a hook that doesn't compile, or samples too much: reported once; drawn without the hooks from
+      // the next frame
+      hookFailed(material, hook, program.failed)
       // counted as still compiling, so the View draws again - with the material's plain program
       this.info.compiling++
       return
@@ -1415,6 +1435,24 @@ export class WebGLRenderer {
     const s = cap.radius * 1.05, c = cap.center
     const worldMatrix = /** @type {any} */ (new Float32Array([ax * s, ay * s, az * s, 0, nx, ny, nz, 0, bx * s, by * s, bz * s, 0, c[0], c[1], c[2], 1]))
     return { node: CAP_NODE, geometry: CAP_SQUARE, material, worldMatrix, instances: null, depth: 0, clip: null }
+  }
+
+  /**
+   * A draw's program with less in it, for a device without the texture units for all of it: the next
+   * step of SHED that leaves something out - said once for the material - or null when none does.
+   * @param {{ defines: string[], shed?: number }} chosen @param {Material} material
+   * @param {'mesh' | 'points' | 'lines'} kind @param {import('./hooks.js').Hook | null} hook
+   */
+  #shed(chosen, material, kind, hook) {
+    for (let step = chosen.shed ?? 0; step < SHED.length; step++) {
+      const { drops, what } = SHED[step]
+      const dropped = chosen.defines.filter(drops)
+      if (!dropped.length) continue
+      warnOnce(material, `material '${material.name}' samples more textures than this device can in one draw - drawn without ${what(dropped)}`)
+      const defines = chosen.defines.filter((d) => !drops(d))
+      return { defines, program: this.#gpu.programs.get(kind, defines, undefined, hook?.source), shed: step + 1 }
+    }
+    return null
   }
 
   /**

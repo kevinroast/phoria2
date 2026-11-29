@@ -4,7 +4,7 @@
 // where it went. Every uniform the code sets by name is one some shader declares.
 import { readFileSync, readdirSync } from 'node:fs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { Mesh, PerspectiveCamera, Scene, Texture, box } from '../src/index.js'
+import { DirectionalLight, Mesh, PerspectiveCamera, PointLight, Scene, SpotLight, Texture, box, plane } from '../src/index.js'
 import { WebGLRenderer } from '../src/webgl/WebGLRenderer.js'
 import { Programs, SAMPLER_UNITS } from '../src/webgl/programs.js'
 import { FULLSCREEN_VERTEX } from '../src/webgl/shaders.js'
@@ -135,6 +135,33 @@ describe('a program\'s uniforms', () => {
     heavy.material = { name: 'packed', ...effects, ...Object.fromEntries(slots.map((s) => [s, one])) }
     renderer.render(scene, camera())
     expect(warn.mock.calls.filter((c) => String(c[0]).includes('samples more textures'))).toEqual([])
+    warn.mockRestore()
+  })
+})
+
+describe("a frame's own textures over a draw's units", () => {
+  it('draws a mesh without soft shadows, then the rest in turn, rather than throwing - with no extension maps in it', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const { gl } = fakeGL()
+    const renderer = new WebGLRenderer({ canvas: fakeCanvas(gl) })
+    renderer.setSize(10, 10)
+    const scene = new Scene()
+    // every kind of soft shadow: a depth map, a depth reader each, and the blue noise
+    scene.add(new DirectionalLight({ direction: [-1, -2, -1], castShadow: true, shadowSoftness: 0.5 }))
+    scene.add(new SpotLight({ position: [0, 6, 0], direction: [0, -1, 0], angle: 0.6, castShadow: true, shadowSoftness: 0.5 }))
+    scene.add(new PointLight({ position: [0, 5, 0], range: 20, castShadow: true, shadowSoftness: 0.5 }))
+    scene.add(new Mesh({ geometry: box(1), position: [0, 1, 0], castShadow: true }))
+    // and a receiver with nine maps of its own - none of them an extension's
+    const maps = ['map', 'roughnessMap', 'metalnessMap', 'normalMap', 'bumpMap', 'aoMap', 'emissiveMap', 'lightMap', 'iridescenceThicknessMap']
+    scene.add(new Mesh({ geometry: plane(20), receiveShadow: true, material: { name: 'floor', iridescence: 1, ...Object.fromEntries(maps.map((m) => [m, pixels()])) } }))
+    let ready = 0
+    renderer.onReady = () => ready++
+    renderer.render(scene, camera())
+    await vi.waitFor(() => expect(ready).toBeGreaterThan(0))
+    expect(() => { for (let i = 0; i < 3; i++) renderer.render(scene, camera()) }).not.toThrow()
+    const words = warn.mock.calls.map((c) => String(c[0])).filter((w) => w.includes("material 'floor' samples more textures"))
+    expect(words).toEqual([expect.stringContaining('drawn without soft shadows')])
+    expect(renderer.info.compiling).toBe(0)
     warn.mockRestore()
   })
 })
