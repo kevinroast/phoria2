@@ -239,8 +239,16 @@ let renderers = 0
 const ENCODE = /** @type {[string, string]} */ ([FULLSCREEN_VERTEX, ENCODE_FRAGMENT])
 // a refine sample into the running average
 const ACCUMULATE = /** @type {[string, string]} */ ([FULLSCREEN_VERTEX, ACCUMULATE_FRAGMENT])
-// counting a cap's faces into the stencil: the solids' surfaces, colour and depth left alone
-/** Each material's own part of a program's signature, as a small number - the same for the same. @type {Map<string, number>} */
+// A draw's program signature is one number: the draw's own 9 flag bits, then the material's part
+// (memoFor) from bit 9, then a skinned or morphed mesh's part from bit 40. Both parts are
+// small numbers handed out in turn, so the whole stays exact - a number is an exact integer only to
+// 2^53, and past it the low bits (instanced, clipped) were lost, one draw taking another's program.
+// Room for 2^31 material parts and 2^13 deform parts.
+const SIGNATURE_DEFORM = 2 ** 40
+/**
+ * Each material's own part of a program's signature, as a small number - the same for the same.
+ * @type {Map<string, number>}
+ */
 const OWN_NUMBERS = new Map()
 /** @param {string} key */
 const ownNumber = (key) => {
@@ -248,19 +256,26 @@ const ownNumber = (key) => {
   if (n === undefined) OWN_NUMBERS.set(key, n = OWN_NUMBERS.size)
   return n
 }
+/** A deform's part, by its make-up (deformKey). 0 is none. @type {Map<number, number>} */
+const DEFORM_NUMBERS = new Map([[0, 0]])
 
 /**
  * A skinned or morphed mesh's part of its program's signature - skinned or not, its number of morph
- * targets and whether they move normals - as placementDefines (shape.js) makes its defines.
+ * targets and whether they move normals, as placementDefines (shape.js) makes its defines - as a small
+ * number. Asked every draw: nothing made.
  * @param {DrawItem} item @returns {number}
  */
 function deformKey(item) {
   const node = /** @type {any} */ (item.node), d = item.geometry.deform
   if (!d) return 0
   const targets = node.morphWeights ? d.targets.length : 0
-  return (node.skin && d.joints ? 1 : 0) + targets * 2 + (targets && d.targets.some((t) => t.normals) ? 1024 : 0)
+  const key = (node.skin && d.joints ? 1 : 0) + (targets && d.targets.some((t) => t.normals) ? 2 : 0) + targets * 4
+  let n = DEFORM_NUMBERS.get(key)
+  if (n === undefined) DEFORM_NUMBERS.set(key, n = DEFORM_NUMBERS.size)
+  return n
 }
 
+// counting a cap's faces into the stencil: the solids' surfaces, colour and depth left alone
 const CLIP_MASK = /** @type {[string, string]} */ ([MESH_VERTEX, CLIP_ONLY_FRAGMENT])
 // a cap: a square on the plane, two units across, facing +Y until it is placed
 const CAP_SQUARE = new Geometry({
@@ -1116,7 +1131,7 @@ export class WebGLRenderer {
     }
     const hook = memo.hook
     const signature = ((instances ? 1 : 0) | (item.clip ? 2 : 0) | (sprites ? 4 : 0) | (receives ? 8 : 0) | (ssao ? 16 : 0) | (behind ? 32 : 0)
-      | (geometry.colors !== null ? 64 : 0) | (geometry.uvs2 ? 128 : 0) | (self ? 256 : 0)) + memo.own + deformKey(item) * 2 ** 44
+      | (geometry.colors !== null ? 64 : 0) | (geometry.uvs2 ? 128 : 0) | (self ? 256 : 0)) + memo.own + deformKey(item) * SIGNATURE_DEFORM
     let chosen = memo.programs.get(signature)
     if (!chosen) {
       // placed and cut as every pass draws it, then the material's features and the frame's lights

@@ -18,6 +18,14 @@ describe('the feature table', () => {
     expect(defines.filter((d) => !new RegExp(`(#ifn?def\\s+${d}\\b|defined\\(${d}\\))`).test(glsl))).toEqual([])
   })
 
+  it('has room for every feature in its key - each one bit of a number, exact only to 2^53', () => {
+    // a material's features are one number, each feature's bit added in (featureMask). Past 53 features
+    // two materials could get the same number and draw with each other's programs - without an error.
+    // Before adding the 54th, split the key (two numbers, or a BigInt for the rare high bits).
+    expect(FEATURES.length).toBeLessThanOrEqual(53)
+    expect(Number.isSafeInteger(2 ** FEATURES.length - 1)).toBe(true)
+  })
+
   it("a material's variant key tells apart what its defines tell apart", () => {
     // the sort key used to leave these out, which the defines don't
     const keys = [{}, { doubleSided: true }, { triplanar: 2, map: tex() }, { map: tex() }, { blending: 'additive', transparent: true }]

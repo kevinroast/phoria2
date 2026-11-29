@@ -222,6 +222,34 @@ describe('glTF morph targets', () => {
     const source = sources.find((s) => s.includes('#define MORPH 1'))
     expect(source).toContain('#define MORPH_STRIDE 1')
   })
+
+  it("keep the draw's own settings apart in the program's signature - a clipped copy of a mesh whose targets move normals gets its own", async () => {
+    // targets that move normals made the signature's high part pass 2^53, where its low bits were lost
+    const withNormals = () => gltf([
+      { data: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]), type: 'VEC3' },
+      { data: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]), type: 'VEC3' },
+      { data: new Float32Array([0, 0, 0, 0, 0, 0, 0, 0, 1]), type: 'VEC3' },
+      { data: new Float32Array([0, 0, 0, 0, 0, 0, 0, 0, 0]), type: 'VEC3' },
+    ], {
+      scene: 0,
+      scenes: [{ nodes: [0] }],
+      nodes: [{ name: 'Leaf', mesh: 0, weights: [0.5] }],
+      meshes: [{ name: 'Leaf', primitives: [{ attributes: { POSITION: 0, NORMAL: 1 }, targets: [{ POSITION: 2, NORMAL: 3 }] }] }],
+    })
+    const plain = await parseGLTF(withNormals(), { waitForTextures: false })
+    const cut = await parseGLTF(withNormals(), { waitForTextures: false })
+    cut.clip = { normal: [1, 0, 0], offset: 0.5 }
+    const scene = new Scene()
+    scene.add(plain, cut)
+    const { gl, sources } = fakeGL()
+    const renderer = new WebGLRenderer({ canvas: fakeCanvas(gl) })
+    renderer.setSize(64, 64)
+    scene.update(0, 0)
+    renderer.render(scene, new PerspectiveCamera({ position: [0, 0, 5], aspect: 1 }))
+    const morphed = sources.filter((s) => s.includes('#define MORPH 1') && s.includes('#define MORPH_STRIDE 2'))
+    expect(morphed.some((s) => /#define CLIP\b/.test(s))).toBe(true)
+    expect(morphed.some((s) => !/#define CLIP\b/.test(s))).toBe(true)
+  })
 })
 
 describe('switching animation clips', () => {
