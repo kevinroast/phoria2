@@ -406,6 +406,33 @@ describe('View picking and events', () => {
       expect(xs.every((x) => x === 0)).toBe(true)
     })
 
+    it('ends a drag whose letting go never came when the next press arrives, which then goes on as any other', () => {
+      const { view, box1, press } = dragScene()
+      /** @type {string[]} */
+      const heard = []
+      box1.onDrag = (d) => heard.push(d.phase)
+      frame()
+      press('pointerdown')
+      press('pointermove', 40, 0)
+      // let go outside the window: no pointerup comes
+      expect(heard).toEqual(['start', 'move'])
+      // the next press ends it, then starts a drag of its own
+      press('pointerdown')
+      expect(heard).toEqual(['start', 'move', 'end'])
+      press('pointermove', 40, 0)
+      press('pointerup', 40, 0, 0)
+      expect(heard).toEqual(['start', 'move', 'end', 'start', 'move', 'end'])
+      // a second pointer's press ends a drag too, rather than dropping it unheard
+      heard.length = 0
+      press('pointerdown')
+      press('pointermove', 40, 0)
+      view.canvas.dispatch('pointerdown', { clientX: 10, clientY: 10, pointerId: 2, button: 0, buttons: 1, pointerType: 'touch' })
+      expect(heard).toEqual(['start', 'move', 'end'])
+      // the first pointer moving on drags nothing now
+      press('pointermove', 80, 0)
+      expect(heard).toEqual(['start', 'move', 'end'])
+    })
+
     it('gives the ray under a canvas position', () => {
       const { view } = dragScene()
       const p = view.project([0, 0, 0])

@@ -38,8 +38,9 @@ export function materialFrom(m, index, texture) {
   }
   material.emissiveIntensity = m.extensions?.KHR_materials_emissive_strength?.emissiveStrength ?? 1
   if (m.extensions?.KHR_materials_unlit) material.unlit = true
-  // glass and its body, clear coat, cloth, reflectance, brushed metal and translucency: their
-  // factors, and their textures - each into the slot that reads the same channel, colours as sRGB
+  // glass, its body and dispersion, clear coat, cloth, reflectance, brushed metal, thin films and
+  // translucency: their factors, and their textures - each into the slot that reads the same channel,
+  // colours as sRGB
   const clamp = (/** @type {number} */ v) => Math.min(Math.max(v, 0), 1)
   const x = m.extensions ?? {}
   /** An extension's texture, when it has one. @param {Record<string, any> | undefined} info @param {'srgb' | 'linear'} space */

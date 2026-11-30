@@ -1588,11 +1588,11 @@ export class View {
     // every press starts here: on something with onDrag it drags that, anywhere else it orbits - and
     // one that moves far enough, either way, isn't a click
     const down = (e) => {
-      // a new press replaces a drag whose letting go never arrived (released outside the window, say)
-      if (this.#drag?.id === e.pointerId) return
+      // a drag still going is over: its letting go never arrived (released outside the window, say),
+      // or another pointer pressed - its handler hears the end, then this press goes on as any other
+      if (this.#drag) this.#endDrag(e, true)
       // and takes the camera from a glide
       this.#flight = null
-      this.#drag = null
       const pressedAt = at(e)
       this.#press = { id: e.pointerId, x: pressedAt.x, y: pressedAt.y, moved: false }
       const hit = this.lastFrame?.draggable && !(e.pointerType === 'mouse' && e.button !== 0) ? this.pick(e) : null
@@ -1704,12 +1704,16 @@ export class View {
     this.invalidate()
   }
 
-  /** The pointer let go: a drag ends, and the click that follows isn't one. @param {PointerEvent} e */
-  #endDrag(e) {
+  /**
+   * The pointer let go: a drag ends, and the click that follows isn't one. A stale drag - another
+   * press came first - ends whichever pointer the event is from.
+   * @param {PointerEvent} e @param {boolean} [stale]
+   */
+  #endDrag(e, stale = false) {
     const d = this.#drag
-    if (!d || e.pointerId !== d.id) return
+    if (!d || (!stale && e.pointerId !== d.id)) return
     this.#drag = null
-    try { this.canvas.releasePointerCapture(e.pointerId) } catch { /* already gone */ }
+    try { this.canvas.releasePointerCapture(d.id) } catch { /* already gone */ }
     if (!d.started) return
     d.drag.phase = 'end'
     d.drag.event = e

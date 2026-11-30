@@ -52,8 +52,9 @@ import { lightBehind, TONE_MAPPING } from './tone.js'
  * @property {WebGLTexture | null} glassSelf the one-sided glass being drawn: its own nearest depth, so
  *   only its nearest surface draws - a vase's foot not over its bulb, whatever order they are in
  * @property {Map<Material, Map<string, import('./selection.js').DrawMemo>>} memo each material's features, hooks and programs
- * @property {Record<string, Map<unknown, number>> | undefined} masks the frame's materials' features, as collect found them
  *   for this frame, by kind of drawable - worked out by its first draw, read by the rest
+ * @property {Record<string, Map<unknown, number>> | undefined} masks the opaque materials' features (featureMask), by
+ *   kind, as collect found them for its sort - so the first draw of each doesn't find them again
  * @property {Map<string, Map<number, import('./selection.js').Chosen>>} programs
  *   the programs found this frame, by a material's features (their key), then the draw's signature -
  *   shared by materials alike, so a thousand materials of one kind work out their program once

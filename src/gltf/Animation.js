@@ -1,6 +1,6 @@
 // glTF animations: keyframed position, rotation and scale of nodes, and the weights of meshes' blend
-// shapes, played by the scene clock through the model's onUpdate, so they pause and run with the View
-// like everything else. Clips playing together are mixed by weight - a crossfade eases one out as
+// shapes, stepped by the scene clock as the model updates (Model.runHandlers), so they pause and run
+// with the View like everything else. Clips playing together are mixed by weight - a crossfade eases one out as
 // another comes in - and what weight is left over goes to the pose the model was loaded in.
 import * as quat from '../math/quat.js'
 
