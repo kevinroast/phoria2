@@ -514,7 +514,7 @@ normal and bump maps and `flatShading` still shape it.
 
 **Toon**: `toon: 3` shades in that many flat tones (2-16; 0, the default, is smooth) with one hard
 highlight - a cartoon. The shaded tone is the scene's ambient and hemisphere light, so add some for a
-lighter shade. Pair it with `outline` on the nodes (see Interaction) for inked edges.
+lighter shade. Pair it with `outline: { color, width, occlude: true }` on the nodes (see Interaction) for inked edges.
 
 Each effect also takes maps that vary it across the surface: `transmissionMap` (red), `clearcoatMap` (red),
 `clearcoatRoughnessMap` (green), `clearcoatNormalMap`/`clearcoatNormalScale` (1; bumps in the coat alone),
@@ -898,9 +898,11 @@ chair.onDrag = (drag) => {
 }
 ```
 
-- **Outline**: `outline: '#ffcc00'` or `{ color, width }` (pixels, up to 8; default 2) on a node draws
-  a line round its silhouette, over everything - for what is selected, or as an inked edge for a
-  drawn look. Set it any time; `null` removes it. Outlines are antialiased - soft edges and round
+- **Outline**: `outline: '#ffcc00'` or `{ color, width, occlude }` (width in pixels, up to 8; default 2)
+  on a node draws a line round its silhouette, over everything - for what is selected. With
+  `occlude: true` the line is hidden where the edge it runs along is behind something, as an inked
+  edge for a drawn look should be: `outline: { color: '#000', width: 2, occlude: true }` (the scene's
+  solids are drawn once more, for their depth). Set it any time; `null` removes it. Outlines are antialiased - soft edges and round
   corners - as the canvas is; `outlineAntialias: false` on the View (or `view.renderer.outlineAntialias =
   false`, any time) draws them in hard pixel steps instead.
 - `view.controls.cancel()` lets go of the orbit gesture in progress, for apps that take over a press.

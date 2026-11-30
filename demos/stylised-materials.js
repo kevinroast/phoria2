@@ -102,7 +102,7 @@ export default function run({ canvas, gui }) {
   const matcaps = row('matcap', Object.entries(MATCAPS).map(([name, map]) => [{ matcap: map }, name]))
   const TONES = [2, 3, 4, 3]
   const toons = row('toon', PAINTS.map((p, i) => [{ ...p, toon: TONES[i] }, i === 3 ? 'toon 3\ngold metal' : `toon ${TONES[i]}`]))
-  for (const mesh of toons) mesh.outline = { color: INK, width: 2 }
+  for (const mesh of toons) mesh.outline = { color: INK, width: 2, occlude: true }
 
   // ---- the view: everything, clear of the controls on the right
   view.frame(new Box3([-6.5, 0, -6], [9, 2.6, 6.8]), { direction: [0, 1.2, 1], padding: 0.03 })
@@ -134,8 +134,8 @@ export default function run({ canvas, gui }) {
       m.userData.caption.text = i === 3 ? `toon ${n}\ngold metal` : `toon ${n}`
     })
   })
-  f.add(settings, 'outlines').onChange((on) => { for (const m of toons) m.outline = on ? { color: INK, width: settings.ink } : null })
-  f.add(settings, 'ink', 0.5, 6, 0.5).name('outline width').onChange((w) => { if (settings.outlines) for (const m of toons) m.outline = { color: INK, width: w } })
+  f.add(settings, 'outlines').onChange((on) => { for (const m of toons) m.outline = on ? { color: INK, width: settings.ink, occlude: true } : null })
+  f.add(settings, 'ink', 0.5, 6, 0.5).name('outline width').onChange((w) => { if (settings.outlines) for (const m of toons) m.outline = { color: INK, width: w, occlude: true } })
   // the lit row follows the tones' surfaces, so the two compare like for like
   f.add(toons[1].material, 'roughness', 0, 1, 0.01).name('ring roughness').onChange((r) => { lit[1].material.roughness = r })
 

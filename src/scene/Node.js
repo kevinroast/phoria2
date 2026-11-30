@@ -32,7 +32,13 @@ import { Clip } from '../clip.js'
  * @property {PointerEvent} event
  */
 
-/** @typedef {{ color: Color, width: number }} Outline */
+/** @typedef {{ color: Color, width: number, occlude: boolean }} Outline */
+/**
+ * @typedef {object} OutlineOptions
+ * @property {ColorInput} [color] default '#ffcc00'
+ * @property {number} [width] pixels, above 0 and up to 8 (default 2)
+ * @property {boolean} [occlude] hide the line where the edge it runs along is behind something (default false: over everything)
+ */
 
 /**
  * Per-frame behaviour: `(node, dt, t) => void`, with dt and t in seconds.
@@ -64,8 +70,9 @@ import { Clip } from '../clip.js'
  * @property {((camera: Camera) => boolean) | null} [showFrom] draw this subtree only for cameras this returns true for
  * @property {((drag: Drag) => void) | null} [onDrag] drag this subtree with the pointer: called as a drag starts, moves and ends
  *   (the camera stays still meanwhile); a press without a drag still clicks
- * @property {ColorInput | { color?: ColorInput, width?: number } | null} [outline] draw a line round this subtree's silhouette, on top of
- *   everything - for selection. A colour, or { color, width } with width in pixels (default 2)
+ * @property {ColorInput | OutlineOptions | null} [outline] draw a line round this subtree's silhouette, on top of
+ *   everything - for selection. A colour, or { color, width, occlude }: width in pixels (default 2); occlude: true
+ *   hides the line where what it runs round is behind something - for inked edges
  * @property {ClipOptions | Clip | null} [clip] cut away everything in this subtree on one side of a plane in this
  *   node's space - for cutaways. The nearest clip above a mesh is the one that cuts it
  */
@@ -237,19 +244,21 @@ export class Node {
 
   /**
    * A line round this subtree's silhouette, drawn over everything - for showing what is selected -
-   * or null. Set a colour, { color, width } (pixels, default 2) or null.
+   * or null. Set a colour, { color, width, occlude } or null: width in pixels (default 2); with
+   * occlude: true the line is hidden where the edge it runs along is behind something, as an inked
+   * edge is (default false).
    * @returns {Outline | null}
    */
   get outline() {
     return this.#outline
   }
 
-  /** @param {ColorInput | { color?: ColorInput, width?: number } | null} value */
+  /** @param {ColorInput | OutlineOptions | null} value */
   set outline(value) {
     this.#setOutline(value)
   }
 
-  /** @param {ColorInput | { color?: ColorInput, width?: number } | null} value */
+  /** @param {ColorInput | OutlineOptions | null} value */
   #setOutline(value) {
     const owner = this.constructor.name
     if (value == null) {
@@ -257,11 +266,19 @@ export class Node {
       return
     }
     const options = typeof value === 'object' && !Array.isArray(value) && !ArrayBuffer.isView(value) && !(value instanceof Color)
-      ? /** @type {{ color?: ColorInput, width?: number }} */ (value) : { color: /** @type {ColorInput} */ (value) }
-    checkOptions(owner, options, ['color', 'width'], {}, 'outline')
+      ? /** @type {OutlineOptions} */ (value) : { color: /** @type {ColorInput} */ (value) }
+    checkOptions(owner, options, ['color', 'width', 'occlude'], {}, 'outline')
     const width = options.width ?? 2
     if (typeof width !== 'number' || !(width > 0) || width > 8) fail(owner, `'outline.width' is in pixels, above 0 and up to 8, got ${describe(width)}`)
-    this.#outline = { color: Color.fromInput(options.color ?? '#ffcc00', owner), width }
+    const occlude = options.occlude ?? false
+    if (typeof occlude !== 'boolean') fail(owner, `'outline.occlude' is true or false, got ${describe(occlude)}`)
+    this.#outline = { color: Color.fromInput(options.color ?? '#ffcc00', owner), width, occlude }
+  }
+
+  /** The outline as a description gives it: occlude only when it is on. */
+  #outlineJSON() {
+    const { color, width, occlude } = /** @type {Outline} */ (this.#outline)
+    return occlude ? { color: color.getStyle(), width, occlude } : { color: color.getStyle(), width }
   }
 
   /** @returns {Node | null} */
@@ -635,7 +652,7 @@ export class Node {
       showFrom: this.showFrom,
       clip: this.#clip ? this.#clip.toJSON() : null,
       onDrag: this.onDrag,
-      outline: this.#outline ? { color: this.#outline.color.getStyle(), width: this.#outline.width } : null,
+      outline: this.#outline ? this.#outlineJSON() : null,
     }
   }
 
@@ -658,7 +675,7 @@ export class Node {
     else if (this.highlight === false) json.highlight = false
     if (this.highlightWhole) json.highlightWhole = true
     if (this.#clip) json.clip = this.#clip.toJSON()
-    if (this.#outline) json.outline = { color: this.#outline.color.getStyle(), width: this.#outline.width }
+    if (this.#outline) json.outline = this.#outlineJSON()
     if (Object.keys(this.userData).length) json.userData = this.userData
     Object.assign(json, this.jsonOptions())
     if (this.#children.length) json.children = this.#children.map((c) => c.toJSON())

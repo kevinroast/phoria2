@@ -149,6 +149,18 @@ void main() {
 `
 
 
+// an outline that things in front hide (OCCLUDE): a pixel of its shape counts only where nothing in
+// the scene is in front of it - the scene's depth, drawn before the mask
+const OCCLUDED = /* glsl */ `
+#ifdef OCCLUDE
+uniform highp sampler2D uSceneDepth;
+#endif
+void hideBehind() {
+#ifdef OCCLUDE
+  if (gl_FragCoord.z > texelFetch(uSceneDepth, ivec2(gl_FragCoord.xy), 0).r) discard;
+#endif
+}
+`
 // outlines: a mask of what is outlined - its colour, and the line's width in alpha
 const OUTLINE_MASK_FRAGMENT = /* glsl */ `
 precision highp float;
@@ -160,14 +172,22 @@ uniform vec4 uMask;
 out vec4 fragColor;
 ${CLIP}
 ${CUTOUT}
+${OCCLUDED}
 void main() {
   clipAway(vWorldPosition);
   cutOut();
+  hideBehind();
   fragColor = uMask;
 }
 `
+// in the mask where a shape is but no line comes from: the hidden parts of an outline that things in
+// front hide. Less than any width (a 1 pixel line is 1 / OUTLINE_MAX), more than nothing
+const OUTLINE_HIDDEN = 1 / 255
+
 // widest an outline goes, in drawing buffer pixels (its width is stored as a fraction of this)
 const OUTLINE_MAX = 16
+// the least alpha a line comes from: half a 1 pixel line's - above OUTLINE_HIDDEN's
+const OUTLINE_SOURCE = (0.5 / OUTLINE_MAX).toFixed(5)
 
 // widen the mask along one direction: each pixel takes the colour of the nearest masked pixel
 // within that pixel's own line width
@@ -182,7 +202,7 @@ vec4 widened(vec2 uv) {
     float d = abs(float(i));
     if (d > float(uRadius)) continue;
     vec4 s = texture(uSource, uv + uStep * float(i));
-    if (s.a > 0.0 && d <= s.a * ${OUTLINE_MAX}.0 && d < nearest) {
+    if (s.a > ${OUTLINE_SOURCE} && d <= s.a * ${OUTLINE_MAX}.0 && d < nearest) {
       best = s;
       nearest = d;
     }
@@ -215,7 +235,9 @@ void main() {
 }
 `
 // Antialiased outlines. The mask is drawn multisampled, with a second target saying how much of
-// each pixel it covers; once resolved, the mask holds colour and width times that coverage. The
+// each pixel it covers - in red what a line can come from, in green the whole shape, which differ
+// only for an outline that things in front hide; once resolved, the mask holds colour and width
+// times that coverage. The
 // ring is then measured from the shape's edge, not from masked pixels' middles - a pixel's edge is
 // its coverage less a half beyond its middle - and in true distance, so corners come out round. Its
 // outer edge fades over a pixel, and its inner edge leaves the shape's share of each pixel alone.
@@ -230,11 +252,14 @@ layout(location = 0) out vec4 fragColor;
 layout(location = 1) out vec4 fragCoverage;
 ${CLIP}
 ${CUTOUT}
+${OCCLUDED}
 void main() {
   clipAway(vWorldPosition);
   cutOut();
+  hideBehind();
   fragColor = uMask;
-  fragCoverage = vec4(1.0);
+  // a mask of nothing marks the shape alone: there, but no line comes from it
+  fragCoverage = vec4(uMask.a > 0.0 ? 1.0 : 0.0, 1.0, 0.0, 1.0);
 }
 `
 const SMOOTH = /* glsl */ `
@@ -282,7 +307,8 @@ out vec4 fragColor;
 ${COMMON}
 ${SMOOTH}
 void main() {
-  float here = texture(uCoverage, vUv).r;
+  // the whole shape's share of this pixel, hidden parts too: no line is drawn over it
+  float here = texture(uCoverage, vUv).g;
   if (here >= 1.0) discard;
   float nearest = 1e9;
   vec4 ring = vec4(0.0);
@@ -714,9 +740,10 @@ export class Passes {
    * picture culls them so the depths match. With `filter`, glass casters into a glass layer: the
    * light each lets through, drawn by its faces towards the light only, so solid glass tints it once.
    * @param {DrawItem[]} casters @param {ArrayLike<number>} viewProjection
-   * @param {{ normals?: ArrayLike<number> | null, filter?: boolean }} [options] normals: the view matrix
+   * @param {{ normals?: ArrayLike<number> | null, filter?: boolean, culled?: boolean }} [options] normals: the
+   *   view matrix; culled: faces culled as the picture culls them, without the normals
    */
-  drawDepth(casters, viewProjection, { normals = null, filter = false } = {}) {
+  drawDepth(casters, viewProjection, { normals = null, filter = false, culled = false } = {}) {
     const gl = this.gl
     const normalMatrix = normals || filter ? new Float32Array(9) : null
     // a glass layer's faces reflect away more of the light the more it grazes them: the shader finds
@@ -760,7 +787,7 @@ export class Passes {
         if (!mat3.normalFromMat4(normalMatrix, item.worldMatrix)) mat3.identity(normalMatrix)
         program.normalMatrix(normalMatrix)
       }
-      if (normals || filter) {
+      if (normals || filter || culled) {
         // the picture's culling, so a back face never stands in front of what is drawn - or, for a
         // glass layer, so light is tinted once going through solid glass
         gl.frontFace(mat4.determinant(item.worldMatrix) < 0 ? gl.CW : gl.CCW)
@@ -780,7 +807,10 @@ export class Passes {
    * pixel they cover in their colour, with the line's width in alpha - then that mask widened
    * sideways. outlineComposite() widens it up and down and draws the ring left round each mask.
    * Smooth outlines draw the mask multisampled, with how much of each pixel it covers, and measure
-   * the ring from the shape's edge; otherwise each pixel is in or out.
+   * the ring from the shape's edge; otherwise each pixel is in or out. An outline that things in
+   * front hide (occlude) is masked only where its shape shows - against the scene's depth, drawn
+   * first - so no line comes from an edge that is hidden; its whole shape is marked before, so no
+   * line is drawn over its hidden parts either.
    * @param {FrameOutline[]} outlines @param {FrameDescription} frame
    * @param {number} width @param {number} height drawing buffer pixels
    * @param {number} pixelRatio
@@ -790,6 +820,7 @@ export class Passes {
   outlineMask(outlines, frame, width, height, pixelRatio, smooth) {
     const gl = this.gl
     const targets = this.#outlineTargets(width, height, smooth)
+    const sceneDepth = outlines.some((o) => o.occlude) ? this.#sceneDepth(frame, width, height) : null
     gl.bindFramebuffer(gl.FRAMEBUFFER, targets.msaa ? targets.msaa.framebuffer : targets.mask.framebuffer)
     if (targets.msaa) gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1])
     gl.viewport(0, 0, width, height)
@@ -800,12 +831,15 @@ export class Passes {
     gl.disable(gl.CULL_FACE)
     gl.depthMask(false)
     let radius = 1
-    for (const outline of outlines) {
-      const px = Math.min(OUTLINE_MAX, Math.max(1, Math.round(outline.width * pixelRatio)))
-      radius = Math.max(radius, px)
+    /**
+     * An outline's shapes into the mask, as `mask` - where they show only, with `occlude`.
+     * @param {FrameOutline} outline @param {number[]} mask @param {boolean} occlude
+     */
+    const draw = (outline, mask, occlude) => {
       for (const item of outline.items) {
         // round the shape as drawn: moved by its hooks, with a cut-out's holes
         const { defines, hook, cutout } = shapeDefines(item, false)
+        if (occlude) defines.push('OCCLUDE')
         const program = smooth ? this.programs.ready('outline-cover', defines, OUTLINE_COVER, hook?.source) : this.programs.ready('outline-mask', defines, OUTLINE_MASK, hook?.source)
         if (program.failed) continue
         this.programs.bound.useProgram(program.program)
@@ -813,10 +847,20 @@ export class Passes {
         program.set('uViewProjection', frame.camera.viewProjection)
         program.model(item.worldMatrix)
         setPlacementUniforms(program, item, this.resources)
-        program.set('uMask', [outline.color[0], outline.color[1], outline.color[2], px / OUTLINE_MAX])
+        program.set('uMask', mask)
+        if (occlude) program.set('uSceneDepth', sceneDepth)
         setShapeUniforms(program, item, cutout, (t) => this.resources.texture(t))
         this.resources.drawTriangles(item.geometry, item.instances)
       }
+    }
+    // the whole shape of each outline that things in front hide, first: marked as there, with no
+    // line to come from it - whatever shows of any outline is then drawn over the marks
+    const hidden = [0, 0, 0, smooth ? 0 : OUTLINE_HIDDEN]
+    for (const outline of outlines) if (outline.occlude) draw(outline, hidden, false)
+    for (const outline of outlines) {
+      const px = Math.min(OUTLINE_MAX, Math.max(1, Math.round(outline.width * pixelRatio)))
+      radius = Math.max(radius, px)
+      draw(outline, [outline.color[0], outline.color[1], outline.color[2], px / OUTLINE_MAX], outline.occlude)
     }
     // the samples resolved: the mask into its texture, the coverage into its own
     if (targets.msaa && targets.coverage) {
@@ -879,6 +923,25 @@ export class Passes {
   }
 
   /**
+   * The scene's depth as the camera sees it - its solids', as a texture - for outlines that things in
+   * front hide. Pushed back a little, as shadow maps' depths are, so a shape doesn't hide itself; its
+   * faces culled as the picture culls them, so a floor seen from below hides nothing.
+   * @param {FrameDescription} frame @param {number} width @param {number} height
+   * @returns {WebGLTexture}
+   */
+  #sceneDepth(frame, width, height) {
+    const gl = this.gl
+    const target = this.targets.get('outline-depth', { width, height, color: null, depth: 'texture' })
+    gl.bindFramebuffer(gl.FRAMEBUFFER, target.framebuffer)
+    gl.viewport(0, 0, width, height)
+    this.#beginDepth()
+    this.drawDepth(frame.opaque.filter((item) => item.node.drawMode === 'triangles' && item.material.depthWrite), frame.camera.viewProjection, { culled: true })
+    gl.disable(gl.CULL_FACE)
+    this.#endDepth()
+    return /** @type {WebGLTexture} */ (target.depthTexture)
+  }
+
+  /**
    * The mask and its widened copy - and, for smooth outlines, the multisampled buffers drawn into
    * and the resolved coverage - made again when the size or the kind changes.
    * @param {number} width @param {number} height @param {boolean} smooth
@@ -892,9 +955,9 @@ export class Passes {
       width, height, smooth,
       mask: this.targets.get('outline-mask', flat),
       wide: this.targets.get('outline-wide', flat),
-      coverage: smooth ? this.targets.get('outline-coverage', { ...flat, color: gl.R8 }) : null,
+      coverage: smooth ? this.targets.get('outline-coverage', { ...flat, color: gl.RG8 }) : null,
       // two multisampled targets drawn at once: the mask, and its coverage
-      msaa: smooth ? this.targets.get('outline-msaa', { width, height, color: [gl.RGBA8, gl.R8], samples: this.targets.samples }) : null,
+      msaa: smooth ? this.targets.get('outline-msaa', { width, height, color: [gl.RGBA8, gl.RG8], samples: this.targets.samples }) : null,
     }
   }
 

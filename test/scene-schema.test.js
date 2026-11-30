@@ -92,7 +92,7 @@ describe('the scene description schema', () => {
     })
     scene.add(
       new Group({
-        clip: { normal: [1, 0, 0], offset: 0.5, cap: 'red' }, outline: { color: 'cyan', width: 3 }, highlight: 'yellow', highlightWhole: true, userData: { a: 1 }, pickable: false,
+        clip: { normal: [1, 0, 0], offset: 0.5, cap: 'red' }, outline: { color: 'cyan', width: 3, occlude: true }, highlight: 'yellow', highlightWhole: true, userData: { a: 1 }, pickable: false,
         children: [crate, new Mesh({ geometry: raw, material: new Material({ unlit: true, doubleSided: true }) })],
       }),
       new InstancedMesh({ geometry: box(), count: 2, instances: [{ position: [1, 0, 0], color: 'red' }, { position: [2, 0, 0], scale: [1, 2, 1] }] }),

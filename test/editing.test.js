@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { Group, Mesh, OrbitControl, PerspectiveCamera, Ray, Scene, WebGLRenderer, box } from '../src/index.js'
 import { collect } from '../src/frame.js'
 import { ChangeWatch } from '../src/watch.js'
+import { forgetModules } from '../src/webgl/context.js'
 import { fakeCanvas, fakeElement, fakeGL } from './fakes.js'
 
 const camera = () => new PerspectiveCamera({ position: [0, 5, 5], target: [0, 0, 0], aspect: 1 })
@@ -63,6 +64,23 @@ describe('outlines', () => {
     expect(() => { mesh.outline = { width: 0 } }).toThrow("'outline.width' is in pixels")
     expect(() => { mesh.outline = { colour: 'red' } }).toThrow("unknown option 'outline.colour'")
     expect(() => new Mesh({ geometry: box(), selected: true })).toThrow("node.outline = '#ffcc00'")
+  })
+
+  it('occlude: hidden behind what is in front - off unless asked, kept in a description, seen by the frame and the redraw check', () => {
+    const scene = new Scene()
+    const inked = scene.add(new Group({ outline: { color: 'black', occlude: true } }))
+    inked.add(new Mesh({ geometry: box() }))
+    const plain = new Group({ outline: 'red' })
+    expect([inked.outline?.occlude, plain.outline?.occlude]).toEqual([true, false])
+    expect(inked.toJSON().outline).toMatchObject({ width: 2, occlude: true })
+    expect(plain.toJSON().outline).not.toHaveProperty('occlude')
+    expect(() => { plain.outline = { occlude: 1 } }).toThrow("'outline.occlude' is true or false")
+    scene.updateWorldTree()
+    expect(collect(scene, camera()).outlines[0].occlude).toBe(true)
+    const cam = camera(), watch = new ChangeWatch()
+    watch.changed(scene, cam)
+    inked.outline = { color: 'black' }
+    expect(watch.changed(scene, cam)).toBe(true)
   })
 
   it('redraw an idle view when they come, change or go - as do new pointer handlers', () => {
@@ -218,23 +236,36 @@ describe('outlines', () => {
     expect(watch.changed(scene, cam)).toBe(true)
   })
 
-  /** Draw an outlined box twice (the passes load after the first), recording shaders and GL calls. @param {object} [options] */
-  const drawOutlined = async (options = {}) => {
-    const { gl, count, sources } = fakeGL()
+  /** The names a program's shaders define. @param {any} program */
+  const definesOf = (program) => program.shaders.flatMap((/** @type {any} */ sh) => [...sh.source.matchAll(/#define (\w+)/g)].map((m) => m[1]))
+
+  /**
+   * Draw an outlined box twice (the passes load after the first), recording shaders, GL calls and the
+   * second frame's draws.
+   * @param {object} [options] the renderer's @param {any} [outline] the box's
+   */
+  const drawOutlined = async (options = {}, outline = 'red') => {
+    // as a page's first renderer: told when its passes arrive
+    forgetModules()
+    const { gl, count, sources, drawLog } = fakeGL()
     const calls = []
+    // how many draws had been made when back faces were asked to be culled
+    const culls = []
     const recording = new Proxy(gl, {
-      get: (t, k) => (k === 'blitFramebuffer' || k === 'renderbufferStorageMultisample' ? () => calls.push(k) : t[k]),
+      get: (t, k) => (k === 'blitFramebuffer' || k === 'renderbufferStorageMultisample' ? () => calls.push(k)
+        : k === 'cullFace' ? (/** @type {any[]} */ ...args) => { culls.push(drawLog.length); return t[k]?.(...args) } : t[k]),
     })
     const renderer = new WebGLRenderer({ canvas: fakeCanvas(recording), ...options })
     renderer.setSize(10, 10)
     let ready = 0
     renderer.onReady = () => ready++
     const scene = new Scene()
-    scene.add(new Mesh({ geometry: box(), outline: 'red' }))
+    scene.add(new Mesh({ geometry: box(), outline }))
     renderer.render(scene, camera())
     await vi.waitFor(() => expect(ready).toBeGreaterThan(0))
+    drawLog.length = 0
     renderer.render(scene, camera())
-    return { renderer, scene, sources, calls, count }
+    return { renderer, scene, sources, calls, count, drawLog, culls }
   }
 
   it('are drawn once the passes have loaded: a mask, widened, then drawn over the scene - smooth by default', async () => {
@@ -252,6 +283,28 @@ describe('outlines', () => {
     expect(sources.some((s) => s.includes('fragColor = widened(vUv)'))).toBe(true)
     expect(sources.some((s) => s.includes('fragCoverage'))).toBe(false)
     expect([calls.length, count('renderbuffer')]).toEqual([0, 0])
+  })
+
+  it('occlude: the scene depth drawn first, the shape marked whole, then masked only where it shows', async () => {
+    for (const smooth of [true, false]) {
+      const { drawLog, culls } = await drawOutlined({ outlineAntialias: smooth }, { color: 'black', occlude: true })
+      const meshes = drawLog.filter((d) => d.call === 'drawElements')
+      // the depth's faces culled as the picture's are, so a floor seen from below hides nothing: one
+      // more cull asked for before the frame's first draw than an outline over everything asks for
+      const before = (/** @type {number[]} */ list) => list.filter((n) => n === 0).length
+      expect(before(culls)).toBe(before((await drawOutlined({ outlineAntialias: smooth })).culls) + 1)
+      // the box's depth, its whole shape marked, where it shows, and the picture
+      expect(meshes.map((d) => definesOf(d.program).includes('OCCLUDE'))).toEqual([false, false, true, false])
+      // the mark: in the mask, with no line to come from it
+      expect(Array.from(meshes[1].program.values.uMask)).toEqual([0, 0, 0, smooth ? 0 : 1 / 255])
+      expect(meshes[2].program.values.uSceneDepth).toBeDefined()
+      expect(meshes[2].program.values.uMask[3]).toBeCloseTo(2 / 16)
+      // the depth is drawn into a target of its own, before the mask
+      expect(meshes[0].framebuffer).not.toBe(meshes[1].framebuffer)
+    }
+    // an outline over everything draws no depth and no marks: its mask, and the picture
+    const { drawLog } = await drawOutlined()
+    expect(drawLog.filter((d) => d.call === 'drawElements').map((d) => definesOf(d.program).includes('OCCLUDE'))).toEqual([false, false])
   })
 
   it('outlineAntialias follows antialias unless given, and can change between frames', async () => {

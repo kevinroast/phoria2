@@ -206,6 +206,7 @@ export class ChangeWatch {
       this.#count = c
       this.#pushAll(outline.color)
       this.#push(outline.width)
+      this.#push(outline.occlude ? 1 : 0)
       v = this.#reserve(NODE)
       c = this.#count
     } else v[c++] = -3

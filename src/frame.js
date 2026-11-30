@@ -103,6 +103,7 @@ function worldBox(i) {
  * @typedef {object} FrameOutline
  * @property {Color} color linear
  * @property {number} width CSS pixels
+ * @property {boolean} occlude hidden where the edge it runs along is behind something
  * @property {DrawItem[]} items
  */
 
@@ -331,7 +332,7 @@ export function collect(scene, camera, { display = true, labels = display, light
     if (display) {
       // an outline goes round everything under the node that asks for it
       if (node.outline) {
-        outline = { color: node.outline.color, width: node.outline.width, items: [] }
+        outline = { color: node.outline.color, width: node.outline.width, occlude: node.outline.occlude, items: [] }
         frame.outlines.push(outline)
       }
       if (node.overlay) frame.overlays.push(node.overlay)

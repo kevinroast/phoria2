@@ -598,7 +598,7 @@
           ]
         },
         "outline": {
-          "description": "A line round this subtree's silhouette: a colour, or { color, width }.",
+          "description": "A line round this subtree's silhouette: a colour, or { color, width, occlude }.",
           "anyOf": [
             {
               "$ref": "#/$defs/color"
@@ -613,6 +613,10 @@
                 "width": {
                   "type": "number",
                   "description": "Pixels."
+                },
+                "occlude": {
+                  "type": "boolean",
+                  "description": "Hide the line where the edge it runs along is behind something (default false: over everything)."
                 }
               }
             },
