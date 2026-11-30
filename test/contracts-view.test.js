@@ -113,6 +113,7 @@ contract('OrbitControl', {
     zoomToCursor: { value: false, read: (c) => c.zoomToCursor, default: true },
     pan: { value: false, read: (c) => c.pan, default: true },
     inertia: { value: 0.5, read: (c) => c.inertia, default: 0.85, bad: 2, error: 'inertia' },
+    smoothing: { value: 0.1, read: (c) => c.smoothing, default: 0.05, bad: 2, error: 'smoothing' },
     autoRotate: { value: 0.5, read: (c) => c.autoRotate, default: false, bad: 'spin', error: 'autoRotate' },
     minDistance: { value: 2, read: (c) => c.minDistance, default: 0.1, bad: -1, error: 'minDistance' },
     maxDistance: { value: 20, read: (c) => c.maxDistance, default: Infinity, bad: 'far', error: 'maxDistance' },

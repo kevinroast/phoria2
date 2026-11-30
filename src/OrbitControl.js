@@ -17,6 +17,9 @@ export const DRAG_START = 4
  * @property {boolean} [pan] right-drag (or two-finger drag) pans (default true)
  * @property {number | boolean} [inertia] how much of a fling carries on after release: the fraction of its speed kept
  *   every 1/60 s - 0 stops dead, 0.95 glides a long way (default 0.85); true is the default, false is 0
+ * @property {number} [smoothing] seconds the camera takes to catch up with a drag (to about two thirds of the way):
+ *   it turns and pans a little each frame rather than at each mouse move, so it moves evenly whatever the mouse's
+ *   rate - 0 follows each move as it comes (default 0.05)
  * @property {boolean | number} [autoRotate] spin around the target; a number is radians per second (default false)
  * @property {number} [minDistance] how close zooming gets to the target; for an orthographic camera, the
  *   smallest height of the view (default 0.1)
@@ -26,7 +29,7 @@ export const DRAG_START = 4
  * @property {number} [maxPitch] radians above it (default just short of straight up)
  */
 
-const OPTIONS = ['enabled', 'mode', 'rotateSpeed', 'zoomSpeed', 'zoom', 'zoomToCursor', 'pan', 'inertia', 'autoRotate',
+const OPTIONS = ['enabled', 'mode', 'rotateSpeed', 'zoomSpeed', 'zoom', 'zoomToCursor', 'pan', 'inertia', 'smoothing', 'autoRotate',
   'minDistance', 'maxDistance', 'minPitch', 'maxPitch']
 const HINTS = {
   enableDamping: "use 'inertia' (0 to turn it off)",
@@ -35,7 +38,7 @@ const HINTS = {
   enableZoom: "use 'zoom'",
   enablePan: "use 'pan'",
   screenSpacePanning: 'panning always follows the screen',
-  dampingFactor: "use 'inertia': the fraction of speed kept each 1/60 s (default 0.85)",
+  dampingFactor: "use 'smoothing' (seconds to catch up with a drag) or 'inertia' (the glide after it)",
   target: 'set camera.target - the control orbits around it',
 }
 const LIMIT = Math.PI / 2 - 0.001
@@ -44,6 +47,11 @@ const MAX_FLING = 4
 
 /** How much of a fling's speed is kept each 1/60 s, by default. */
 const INERTIA = 0.85
+/** Seconds a drag takes to catch up, by default. */
+const SMOOTHING = 0.05
+// a control whose update() hasn't run this long isn't being driven each frame (a page drawing only
+// when asked, or one that never calls it): its drags move the camera at once
+const UNDRIVEN_MS = 100
 
 /** Check the numbers and modes in orbit options. @param {Record<string, any>} o */
 function checkSettings(o) {
@@ -53,6 +61,7 @@ function checkSettings(o) {
   if (o.zoomSpeed !== undefined) checkRange(owner, 'zoomSpeed', o.zoomSpeed, 0)
   // the share of speed kept each 1/60 s: 1 would never slow down
   if (o.inertia !== undefined && typeof o.inertia !== 'boolean') checkRange(owner, 'inertia', o.inertia, 0, 0.99)
+  if (o.smoothing !== undefined) checkRange(owner, 'smoothing', o.smoothing, 0, 1)
   if (o.autoRotate !== undefined && typeof o.autoRotate !== 'boolean' && (typeof o.autoRotate !== 'number' || !Number.isFinite(o.autoRotate))) {
     fail(owner, `'autoRotate' is true, false or a speed in radians per second, got ${describe(o.autoRotate)}`)
   }
@@ -67,7 +76,8 @@ function checkSettings(o) {
  * right-drag (or two fingers) pans, the wheel (or a pinch) zooms, towards the pointer. With
  * `mode: 'map'` it is a map control - every drag pans. A drag never counts as a click, so picking
  * on click keeps working. The View creates one with `orbit: true` and calls update()
- * each frame; standalone, call update(dt) yourself for inertia and auto-rotate.
+ * each frame; standalone, call update(dt) yourself for smoothing, inertia and auto-rotate (a control
+ * whose update() isn't called moves the camera at each drag, unsmoothed).
  */
 export class OrbitControl {
   /** The options it takes, and hints for names people reach for instead. */
@@ -86,6 +96,8 @@ export class OrbitControl {
   get inertia() { return this.#inertia }
   /** @param {number | boolean} v */
   set inertia(v) { this.#inertia = typeof v === 'boolean' ? (v ? INERTIA : 0) : v }
+  /** Seconds the camera takes to catch up with a drag; 0 follows each move as it comes. */
+  smoothing = SMOOTHING
   /** @type {boolean | number} */
   autoRotate = false
   minDistance = 0.1
@@ -98,6 +110,9 @@ export class OrbitControl {
   /** @type {Map<number, { x: number, y: number }>} */ #pointers = new Map()
   // fling speed in radians per second, measured while dragging
   #velocity = { yaw: 0, pitch: 0 }
+  // the drag not yet applied, which update() turns and pans towards: radians, and pan in CSS pixels
+  #pending = { yaw: 0, pitch: 0, x: 0, y: 0 }
+  #lastUpdate = 0
   #lastMove = 0
   #panning = false
   #dragged = false
@@ -266,7 +281,9 @@ export class OrbitControl {
    * @param {boolean} [still] hold auto-rotation - the View passes its reducedMotion
    */
   update(dt, still = false) {
+    this.#lastUpdate = performance.now()
     if (!this.enabled) return
+    this.#catchUp(dt)
     if (this.#pointers.size === 0) {
       const v = this.#velocity
       if (Math.abs(v.yaw) > 1e-3 || Math.abs(v.pitch) > 1e-3) {
@@ -281,6 +298,30 @@ export class OrbitControl {
   }
 
   /**
+   * Turn and pan a share of the drag not yet applied - the same share of the way each second at any
+   * frame rate - or all of it, once it is too little to see.
+   * @param {number} dt
+   */
+  #catchUp(dt) {
+    const p = this.#pending
+    if (!p.yaw && !p.pitch && !p.x && !p.y) return
+    const share = this.smoothing > 0 ? 1 - Math.exp(-dt / this.smoothing) : 1
+    const rest = Math.abs(p.yaw) + Math.abs(p.pitch) < 1e-5 && Math.abs(p.x) + Math.abs(p.y) < 0.05
+    const k = rest ? 1 : share
+    if (p.yaw || p.pitch) this.rotate(p.yaw * k, p.pitch * k)
+    if (p.x || p.y) this.panBy(p.x * k, p.y * k)
+    p.yaw -= p.yaw * k
+    p.pitch -= p.pitch * k
+    p.x -= p.x * k
+    p.y -= p.y * k
+  }
+
+  /** Does a frame loop call update()? Then drags are applied there, smoothed. */
+  get #driven() {
+    return this.smoothing > 0 && performance.now() - this.#lastUpdate < UNDRIVEN_MS
+  }
+
+  /**
    * Let go of the gesture under way - for an app taking the pointer over, such as to drag
    * something across the scene. The camera stays where it is; the next press orbits as usual.
    */
@@ -288,6 +329,7 @@ export class OrbitControl {
     this.#pointers.clear()
     this.#pinchDistance = 0
     this.#velocity = { yaw: 0, pitch: 0 }
+    this.#pending = { yaw: 0, pitch: 0, x: 0, y: 0 }
     this.#dragged = false
   }
 
@@ -330,11 +372,20 @@ export class OrbitControl {
       this.#pinchDistance = spread
       if (this.pan) this.panBy(dx / 2, dy / 2)
     } else if (this.#panning) {
-      this.panBy(dx, dy)
+      if (this.#driven) {
+        this.#pending.x += dx
+        this.#pending.y += dy
+      } else this.panBy(dx, dy)
     } else {
       // grab the scene: dragging right turns it right, dragging down tips its top towards you
       const dYaw = -dx * this.rotateSpeed, dPitch = dy * this.rotateSpeed
-      this.rotate(dYaw, dPitch)
+      if (this.#driven) {
+        const p = this.#pending
+        p.yaw += dYaw
+        // pitch heads no further than its limits, so dragging back answers at once
+        const pitch = this.spherical.pitch
+        p.pitch = Math.min(this.maxPitch, Math.max(this.minPitch, pitch + p.pitch + dPitch)) - pitch
+      } else this.rotate(dYaw, dPitch)
       // speed from the time since the last move, capped so one big jump can't fling it round
       const now = performance.now()
       const elapsed = Math.max(1 / 60, (now - this.#lastMove) / 1000)

@@ -192,3 +192,78 @@ describe('orbit over time', () => {
     expect(round(control.spherical.yaw)).toBe(0)
   })
 })
+
+describe('smoothing', () => {
+  /** A control a frame loop drives: update() called just now, as a View does every frame. */
+  const driven = (options = {}) => {
+    const o = orbit({ inertia: 0, ...options })
+    o.control.update(0)
+    return o
+  }
+  const press = (element, x, y) => element.dispatch('pointerdown', { pointerId: 1, button: 0, pointerType: 'mouse', clientX: x, clientY: y })
+  const move = (element, x, y) => element.dispatch('pointermove', { pointerId: 1, clientX: x, clientY: y })
+
+  it('turns a little each frame towards where the drag has taken it, the same at any frame rate', () => {
+    const { control, element } = driven()
+    press(element, 100, 50)
+    move(element, 140, 50)
+    // nothing yet: the frame turns it
+    expect(round(control.spherical.yaw)).toBe(0)
+    const target = -40 * control.rotateSpeed
+    control.update(0.05)
+    // one smoothing time: about two thirds of the way
+    expect(control.spherical.yaw / target).toBeCloseTo(1 - Math.exp(-1), 3)
+    // the rest arrives, and no further
+    for (let i = 0; i < 60; i++) control.update(1 / 60)
+    expect(round(control.spherical.yaw)).toBe(round(target))
+    // at another frame rate, the same share after the same time
+    const other = driven()
+    press(other.element, 100, 50)
+    move(other.element, 140, 50)
+    for (let i = 0; i < 6; i++) other.control.update(0.05 / 6)
+    expect(other.control.spherical.yaw / target).toBeCloseTo(1 - Math.exp(-1), 3)
+  })
+
+  it('pans the same way', () => {
+    const { control, element, camera } = driven({ pan: true })
+    element.dispatch('pointerdown', { pointerId: 1, button: 2, pointerType: 'mouse', clientX: 100, clientY: 50 })
+    move(element, 130, 50)
+    expect(camera.position[0]).toBe(0)
+    for (let i = 0; i < 60; i++) control.update(1 / 60)
+    const settled = camera.position[0]
+    expect(settled).toBeLessThan(0)
+    // as an unsmoothed pan of the same drag
+    const plain = orbit({ smoothing: 0 })
+    plain.element.dispatch('pointerdown', { pointerId: 1, button: 2, pointerType: 'mouse', clientX: 100, clientY: 50 })
+    move(plain.element, 130, 50)
+    expect(round(settled)).toBe(round(plain.camera.position[0]))
+  })
+
+  it('heads no further than the pitch limits, so dragging back answers at once', () => {
+    const { control, element } = driven({ maxPitch: 0.3 })
+    press(element, 100, 50)
+    // far past the limit, then back a little
+    move(element, 100, 50 + 0.3 / control.rotateSpeed + 200)
+    move(element, 100, 50 + 0.3 / control.rotateSpeed + 180)
+    for (let i = 0; i < 60; i++) control.update(1 / 60)
+    expect(round(control.spherical.pitch)).toBe(round(0.3 - 20 * control.rotateSpeed))
+  })
+
+  it("moves at once when nothing calls update() - a control on its own, or a view drawing only when asked - and with smoothing: 0", () => {
+    const { control, element } = orbit()
+    drag(element, [100, 50], [140, 50])
+    expect(round(control.spherical.yaw)).toBe(round(-40 * control.rotateSpeed))
+    const off = driven({ smoothing: 0 })
+    drag(off.element, [100, 50], [140, 50])
+    expect(round(off.control.spherical.yaw)).toBe(round(-40 * off.control.rotateSpeed))
+  })
+
+  it('cancel() drops what the drag had still to do', () => {
+    const { control, element } = driven()
+    press(element, 100, 50)
+    move(element, 140, 50)
+    control.cancel()
+    for (let i = 0; i < 30; i++) control.update(1 / 60)
+    expect(round(control.spherical.yaw)).toBe(0)
+  })
+})
