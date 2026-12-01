@@ -74,7 +74,23 @@ export function pointsDefines(item) {
 }
 
 /**
- * The defines for drawing an item's shape, its hooks, and whether it is a cut-out.
+ * What of an item, beyond its material, shapeDefines reads - as a small number, so a pass can keep
+ * one choice of program a material and number: instanced, clipped, and a second UV set (where a
+ * cut-out's map may be read from). -1 for a skinned or morphed item, whose defines also count its
+ * joints and targets: worked out each time. Anything shapeDefines comes to read from the item must
+ * be in this number too.
+ * @param {DrawItem} item
+ * @returns {number}
+ */
+export function shapePlacement(item) {
+  const { node, geometry } = item
+  if (skinOf(node, geometry) || morphCount(node, geometry)) return -1
+  return (item.instances ? 1 : 0) | (item.clip ? 2 : 0) | (geometry.uvs2 ? 4 : 0)
+}
+
+/**
+ * The defines for drawing an item's shape, its hooks, and whether it is a cut-out. What it reads of
+ * the item beyond its material is shapePlacement's.
  * @param {DrawItem} item
  * @param {boolean} fragmentHook the pass runs the fragment hook too, for the holes it cuts
  * @returns {{ defines: string[], hook: Hook | null, cutout: boolean }}

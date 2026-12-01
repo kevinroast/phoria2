@@ -363,3 +363,41 @@ describe('the record a map is drawn from', () => {
     expect([record(undefined), record(undefined), record(0), record(undefined)]).toEqual([false, true, false, false])
   })
 })
+
+describe('the depth pass', () => {
+  it('finds a program once a material and placement, and each caster draws with the one its shape needs', async () => {
+    const { shapeDefines } = await import('../src/webgl/shape.js')
+    const { collect } = await import('../src/frame.js')
+    const { renderer, scene, fake } = await lit(sun())
+    // one cut-out material on casters placed every way the depth program follows: plain, instanced,
+    // clipped, and with a second UV set (which its map reads) - two of each, so most are found again
+    const material = new Material({ alphaTest: 0.5, map: new Texture({ image: { width: 1, height: 1, data: new Uint8Array(4) }, uvSet: 1 }) })
+    const twoUvs = box()
+    twoUvs.uvs2 = twoUvs.uvs
+    const clipped = scene.add(new Group({ clip: { normal: [0, 0, 1], offset: 5 } }))
+    for (let i = 0; i < 2; i++) {
+      scene.add(new Mesh({ geometry: box(), material, position: [i * 2 - 3, 0.5, 2], castShadow: true }))
+      scene.add(new InstancedMesh({ geometry: box(), material, count: 2, position: [i * 2 - 3, 0.5, -2], castShadow: true }))
+      clipped.add(new Mesh({ geometry: box(), material, position: [i * 2 + 1, 0.5, 2], castShadow: true }))
+      scene.add(new Mesh({ geometry: twoUvs, material, position: [i * 2 + 1, 0.5, -2], castShadow: true }))
+    }
+    scene.updateWorldTree()
+    fake.drawLog.length = 0
+    renderer.render(scene, camera())
+    const SHAPE = new Set(['INSTANCED', 'CLIP', 'ALPHA_TEST', 'MAP', 'UV2', 'uMapSet'])
+    const named = (/** @type {string[]} */ list) => list.map((d) => d.split(' ')[0]).filter((d) => SHAPE.has(d)).sort().join(',')
+    // a program's defines: the lines its vertex shader starts with, after #version
+    const header = (/** @type {string} */ src) => {
+      const lines = src.split('\n').slice(1)
+      return lines.slice(0, lines.findIndex((l) => !l.startsWith('#define '))).map((l) => l.slice(8))
+    }
+    // what each caster needs, and what the shadow map's draws were drawn with
+    const casters = /** @type {any} */ (collect(scene, camera()).shadow).casters
+    const wanted = casters.map((/** @type {any} */ item) => named(shapeDefines(item, true).defines)).sort()
+    const drawn = fake.drawLog.filter((d) => d.framebuffer !== null && d.call.startsWith('draw'))
+      .map((d) => named(header(d.program.shaders[0].source))).sort()
+    expect(drawn).toEqual(wanted)
+    // the floor and crate, and the four ways placed: five programs
+    expect(new Set(drawn).size).toBe(5)
+  })
+})

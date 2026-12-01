@@ -8,7 +8,7 @@ import { irradianceSH } from '../irradiance.js'
 import { BLUE_NOISE_SIZE, POINT_SHADOW_SIZE, SHADOW_MAP_SIZE, SOFT_SPREAD, softnessOf, SPOT_ATLAS_SIZE } from '../shadow.js'
 import { CLIP, CLIP_ONLY_FRAGMENT, COMMON, CUTOUT, EQUIRECT, FULLSCREEN_VERTEX, MESH_VERTEX, TONE_MAP } from './shaders.js'
 import { setHookUniforms } from './hooks.js'
-import { glassMapDefines, setGlassMapUniforms, setGlassUniforms, setPlacementUniforms, setShapeUniforms, shapeDefines } from './shape.js'
+import { glassMapDefines, setGlassMapUniforms, setGlassUniforms, setPlacementUniforms, setShapeUniforms, shapeDefines, shapePlacement } from './shape.js'
 import { isGlass } from '../material/features.js'
 import { blit } from './targets.js'
 import { DrawnFrom } from './drawn.js'
@@ -65,6 +65,14 @@ function spotShape(light, viewProjection) {
 /** @import { Texture, DataImage } from '../material/Texture.js' */
 /** @import { FrameDescription, FrameLight, ShadowFrame, SpotShadowFrame, PointShadowFrame, DrawItem, FrameOutline } from '../frame.js' */
 /** @import { Vec3 } from '../value/Vec3.js' */
+/** @import { Material } from '../material/Material.js' */
+/** @import { Hook } from './hooks.js' */
+/** @import { Program } from './programs.js' */
+
+/**
+ * A depth pass's program for a kind of caster, and what drawing with it needs.
+ * @typedef {{ program: Program | null, hook: Hook | null, cutout: boolean }} DepthChoice
+ */
 
 
 
@@ -400,6 +408,14 @@ export class Passes {
   /** A point light's shadow: a depth cube, a framebuffer a face. @type {{ texture: WebGLTexture, framebuffers: WebGLFramebuffer[] } | null} */ #pointShadow = null
   /** What each shadow map was last drawn from: a map whose inputs are the same is kept (drawn.js). */
   #drawn = { sun: new DrawnFrom(), spots: new DrawnFrom(), point: new DrawnFrom() }
+  /**
+   * A depth pass's programs, by material then shapePlacement - a dozen materials can cover thousands
+   * of casters. Made again by each pass.
+   * @type {Map<Material, DepthChoice[]>}
+   */
+  #depthChoices = new Map()
+  /** @param {Texture} t */
+  #glTexture = (t) => this.resources.texture(t)
 
   /** @param {WebGL2RenderingContext} gl @param {Programs} programs @param {Resources} resources @param {TargetPool} targets */
   constructor(gl, programs, resources, targets) {
@@ -752,25 +768,27 @@ export class Passes {
     // the light's uniforms - its view, and for glass the inverse of it - are the same for every
     // caster: set once for each program this run of draws uses, not compared at each of thousands
     const run = ++runs
+    // the program for each material and placement, found once this pass - glass layers' read the
+    // glass's own maps, so each is found for itself
+    const choices = this.#depthChoices
+    choices.clear()
+    const texture = this.#glTexture
     for (const item of casters) {
-      // the shape as the picture draws it: a cut-out's holes, the shape a hook moves and its
-      // fragment hook's holes
       const material = item.material
-      const { defines, hook, cutout } = shapeDefines(item, true)
-      if (normals) {
-        defines.push('NORMALS')
-        if (material.flatShading) defines.push('FLAT_SHADING')
-        if (material.doubleSided) defines.push('DOUBLE_SIDED')
+      const placed = filter ? -1 : shapePlacement(item)
+      let choice = placed < 0 ? undefined : choices.get(material)?.[placed]
+      if (!choice) {
+        choice = this.#depthChoice(item, !!normals, filter)
+        if (placed >= 0) {
+          let row = choices.get(material)
+          if (!row) choices.set(material, row = [])
+          row[placed] = choice
+        }
       }
-      if (filter) {
-        defines.push('GLASS_FILTER')
-        if (material.flatShading) defines.push('FLAT_SHADING')
-        glassMapDefines(item, defines)
-      }
-      const program = this.programs.ready('depth', defines, DEPTH, hook?.source)
-      if (program.failed) continue
+      const { program, hook, cutout } = choice
+      if (!program) continue
       this.programs.bound.useProgram(program.program)
-      if (hook) setHookUniforms(program, material, this.time, this.cameraPosition, (t) => this.resources.texture(t))
+      if (hook) setHookUniforms(program, material, this.time, this.cameraPosition, texture)
       if (program.run !== run) {
         program.run = run
         program.set('uViewProjection', viewProjection)
@@ -781,7 +799,7 @@ export class Passes {
       setPlacementUniforms(program, item, this.resources)
       if (filter) {
         setGlassUniforms(program, item)
-        setGlassMapUniforms(program, item, (t) => this.resources.texture(t))
+        setGlassMapUniforms(program, item, texture)
       }
       if (normalMatrix) {
         if (!mat3.normalFromMat4(normalMatrix, item.worldMatrix)) mat3.identity(normalMatrix)
@@ -797,9 +815,32 @@ export class Passes {
           gl.cullFace(gl.BACK)
         }
       }
-      setShapeUniforms(program, item, cutout, (t) => this.resources.texture(t))
+      setShapeUniforms(program, item, cutout, texture)
       this.resources.drawTriangles(item.geometry, item.instances)
     }
+  }
+
+  /**
+   * The depth program for a caster: its shape as the picture draws it - a cut-out's holes, the shape
+   * a hook moves and its fragment hook's holes - and what the pass adds.
+   * @param {DrawItem} item @param {boolean} normals @param {boolean} filter
+   * @returns {DepthChoice}
+   */
+  #depthChoice(item, normals, filter) {
+    const material = item.material
+    const { defines, hook, cutout } = shapeDefines(item, true)
+    if (normals) {
+      defines.push('NORMALS')
+      if (material.flatShading) defines.push('FLAT_SHADING')
+      if (material.doubleSided) defines.push('DOUBLE_SIDED')
+    }
+    if (filter) {
+      defines.push('GLASS_FILTER')
+      if (material.flatShading) defines.push('FLAT_SHADING')
+      glassMapDefines(item, defines)
+    }
+    const program = this.programs.ready('depth', defines, DEPTH, hook?.source)
+    return { program: program.failed ? null : program, hook, cutout }
   }
 
 /**
