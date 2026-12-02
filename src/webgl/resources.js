@@ -222,6 +222,20 @@ export class Resources {
    * @returns {MeshBuffers}
    */
   mesh(geometry, instances, withNormals, withTangents = false) {
+    // what nearly every call finds: the buffers as they were. Kept apart from the rest, whose closures
+    // would cost this path a context object at every call
+    const key = instances ?? geometry
+    const entry = (withNormals ? this.#triangles : this.#points).get(key)
+    if (entry && entry.geometry === geometry && entry.version === geometry.version && (!instances || entry.instanceVersion === instances.version) &&
+      (entry.attributes?.tangent ? withNormals : !(withNormals && withTangents)) && sentEnough(entry, geometry)) {
+      this.#mark(key)
+      return entry
+    }
+    return this.#meshChanged(geometry, instances, withNormals, withTangents)
+  }
+
+  /** mesh(), when the buffers are to be made, refilled or made again. @param {Geometry} geometry @param {any} instances @param {boolean} withNormals @param {boolean} withTangents @returns {MeshBuffers} */
+  #meshChanged(geometry, instances, withNormals, withTangents) {
     const key = instances ?? geometry
     this.#mark(key)
     const cache = withNormals ? this.#triangles : this.#points
@@ -387,8 +401,14 @@ export class Resources {
    */
   lines(geometry) {
     this.#mark(geometry)
-    let entry = this.#lines.get(geometry)
-    if (entry && entry.version === geometry.version) return entry
+    const entry = this.#lines.get(geometry)
+    // as they were, nearly every call: kept apart from the making, whose closure would cost this a
+    // context object each time
+    return entry && entry.version === geometry.version ? entry : this.#makeLines(geometry, entry)
+  }
+
+  /** lines(), when the segments are new or changed. @param {Geometry} geometry @param {MeshBuffers | undefined} entry @returns {MeshBuffers} */
+  #makeLines(geometry, entry) {
     if (entry) this.#free(entry)
     else this.#watch(geometry, geometry, this.#lines)
 
@@ -452,6 +472,11 @@ export class Resources {
     return entry
   }
 
+  /** What frees a texture's GL texture when it is disposed of. @param {Texture} texture */
+  #freer(texture) {
+    return () => this.#freeTexture(texture)
+  }
+
   /**
    * The GL texture for a Texture - a 1x1 white placeholder until its image has loaded.
    * @param {Texture} texture
@@ -474,7 +499,7 @@ export class Resources {
       entry = { texture: /** @type {WebGLTexture} */ (gl.createTexture()), version: -1, width: 0, height: 0, internal: 0 }
       this.#textures.set(texture, entry)
       this.counts.textures++
-      texture.onDispose(() => this.#freeTexture(texture))
+      texture.onDispose(this.#freer(texture))
     }
     gl.activeTexture(gl.TEXTURE0 + UPLOAD_UNIT)
     gl.bindTexture(gl.TEXTURE_2D, entry.texture)
@@ -806,8 +831,11 @@ export class Resources {
    * @returns {WebGLTexture}
    */
   morphTexture(geometry) {
-    const cached = this.#morphs.get(geometry)
-    if (cached) return cached
+    return this.#morphs.get(geometry) ?? this.#makeMorphTexture(geometry)
+  }
+
+  /** morphTexture(), the first time. @param {Geometry} geometry @returns {WebGLTexture} */
+  #makeMorphTexture(geometry) {
     const gl = this.gl
     const targets = /** @type {import('../scene/deform.js').Deform} */ (geometry.deform).targets
     const stride = morphStride(geometry), n = geometry.vertexCount

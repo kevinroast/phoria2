@@ -343,6 +343,8 @@ export class WebGLRenderer {
   #exposure = 1
   #pixelRatio = 1
   #outlineAntialias = true
+  /** A Texture's GL texture - one function, not one made at each draw. @param {any} t */
+  #glTexture = (t) => this.#gpu.resources.texture(t)
   #fxaa = false
   /** @type {Required<BloomOptions> | null} */ #bloom = null
   /** @type {typeof AMBIENT_OCCLUSION | null} */ #ambientOcclusion = null
@@ -1198,7 +1200,7 @@ export class WebGLRenderer {
       program.set('uHighlightIndex', -2)
       program.highlighted = false
     }
-    if (hook) setHookUniforms(program, material, frame.time ?? 0, frame.camera.position, (t) => this.#gpu.resources.texture(t))
+    if (hook) setHookUniforms(program, material, frame.time ?? 0, frame.camera.position, this.#glTexture)
     if (fog) {
       program.set('uFogColor', fog.color)
       if (state.fogLight) program.set('uFogLight', state.fogLight)

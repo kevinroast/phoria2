@@ -157,6 +157,14 @@ const CUBE_FACES = [
   [[0, 0, 1], [0, -1, 0]], [[0, 0, -1], [0, -1, 0]],
 ]
 
+/** The square of the distance from a point to a box's furthest corner. @param {Box3} b @param {ArrayLike<number>} from */
+function cornerReach(b, from) {
+  const x = Math.max(Math.abs(b.min[0] - from[0]), Math.abs(b.max[0] - from[0]))
+  const y = Math.max(Math.abs(b.min[1] - from[1]), Math.abs(b.max[1] - from[1]))
+  const z = Math.max(Math.abs(b.min[2] - from[2]), Math.abs(b.max[2] - from[2]))
+  return x * x + y * y + z * z
+}
+
 /**
  * A point light's six views for its shadow, a right angle each, from close to the light out to the
  * furthest receiver (or the light's range). Null when nothing casts.
@@ -165,19 +173,17 @@ const CUBE_FACES = [
  * @returns {{ viewProjections: Mat4[], near: number, far: number, texelAngle: number } | null} texelAngle: a texel's size at a distance of 1
  */
 export function fitPointShadow(position, range, casters, receivers) {
-  const boxes = casters.filter((b) => !b.isEmpty())
-  if (!boxes.length) return null
-  // out to the furthest corner of anything casting or receiving
-  let far = 0
-  for (const b of [...boxes, ...receivers]) {
+  // out to the furthest corner of anything casting or receiving - squared distances compared, and
+  // one root taken at the end
+  let furthest = 0, casting = false
+  for (const b of casters) {
     if (b.isEmpty()) continue
-    for (let i = 0; i < 8; i++) {
-      const dx = (i & 1 ? b.max[0] : b.min[0]) - position[0]
-      const dy = (i & 2 ? b.max[1] : b.min[1]) - position[1]
-      const dz = (i & 4 ? b.max[2] : b.min[2]) - position[2]
-      far = Math.max(far, Math.hypot(dx, dy, dz))
-    }
+    casting = true
+    furthest = Math.max(furthest, cornerReach(b, position))
   }
+  if (!casting) return null
+  for (const b of receivers) if (!b.isEmpty()) furthest = Math.max(furthest, cornerReach(b, position))
+  let far = Math.sqrt(furthest)
   if (range > 0) far = Math.min(far, range)
   far = Math.max(far * 1.02, 1e-3)
   // a caster can wrap the light - a lantern, a pumpkin - so the near plane can't wait for the

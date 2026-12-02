@@ -32,6 +32,11 @@ import { Clip } from '../clip.js'
  * @property {PointerEvent} event
  */
 
+// rotate's and translate's working values - one of each, not new ones at every call: an app's frame
+// callback may turn thousands of nodes
+const AXIS = new Vec3(), MOVE = new Vec3(), TURN = new Quat()
+const X_AXIS = [1, 0, 0], Y_AXIS = [0, 1, 0], Z_AXIS = [0, 0, 1]
+
 /** @typedef {{ color: Color, width: number, occlude: boolean }} Outline */
 /**
  * @typedef {object} OutlineOptions
@@ -443,8 +448,7 @@ export class Node {
 
   /** @param {number} x @param {number} y @param {number} z @returns {this} */
   translate(x, y, z) {
-    const offset = new Vec3(x, y, z).applyQuaternion(this.quaternion)
-    this.position.add(offset)
+    this.position.add(MOVE.set(x, y, z).applyQuaternion(this.quaternion))
     return this
   }
 
@@ -457,17 +461,21 @@ export class Node {
 
   /** Rotate about a local axis. @param {Vec3Input} axis @param {number} rad @returns {this} */
   rotate(axis, rad) {
-    const a = Vec3.fromInput(axis, this.constructor.name).normalize()
-    this.quaternion.multiply(new Quat().setFromAxisAngle(a, rad))
-    return this
+    return this.#turn(AXIS.copy(axis, this.constructor.name).normalize(), rad)
   }
 
   /** @param {number} rad @returns {this} */
-  rotateX(rad) { return this.rotate([1, 0, 0], rad) }
+  rotateX(rad) { return this.#turn(X_AXIS, rad) }
   /** @param {number} rad @returns {this} */
-  rotateY(rad) { return this.rotate([0, 1, 0], rad) }
+  rotateY(rad) { return this.#turn(Y_AXIS, rad) }
   /** @param {number} rad @returns {this} */
-  rotateZ(rad) { return this.rotate([0, 0, 1], rad) }
+  rotateZ(rad) { return this.#turn(Z_AXIS, rad) }
+
+  /** Turn about a local axis of length 1. @param {ArrayLike<number>} axis @param {number} rad @returns {this} */
+  #turn(axis, rad) {
+    this.quaternion.multiply(TURN.setFromAxisAngle(axis, rad))
+    return this
+  }
 
   /**
    * Turn so the node's -Z axis points at a world position or node (cameras and lights look down -Z),

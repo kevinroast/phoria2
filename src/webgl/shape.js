@@ -142,13 +142,16 @@ export function setShapeUniforms(program, item, cutout, texture) {
 export function glassMapDefines(item, defines) {
   const { material, geometry } = item
   if (!material.thicknessMap && !material.map) return
-  /** @param {string} d */
-  const add = (d) => { if (!defines.includes(d)) defines.push(d) }
-  if (material.thicknessMap) add('THICKNESS_MAP')
-  if (material.map) add('GLASS_MAP')
-  if (material.triplanar > 0) add('TRIPLANAR')
+  if (material.thicknessMap) addDefine(defines, 'THICKNESS_MAP')
+  if (material.map) addDefine(defines, 'GLASS_MAP')
+  if (material.triplanar > 0) addDefine(defines, 'TRIPLANAR')
   const slots = /** @type {('thicknessMap' | 'map')[]} */ ([material.thicknessMap && 'thicknessMap', material.map && 'map'].filter(Boolean))
-  for (const d of secondUvDefines(material, geometry, slots)) add(d)
+  for (const d of secondUvDefines(material, geometry, slots)) addDefine(defines, d)
+}
+
+/** A define, unless the list has it. @param {string[]} defines @param {string} d */
+function addDefine(defines, d) {
+  if (!defines.includes(d)) defines.push(d)
 }
 
 /**

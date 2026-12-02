@@ -103,8 +103,17 @@ function deformPart(item) {
 export function materialMemo(material, kind, state) {
   let kinds = state.memo.get(material)
   if (!kinds) state.memo.set(material, kinds = new Map())
-  let memo = kinds.get(kind)
-  if (memo) return memo
+  const memo = kinds.get(kind)
+  return memo ?? makeMemo(material, kind, state, kinds)
+}
+
+/**
+ * materialMemo's work, the first time a frame draws a material as a kind - apart from it, so its
+ * closures don't cost every later draw a context object.
+ * @param {Material} material @param {'mesh' | 'points' | 'lines'} kind @param {FrameState} state @param {Map<string, DrawMemo>} kinds
+ * @returns {DrawMemo}
+ */
+function makeMemo(material, kind, state, kinds) {
   // the features collect found for the sort, when it did (opaque things); else found now
   const mask = state.masks?.[kind].get(material)
   const features = mask === undefined ? featuresOf(material, kind) : featuresOfMask(mask, kind), hook = hookFor(material)
@@ -121,7 +130,8 @@ export function materialMemo(material, kind, state) {
   if (!programs) state.programs.set(features.key, programs = new Map())
   // GLSL of its features or its hooks still loading (parts.js): left out until it arrives
   const loading = (features.part !== null && !hasParts(features.part)) || hooksLoading(material)
-  kinds.set(kind, memo = { features, hook, slots, own, programs, loading })
+  const memo = { features, hook, slots, own, programs, loading }
+  kinds.set(kind, memo)
   return memo
 }
 

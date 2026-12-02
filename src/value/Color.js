@@ -11,6 +11,8 @@ const clamp01 = (c) => Math.min(1, Math.max(0, c))
 const NUMBER = String.raw`[-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?`
 const FUNC = new RegExp(String.raw`^(rgba?|hsla?)\(\s*(${NUMBER})(%|deg)?[\s,]+(${NUMBER})(%)?[\s,]+(${NUMBER})(%)?(?:\s*[,/]\s*(${NUMBER})%?)?\s*\)$`, 'i')
 
+/** @param {unknown} c */
+const notNumber = (c) => typeof c !== 'number' || Number.isNaN(c)
 const HELP = "use '#rrggbb', a CSS name, 'rgb(...)', 'hsl(...)', 0xrrggbb or [r, g, b] with components 0-1"
 
 // colour strings already worked out, as linear rgb. The cache is just emptied when full, which is
@@ -75,7 +77,7 @@ export class Color extends Float32Array {
       const arr = /** @type {ArrayLike<number>} */ (input)
       if (arr.length < 3) fail(owner, `color ${describe(input)} needs 3 components [r, g, b]`)
       const r = arr[0], g = arr[1], b = arr[2]
-      if ([r, g, b].some((c) => typeof c !== 'number' || Number.isNaN(c))) fail(owner, `color components must be numbers - ${HELP}`)
+      if (notNumber(r) || notNumber(g) || notNumber(b)) fail(owner, `color components must be numbers - ${HELP}`)
       if (r > 1 || g > 1 || b > 1) {
         fail(owner, `color [${r}, ${g}, ${b}] has components above 1 - components are 0-1, ` +
           `e.g. [${+(r / 255).toFixed(3)}, ${+(g / 255).toFixed(3)}, ${+(b / 255).toFixed(3)}]`)

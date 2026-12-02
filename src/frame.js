@@ -496,8 +496,9 @@ function shadowsOf(frame, found, view, scene, lightSample) {
     if (fit) {
       // each face draws only what it can see
       const faces = fit.viewProjections.map((viewProjection) => {
-        const planes = frustumPlanes(viewProjection)
-        return { viewProjection, casters: items.filter((_, i) => sphereInFrustum(planes, boxes[i].getCenter(), boxes[i].getRadius())) }
+        const planes = frustumPlanes(viewProjection), casters = []
+        for (let i = 0; i < items.length; i++) if (boxInFrustum(planes, boxes[i])) casters.push(items[i])
+        return { viewProjection, casters }
       })
       frame.pointShadow = { light, faces, near: fit.near, far: fit.far, texelAngle: fit.texelAngle }
     }
@@ -514,11 +515,8 @@ function shadowsOf(frame, found, view, scene, lightSample) {
       const fit = fitSpotShadow(at, direction, angle, light.range ?? 0, casting, receiving)
       if (!fit) continue
       const planes = frustumPlanes(fit.viewProjection)
-      const seen = items.filter((item, i) => {
-        if (own[i]) return false
-        const box = boxes[i]
-        return sphereInFrustum(planes, box.getCenter(), box.getRadius())
-      })
+      const seen = []
+      for (let i = 0; i < items.length; i++) if (!own[i] && boxInFrustum(planes, boxes[i])) seen.push(items[i])
       light.shadowTile = frame.spotShadows.length
       frame.spotShadows.push({ light, tile: light.shadowTile, viewProjection: fit.viewProjection, texelAngle: fit.texelAngle, near: fit.near, far: fit.far, casters: seen })
     }
@@ -895,6 +893,29 @@ export function frustumPlanes(m) {
 export function sphereInFrustum(planes, c, radius) {
   for (const p of planes) {
     if (p[0] * c[0] + p[1] * c[1] + p[2] * c[2] + p[3] < -radius) return false
+  }
+  return true
+}
+
+/**
+ * Might a box be seen in a frustum - the sphere round it, as sphereInFrustum asks of
+ * box.getCenter() and getRadius(), but worked out in plain numbers: no vector is made, for each
+ * caster of each shadowing light, every frame.
+ * @param {Float32Array[]} planes @param {Box3} box
+ */
+function boxInFrustum(planes, box) {
+  let x = 0, y = 0, z = 0, radius = 0
+  if (!box.isEmpty()) {
+    const lo = box.min, hi = box.max
+    x = (lo[0] + hi[0]) / 2
+    y = (lo[1] + hi[1]) / 2
+    z = (lo[2] + hi[2]) / 2
+    const dx = hi[0] - lo[0], dy = hi[1] - lo[1], dz = hi[2] - lo[2]
+    radius = Math.sqrt(dx * dx + dy * dy + dz * dz) / 2
+  }
+  for (let i = 0; i < planes.length; i++) {
+    const p = planes[i]
+    if (p[0] * x + p[1] * y + p[2] * z + p[3] < -radius) return false
   }
   return true
 }

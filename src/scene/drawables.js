@@ -440,7 +440,8 @@ export class InstancedMesh extends Mesh {
       const r = options.rotation instanceof Euler ? options.rotation : scratch.rotation.copy(/** @type {any} */ (options.rotation), 'InstancedMesh')
       q.setFromEuler(r.x, r.y, r.z)
     }
-    mat4.fromRotationTranslationScale(this.instanceMatrices.subarray(i * 16, i * 16 + 16), q, position, scale)
+    // straight into its place in the array: a view of it would be an object made at every call
+    mat4.fromRotationTranslationScale(this.instanceMatrices, q, position, scale, i * 16)
     if (options.color !== undefined) this.#setColor(i, options.color)
     this.version++
     return this

@@ -266,18 +266,23 @@ export function lookAt(out, eye, center, up) {
   return out
 }
 
-/** Compose translation, rotation and scale: T * R * S. @template {Mat4Like} T @param {T} out @param {Float32Array | number[]} q @param {Vec3Like} v @param {Vec3Like} s @returns {T} */
-export function fromRotationTranslationScale(out, q, v, s) {
+/**
+ * Compose translation, rotation and scale: T * R * S - into out's 16 numbers from `at`, so a matrix in
+ * an array of them is written in place.
+ * @template {Mat4Like} T @param {T} out @param {Float32Array | number[]} q @param {Vec3Like} v @param {Vec3Like} s @param {number} [at]
+ * @returns {T}
+ */
+export function fromRotationTranslationScale(out, q, v, s, at = 0) {
   const x = q[0], y = q[1], z = q[2], w = q[3]
   const x2 = x + x, y2 = y + y, z2 = z + z
   const xx = x * x2, xy = x * y2, xz = x * z2
   const yy = y * y2, yz = y * z2, zz = z * z2
   const wx = w * x2, wy = w * y2, wz = w * z2
   const sx = s[0], sy = s[1], sz = s[2]
-  out[0] = (1 - (yy + zz)) * sx; out[1] = (xy + wz) * sx; out[2] = (xz - wy) * sx; out[3] = 0
-  out[4] = (xy - wz) * sy; out[5] = (1 - (xx + zz)) * sy; out[6] = (yz + wx) * sy; out[7] = 0
-  out[8] = (xz + wy) * sz; out[9] = (yz - wx) * sz; out[10] = (1 - (xx + yy)) * sz; out[11] = 0
-  out[12] = v[0]; out[13] = v[1]; out[14] = v[2]; out[15] = 1
+  out[at] = (1 - (yy + zz)) * sx; out[at + 1] = (xy + wz) * sx; out[at + 2] = (xz - wy) * sx; out[at + 3] = 0
+  out[at + 4] = (xy - wz) * sy; out[at + 5] = (1 - (xx + zz)) * sy; out[at + 6] = (yz + wx) * sy; out[at + 7] = 0
+  out[at + 8] = (xz + wy) * sz; out[at + 9] = (yz - wx) * sz; out[at + 10] = (1 - (xx + yy)) * sz; out[at + 11] = 0
+  out[at + 12] = v[0]; out[at + 13] = v[1]; out[at + 14] = v[2]; out[at + 15] = 1
   return out
 }
 
