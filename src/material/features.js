@@ -311,6 +311,36 @@ export function featureMask(m, kind) {
   }
   return mask
 }
+// A material's masks for the frame in hand: found once a frame for each kind it is drawn as - by the
+// sort, read again by the renderer - and kept on a record of the material's own. A table made for
+// each frame did the same, and was a table of every material made and thrown away at every frame.
+/** @type {WeakMap<Material, { stamp: number, mesh: number, points: number, lines: number }>} */
+const FRAME_MASKS = new WeakMap()
+let stamps = 0
+
+/**
+ * @internal A number nothing has been stamped with yet: a frame takes one as it is collected, a
+ * renderer one each time it draws - what kept answers (frameMask, a draw's memo) are checked against.
+ */
+export const nextStamp = () => ++stamps
+
+/**
+ * @internal featureMask(m, kind), worked out once for a stamp - a frame's, so its sort and its
+ * drawing share the answer.
+ * @param {Material} m @param {'mesh' | 'points' | 'lines'} kind @param {number} stamp
+ * @returns {number}
+ */
+export function frameMask(m, kind, stamp) {
+  let kept = FRAME_MASKS.get(m)
+  if (!kept) FRAME_MASKS.set(m, kept = { stamp: -1, mesh: -1, points: -1, lines: -1 })
+  if (kept.stamp !== stamp) {
+    kept.stamp = stamp
+    kept.mesh = kept.points = kept.lines = -1
+  }
+  const mask = kept[kind]
+  return mask >= 0 ? mask : (kept[kind] = featureMask(m, kind))
+}
+
 /** Each kind's features by mask, shared by every material with them. @type {Record<string, Map<number, MaterialFeatures>>} */
 const SHARED = { mesh: new Map(), points: new Map(), lines: new Map() }
 

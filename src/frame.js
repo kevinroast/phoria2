@@ -8,7 +8,7 @@ import { fitPointShadow, fitShadow, fitSpotShadow, SOFT_SPREAD, softnessOf, SPOT
 import { worldPlane } from './clip.js'
 import { sampleLight } from './refine.js'
 import { hiddenInstance } from './scene/drawables.js'
-import { featureMask, isGlass, variantOfMask } from './material/features.js'
+import { frameMask, isGlass, nextStamp, variantOfMask } from './material/features.js'
 import { drawKind, isInstanced } from './scene/kinds.js'
 import { localBounds } from './scene/deform.js'
 
@@ -142,6 +142,8 @@ function worldBox(i) {
  * The sort keys that place a material's opaque draws among other materials': one set of keys, shared
  * by all its draws of a kind.
  * @typedef {object} DrawGroup
+ * @property {number} stamp the frame it was last set up for: it is kept on its material, and set up
+ *   again by each frame's sort
  * @property {string} kind mesh, points or lines
  * @property {number} variant its shader variant's number
  * @property {number} material its number
@@ -258,8 +260,8 @@ function worldBox(i) {
  *   those that only receive shadows (floors); made into draw items by solidItems() when wanted
  * @property {[any, FrameClip | null][]} glassy glass (transmission) meshes that cast a ground shadow - more
  *   lightly than solids, as most of the light goes through them
- * @property {Record<'mesh' | 'points' | 'lines', Map<unknown, number>>} [masks] @internal the opaque
- *   materials' features (featureMask), found once for sorting here and read again by the renderer
+ * @property {number} [stamp] @internal this frame's number: its materials' features (frameMask) are
+ *   found once for it - by the sort here, and read again by the renderer
  */
 
 /**
@@ -294,6 +296,7 @@ export function collect(scene, camera, { display = true, labels = display, light
     environmentIntensity: scene.environmentIntensity,
     backgroundBlur: scene.backgroundBlur,
     fog: scene.fog,
+    stamp: nextStamp(),
     shadow: null,
     spotShadows: [],
     pointShadow: null,
@@ -542,28 +545,33 @@ function shadowsOf(frame, found, view, scene, lightSample) {
 function sortDraws(frame) {
   // opaque: front to back lets the depth test reject hidden pixels early; grouping by material
   // variant keeps shader switches down. A material's features are found once for each kind it is
-  // drawn as, however many items share it - as a number (featureMask), kept on the frame for the renderer
-  const masks = frame.masks = { mesh: new Map(), points: new Map(), lines: new Map() }
+  // drawn as, however many items share it - as a number, kept for the frame (frameMask) and read
+  // again by the renderer
+  const stamp = /** @type {number} */ (frame.stamp)
   const variantOfItem = (/** @type {DrawItem} */ item) => {
     const kind = kindOf(item.node), m = item.material
-    let mask = masks[kind].get(m)
-    if (mask === undefined) masks[kind].set(m, mask = featureMask(m, kind))
-    return variantOfMask(mask, kind, !!m.shader)
+    return variantOfMask(frameMask(m, kind, stamp), kind, !!m.shader)
   }
   // Within a variant, a material's draws go together: switching materials rebinds every map and sets
   // its uniforms again, and three materials of 1,000 boxes interleaved by depth bind 4,000 textures
   // a frame. Each material's group is placed by its nearest draw, and is front to back within. When
   // every draw has its own material the order is plain front to back.
   // Each material's keys are worked out once - its variant (for the kind it's first drawn as), its
-  // number and its nearest draw - however many items share it
-  /** @type {Map<unknown, DrawGroup>} */
-  const byMaterial = new Map()
+  // number and its nearest draw - however many items share it. They are kept on a record of the
+  // material's own (GROUPS) and set up again here each frame: a scene of a material a mesh would
+  // otherwise make a table and a record a mesh, every frame
   const opaque = frame.opaque
   for (let i = 0; i < opaque.length; i++) {
     const item = opaque[i]
-    let m = byMaterial.get(item.material)
-    if (!m) byMaterial.set(item.material, m = { kind: kindOf(item.node), variant: variantNumber(variantOfItem(item)), material: materialNumber(item.material), near: item.depth, others: null })
-    else if (item.depth < m.near) m.near = item.depth
+    let m = GROUPS.get(item.material)
+    if (!m) GROUPS.set(item.material, m = { stamp: -1, kind: 'mesh', variant: 0, material: materialNumber(item.material), near: 0, others: null })
+    if (m.stamp !== stamp) {
+      m.stamp = stamp
+      m.kind = kindOf(item.node)
+      m.variant = variantNumber(variantOfItem(item))
+      m.near = item.depth
+      m.others = null
+    } else if (item.depth < m.near) m.near = item.depth
     item.group = m
   }
   // each item pointed at its material's keys, then sorted where it is - no lookups while sorting, and
@@ -573,7 +581,7 @@ function sortDraws(frame) {
     if (m.kind === kind) continue
     // a material drawn as more than one kind (a mesh's and a points' both) has a variant for each
     const others = m.others ??= {}
-    item.group = others[kind] ??= { kind, variant: variantNumber(variantOfItem(item)), material: m.material, near: m.near, others: null }
+    item.group = others[kind] ??= { stamp, kind, variant: variantNumber(variantOfItem(item)), material: m.material, near: m.near, others: null }
   }
   // the comparison answers -1, 0 or 1, not a difference of depths: a difference is a number made for
   // every comparison - tens of thousands a frame
@@ -704,6 +712,9 @@ const variantNumber = (variant) => {
   if (n === undefined) VARIANTS.set(variant, n = VARIANTS.size)
   return n
 }
+// each material's place in the opaque order, kept and set up again by each frame's sort (sortDraws)
+/** @type {WeakMap<object, DrawGroup>} */
+const GROUPS = new WeakMap()
 // each material a number, in the order first seen - its draws kept together
 /** @type {WeakMap<object, number>} */
 const MATERIALS = new WeakMap()

@@ -5,7 +5,7 @@
 // frame's first draw with each signature works them out for the rest. So the signature must tell
 // apart everything the defines do: drawSignature and drawDefines are written side by side here, and
 // with `checking.on` (the tests) every draw works its defines out again and compares.
-import { EXTENSION_MAP_DEFINES, definesOf, featuresOf, featuresOfMask, secondUvDefines, sharedSamplers } from '../material/features.js'
+import { EXTENSION_MAP_DEFINES, definesOf, featuresOfMask, frameMask, secondUvDefines, sharedSamplers } from '../material/features.js'
 import { SLOT_OF_DEFINE } from '../material/maps.js'
 import { warnOnce } from '../validate.js'
 import { hookFor, hooksLoading } from './hooks.js'
@@ -28,10 +28,13 @@ import { morphCount, placementDefines, skinOf } from './shape.js'
  */
 
 /**
- * What a material's draws share within a frame: its features for the kind of drawable, its shader
- * hooks, the map slots it reads, and its programs by the draw's signature. `own` is the material's
- * part of a draw's signature.
- * @typedef {{ features: MaterialFeatures, hook: Hook | null, slots: string[], own: number, programs: Map<number, Chosen>, loading: boolean }} DrawMemo
+ * What a material's draws share: its features for the kind of drawable, its shader hooks, the map
+ * slots it reads and `own`, the material's part of a draw's signature - kept from frame to frame
+ * while what they follow from stays the same (`mask`, `fog`, the hook, and each slot's texture and
+ * UV set: `maps`, `uvSets`). And the frame's: its programs by the draw's signature, and whether its
+ * GLSL is still loading - set by the first draw of each drawing (`serial`).
+ * @typedef {{ features: MaterialFeatures, hook: Hook | null, slots: string[], own: number, programs: Map<number, Chosen>, loading: boolean,
+ *   serial: number, mask: number, fog: boolean, maps: (object | null)[], uvSets: number[] }} DrawMemo
  */
 
 /**
@@ -94,45 +97,80 @@ function deformPart(item) {
   return numberFor(DEFORM_NUMBERS, skinned + normals + targets * 4)
 }
 
+// Each material's memo for each kind it is drawn as, kept from frame to frame: a scene of a material
+// a mesh would otherwise work each one out - a table, a record, lists and strings - at every frame
+/** @type {WeakMap<Material, { mesh: DrawMemo | null, points: DrawMemo | null, lines: DrawMemo | null }>} */
+const MEMOS = new WeakMap()
+/** @type {Map<number, Chosen>} */
+const NO_PROGRAMS = new Map()
+
 /**
- * A material's features, hooks and programs for a kind of drawable, this frame: worked out by its
- * first draw, read by the rest.
+ * A material's features, hooks and programs for a kind of drawable: checked by its first draw of
+ * each drawing, read by the rest.
  * @param {Material} material @param {'mesh' | 'points' | 'lines'} kind @param {FrameState} state
  * @returns {DrawMemo}
  */
 export function materialMemo(material, kind, state) {
-  let kinds = state.memo.get(material)
-  if (!kinds) state.memo.set(material, kinds = new Map())
-  const memo = kinds.get(kind)
-  return memo ?? makeMemo(material, kind, state, kinds)
+  const kept = MEMOS.get(material), memo = kept ? kept[kind] : null
+  return memo && memo.serial === state.serial ? memo : memoFor(material, kind, state, kept)
 }
 
 /**
- * materialMemo's work, the first time a frame draws a material as a kind - apart from it, so its
- * closures don't cost every later draw a context object.
- * @param {Material} material @param {'mesh' | 'points' | 'lines'} kind @param {FrameState} state @param {Map<string, DrawMemo>} kinds
+ * materialMemo's work, at a material's first draw of a drawing - apart from it, so nothing here
+ * costs every later draw. The memo kept is checked against the material as it is now, and made
+ * again if what it follows from has changed; then given this drawing's programs.
+ * @param {Material} material @param {'mesh' | 'points' | 'lines'} kind @param {FrameState} state
+ * @param {{ mesh: DrawMemo | null, points: DrawMemo | null, lines: DrawMemo | null } | undefined} kept
  * @returns {DrawMemo}
  */
-function makeMemo(material, kind, state, kinds) {
-  // the features collect found for the sort, when it did (opaque things); else found now
-  const mask = state.masks?.[kind].get(material)
-  const features = mask === undefined ? featuresOf(material, kind) : featuresOfMask(mask, kind), hook = hookFor(material)
+function memoFor(material, kind, state, kept) {
+  if (!kept) MEMOS.set(material, kept = { mesh: null, points: null, lines: null })
+  // the features the frame's sort found, when it did (opaque things); else found now
+  const mask = frameMask(material, kind, state.stamp), hook = hookFor(material)
+  let memo = kept[kind]
+  if (!memo || memo.mask !== mask || memo.fog !== !!material.fog || memo.hook !== hook || !sameMaps(memo, material)) memo = kept[kind] = makeMemo(material, kind, mask, hook)
+  const features = memo.features
+  let programs = state.programs.get(features.key)
+  if (!programs) state.programs.set(features.key, programs = new Map())
+  memo.programs = programs
+  // GLSL of its features or its hooks still loading (parts.js): left out until it arrives
+  memo.loading = (features.part !== null && !hasParts(features.part)) || hooksLoading(material)
+  memo.serial = state.serial
+  return memo
+}
+
+/** Are a memo's slots holding the textures, on the UV sets, it was made for? @param {DrawMemo} memo @param {Material} material */
+function sameMaps(memo, material) {
+  const slots = memo.slots
+  for (let i = 0; i < slots.length; i++) {
+    const texture = /** @type {any} */ (material)[slots[i]]
+    if (texture !== memo.maps[i] || (texture ? texture.uvSet : 0) !== memo.uvSets[i]) return false
+  }
+  return true
+}
+
+/**
+ * A material's memo, from what it is now: what its program follows from besides the draw and the
+ * frame. Its programs and serial are the drawing's, set by memoFor.
+ * @param {Material} material @param {'mesh' | 'points' | 'lines'} kind @param {number} mask its features (featureMask)
+ * @param {Hook | null} hook
+ * @returns {DrawMemo}
+ */
+function makeMemo(material, kind, mask, hook) {
+  const features = featuresOfMask(mask, kind)
   // the maps it reads: its features' - not every map it has, a lit map on an unlit material or a coat's
   // map without a coat reading nothing
   const slots = /** @type {string[]} */ (features.all.map((f) => f.slot).filter(Boolean))
+  const maps = slots.map((slot) => /** @type {any} */ (material)[slot] ?? null)
+  const uvSets = maps.map((texture) => (texture ? texture.uvSet : 0))
   // what else of the material decides its program: its fog, the maps it reads from a second UV set,
   // its hooks, and the maps that share one texture unit - alike in those and in features, materials
   // share their programs
   const second = slots.filter((slot) => /** @type {any} */ (material)[slot]?.uvSet === 1).join()
   const shared = kind === 'mesh' ? sharedSamplers(material, features).join() : ''
-  const own = numberFor(OWN_NUMBERS, `${material.fog ? 1 : 0}|${second}|${hook ? hookId(hook) : 0}|${shared}`) * 512
-  let programs = state.programs.get(features.key)
-  if (!programs) state.programs.set(features.key, programs = new Map())
-  // GLSL of its features or its hooks still loading (parts.js): left out until it arrives
-  const loading = (features.part !== null && !hasParts(features.part)) || hooksLoading(material)
-  const memo = { features, hook, slots, own, programs, loading }
-  kinds.set(kind, memo)
-  return memo
+  const fog = !!material.fog
+  const own = numberFor(OWN_NUMBERS, `${fog ? 1 : 0}|${second}|${hook ? hookId(hook) : 0}|${shared}`) * 512
+  return { features, hook, slots, own, programs: NO_PROGRAMS, loading: false, serial: -1, mask, fog, maps, uvSets }
 }
 
 /**

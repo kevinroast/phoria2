@@ -5,7 +5,7 @@ import { Material } from '../material/Material.js'
 import { ACCUMULATE_FRAGMENT, CLIP_ONLY_FRAGMENT, ENCODE_FRAGMENT, FULLSCREEN_VERTEX, MESH_VERTEX } from './shaders.js'
 import { hookFailed, setHookUniforms } from './hooks.js'
 import { setPlacementUniforms, setShapeUniforms, shapeDefines } from './shape.js'
-import { isGlass, setUniformsOf } from '../material/features.js'
+import { isGlass, nextStamp, setUniformsOf } from '../material/features.js'
 import { chooseProgram, materialMemo, shedProgram } from './selection.js'
 import { GLState } from './glstate.js'
 import { collect, solidItems } from '../frame.js'
@@ -51,10 +51,10 @@ import { lightBehind, TONE_MAPPING } from './tone.js'
  *   drawn - mipmapped, for glass to bend; taken when the frame has glass
  * @property {WebGLTexture | null} glassSelf the one-sided glass being drawn: its own nearest depth, so
  *   only its nearest surface draws - a vase's foot not over its bulb, whatever order they are in
- * @property {Map<Material, Map<string, import('./selection.js').DrawMemo>>} memo each material's features, hooks and programs
- *   for this frame, by kind of drawable - worked out by its first draw, read by the rest
- * @property {Record<string, Map<unknown, number>> | undefined} masks the opaque materials' features (featureMask), by
- *   kind, as collect found them for its sort - so the first draw of each doesn't find them again
+ * @property {number} serial this drawing's number: a material's memo (selection.js) is kept from frame to frame, and
+ *   checked - and given this drawing's programs - by its first draw of each
+ * @property {number} stamp the frame's number: its materials' features (frameMask) as collect found them for its
+ *   sort, so the first draw of each doesn't find them again
  * @property {Map<string, Map<number, import('./selection.js').Chosen>>} programs
  *   the programs found this frame, by a material's features (their key), then the draw's signature -
  *   shared by materials alike, so a thousand materials of one kind work out their program once
@@ -678,7 +678,7 @@ export class WebGLRenderer {
       wait, linear: (linear && float) || !!target?.srgb, width, height,
       environment: passes && typeof env === 'object' ? passes.environment(env) : null, shadows: [], occlusion: null, ...this.#lightsOf(frame),
       fogLight: frame.fog ? lightBehind(frame.fog.color, TONE_MAPPING[this.toneMapping], this.exposure) : null,
-      behind: null, glassSelf: null, memo: new Map(), programs: new Map(), masks: frame.masks,
+      behind: null, glassSelf: null, programs: new Map(), serial: nextStamp(), stamp: frame.stamp ?? nextStamp(),
     }
     if (passes && typeof env === 'object' && env.image && !state.environment) {
       warnOnce(env, env.isHDR ? "this device can't render to float textures, which HDR environments need - lighting without it"
