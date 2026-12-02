@@ -193,6 +193,7 @@ const SPRITE_STRIDE = 10
 export class Resources {
   /** @type {WebGL2RenderingContext} */ gl
   // one cache per way of drawing, since one geometry can be drawn as triangles, points and lines
+  /** How many times the context has been lost and everything forgotten (reset). */ #lost = 0
   /** @type {WeakMap<object, MeshBuffers>} */ #triangles = new WeakMap()
   /** @type {WeakMap<object, MeshBuffers>} */ #points = new WeakMap()
   /** @type {WeakMap<object, MeshBuffers>} */ #lines = new WeakMap()
@@ -786,6 +787,7 @@ export class Resources {
 
   /** Forget everything - after a lost context, when every GL object is already gone. */
   reset() {
+    this.#lost++
     this.#triangles = new WeakMap()
     this.#points = new WeakMap()
     this.#lines = new WeakMap()
@@ -806,7 +808,10 @@ export class Resources {
   /** @param {Geometry} geometry @param {object} key @param {WeakMap<object, MeshBuffers>} cache */
   #watch(geometry, key, cache) {
     this.counts.geometries++
+    const made = this.#lost
     geometry.onDispose(() => {
+      // made on a context lost since: its objects went with it, its cache and count with reset()
+      if (made !== this.#lost) return
       const entry = cache.get(key)
       // gone, or the node has another geometry now
       if (!entry || entry.geometry !== geometry) return

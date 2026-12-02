@@ -84,6 +84,9 @@ export class GLContext {
   /** Shared by several renderers, each copying its picture out. */
   isShared
   #watchingCompiles = false
+  // the extension that loses the context on purpose and asks for it back - kept from the start, as a
+  // lost context gives out no extensions
+  /** @type {WEBGL_lose_context | null} */ #lose
   // each module's loader - this context's own: a loader hands its code over once, and every context
   // makes a module of its own from the code
   #loaders = Object.fromEntries(Object.entries(MODULES).map(([name, m]) => [name, lazy(m.feature, /** @type {() => Promise<any>} */ (m.code))]))
@@ -106,6 +109,7 @@ export class GLContext {
     const gl = canvas.getContext('webgl2', { antialias, alpha: true, premultipliedAlpha: true, stencil: true, powerPreference: 'high-performance' })
     if (!gl) fail('WebGLRenderer', 'WebGL 2 is not available in this browser or on this device')
     this.gl = /** @type {WebGL2RenderingContext} */ (gl)
+    this.#lose = before?.lose ?? gl.getExtension('WEBGL_lose_context')
     this.programs = new Programs(this.gl)
     this.resources = new Resources(this.gl)
     this.targets = new TargetPool(this.gl)
@@ -124,20 +128,30 @@ export class GLContext {
       for (const module of this.#loaded()) module.reset()
       for (const user of this.users) user.onReady?.()
     }
+    // Back to a page kept in the browser's back/forward cache: its contexts stayed live while it was
+    // away, so the pages after it may have gone past the browser's limit (about 16) and had the
+    // oldest - this page's - taken. A context taken that way is never given back unless asked for.
+    // Asked a task later: the loss itself is told (webglcontextlost) just after pageshow, and a
+    // context can't be restored before its loss has been told and its default prevented
+    const shown = (/** @type {PageTransitionEvent} */ e) => {
+      if (e.persisted) setTimeout(() => { if (gl.isContextLost()) this.#lose?.restoreContext() })
+    }
     canvas.addEventListener('webglcontextlost', lost)
     canvas.addEventListener('webglcontextrestored', restored)
+    globalThis.addEventListener?.('pageshow', /** @type {EventListener} */ (shown))
     // GLSL a material waited for has loaded (parts.js): every renderer draws it now
     const stopHearing = onParts(() => this.#ready())
     this.#removeListeners = () => {
       canvas.removeEventListener('webglcontextlost', lost)
       canvas.removeEventListener('webglcontextrestored', restored)
+      globalThis.removeEventListener?.('pageshow', /** @type {EventListener} */ (shown))
       stopHearing()
     }
     // a canvas let go of long enough ago that its context was lost asks for it back: drawing waits
     // until the browser restores it, then goes ahead as after any lost context
     if (before && gl.isContextLost()) {
       this.lost = true
-      before.lose?.restoreContext()
+      this.#lose?.restoreContext()
     }
   }
 
@@ -288,7 +302,7 @@ export class GLContext {
     this.targets.dispose()
     for (const module of this.#loaded()) module.reset()
     this.#removeListeners()
-    const lose = this.gl.getExtension('WEBGL_lose_context')
+    const lose = this.#lose
     if (this === shared) {
       lose?.loseContext()
       shared = null
@@ -301,6 +315,6 @@ export class GLContext {
 /**
  * Canvases whose last renderer let go of them, with the timer that will lose the context and the
  * extension that does it (kept, as a lost context gives out no extensions to restore it with).
- * @type {WeakMap<object, { lose: any, timer: ReturnType<typeof setTimeout> }>}
+ * @type {WeakMap<object, { lose: WEBGL_lose_context | null, timer: ReturnType<typeof setTimeout> }>}
  */
 const released = new WeakMap()

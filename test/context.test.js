@@ -102,6 +102,68 @@ describe('GPU resources', () => {
     expect([lost.restores, gl.isContextLost()]).toEqual([1, false])
   })
 
+  it('asks for its context back when its page comes back from the back/forward cache with it lost', () => {
+    vi.useFakeTimers()
+    /** @type {Record<string, (e: any) => void>} */
+    const page = {}, on = {}
+    vi.stubGlobal('addEventListener', (/** @type {string} */ type, /** @type {any} */ fn) => { page[type] = fn })
+    vi.stubGlobal('removeEventListener', (/** @type {string} */ type, /** @type {any} */ fn) => { if (page[type] === fn) delete page[type] })
+    try {
+      const { gl, lost } = fakeGL()
+      const canvas = { ...fakeCanvas(gl), addEventListener: (/** @type {string} */ type, /** @type {any} */ fn) => { on[type] = fn } }
+      const renderer = new WebGLRenderer({ canvas })
+      renderer.setSize(10, 10)
+      const scene = new Scene()
+      scene.add(new Mesh({ geometry: box(1) }))
+      renderer.render(scene, camera())
+      // back with its context as it was: nothing to ask for
+      page.pageshow({ persisted: true })
+      vi.runAllTimers()
+      expect(lost.restores).toBe(0)
+      // taken by the browser while the page was away: told just after the page is shown, and asked
+      // for back once it has been
+      lost.now = true
+      page.pageshow({ persisted: true })
+      on.webglcontextlost({ preventDefault() {} })
+      expect(lost.restores).toBe(0)
+      vi.runAllTimers()
+      expect(lost.restores).toBe(1)
+      // a page loaded afresh has contexts of its own making
+      lost.now = true
+      page.pageshow({ persisted: false })
+      vi.runAllTimers()
+      expect(lost.restores).toBe(1)
+      renderer.dispose(scene)
+      expect(page.pageshow).toBeUndefined()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('frees nothing of a lost context when a geometry drawn before the loss is disposed', () => {
+    /** @type {Record<string, (e: any) => void>} */
+    const on = {}
+    const { gl } = fakeGL()
+    const canvas = { ...fakeCanvas(gl), addEventListener: (/** @type {string} */ type, /** @type {any} */ fn) => { on[type] = fn } }
+    const renderer = new WebGLRenderer({ canvas })
+    renderer.setSize(10, 10)
+    const scene = new Scene()
+    const geometry = box(1)
+    scene.add(new Mesh({ geometry }))
+    renderer.render(scene, camera())
+    on.webglcontextlost({ preventDefault() {} })
+    on.webglcontextrestored({})
+    renderer.render(scene, camera())
+    expect(renderer.info.geometries).toBe(1)
+    const deleted = vi.spyOn(gl, 'deleteVertexArray')
+    geometry.dispose()
+    // its vertex array on the restored context, and not the one that went with the lost one
+    expect(deleted).toHaveBeenCalledTimes(1)
+    // and counted once: info is as of the last frame
+    renderer.render(new Scene(), camera())
+    expect(renderer.info.geometries).toBe(0)
+  })
+
   it('views sharing a context free only what no other view draws, and the last one frees the rest', () => {
     const { gl, lost, count } = fakeGL()
     // the shared context makes its own canvas
