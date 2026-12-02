@@ -1,5 +1,6 @@
 import { describe, didYouMean, fail } from '../validate.js'
 import { CSS_COLORS } from './cssColors.js'
+import { plainResults } from './plain.js'
 
 /** @import { ColorInput } from '../types.js' */
 
@@ -26,8 +27,6 @@ const PARSED_MAX = 1024
  * ready for lighting maths. `toJSON()` gives sRGB '#rrggbb' back.
  */
 export class Color extends Float32Array {
-  static get [Symbol.species]() { return Float32Array }
-
   /** @param {ColorInput} [input] defaults to white */
   constructor(input = 0xffffff) {
     super(3)
@@ -216,3 +215,6 @@ export class Color extends Float32Array {
     }
   }
 }
+
+// slice(), subarray(), map() and filter() answer with plain Float32Arrays (plain.js says why this way)
+plainResults(Color)

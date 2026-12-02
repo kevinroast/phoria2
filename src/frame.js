@@ -773,6 +773,9 @@ function capOf(clip, items) {
 /** @type {WeakMap<object, number>} */
 const ids = new WeakMap()
 let nextId = 1
+// each instance label's key, kept by node then set: the same string every frame, not one made again
+/** @type {WeakMap<object, string[][]>} */
+const LABEL_KEYS = new WeakMap()
 
 /**
  * Labels for every instance or point that has text, from the node's `labels` option.
@@ -804,6 +807,10 @@ function instanceLabelSet(node, labels, layer, viewProjection, view, yScale, out
   }
   const data = Array.isArray(node.data) ? node.data : null
   const byRow = typeof labels.priority === 'function'
+  let sets = LABEL_KEYS.get(node)
+  if (!sets) LABEL_KEYS.set(node, sets = [])
+  const keys = sets[layer] ??= []
+  const m4 = viewProjection
   for (let i = 0; i < n; i++) {
     // an instance scaled to nothing is hidden, and so is its label
     if (instanced && hiddenInstance(node.instanceMatrices, i)) continue
@@ -820,12 +827,22 @@ function instanceLabelSet(node, labels, layer, viewProjection, view, yScale, out
       const p = node.geometry.positions
       x = p[i * 3]; y = p[i * 3 + 1]; z = p[i * 3 + 2]
     }
-    const position = new Vec3(
-      w[0] * x + w[4] * y + w[8] * z + w[12],
-      w[1] * x + w[5] * y + w[9] * z + w[13],
-      w[2] * x + w[6] * y + w[10] * z + w[14])
+    const wx = w[0] * x + w[4] * y + w[8] * z + w[12], wy = w[1] * x + w[5] * y + w[9] * z + w[13], wz = w[2] * x + w[6] * y + w[10] * z + w[14]
+    const position = new Vec3(wx, wy, wz)
     const style = byRow ? { ...labels, priority: labels.priority(row, i) } : labels
-    out.push({ key: layer ? `${id}:${i}:${layer}` : `${id}:${i}`, node, index: i, text: String(text), style, position, ...project(position, viewProjection, view, yScale) })
+    // where it is on screen, as project() works it out - here in plain numbers: a label an instance,
+    // every frame
+    const cw = m4[3] * wx + m4[7] * wy + m4[11] * wz + m4[15]
+    const nx = (m4[0] * wx + m4[4] * wy + m4[8] * wz + m4[12]) / cw, ny = (m4[1] * wx + m4[5] * wy + m4[9] * wz + m4[13]) / cw
+    const nz = (m4[2] * wx + m4[6] * wy + m4[10] * wz + m4[14]) / cw
+    const key = keys[i] ??= layer ? `${id}:${i}:${layer}` : `${id}:${i}`
+    out.push({
+      key, node, index: i, text: typeof text === 'string' ? text : String(text), style, position,
+      ndc: /** @type {[number, number]} */ ([nx, ny]),
+      depth: -(view[2] * wx + view[6] * wy + view[10] * wz + view[14]),
+      visible: cw > 0 && Math.abs(nx) <= 1 && Math.abs(ny) <= 1 && Math.abs(nz) <= 1,
+      scale: cw > 0 ? yScale / cw : 0,
+    })
   }
 }
 

@@ -655,9 +655,28 @@ export function formatValue(c, v) {
   if (v === null || v === undefined) return ''
   const f = c.format
   if (typeof f === 'function') return String(f(v))
-  if (v instanceof Date) return f ? new Intl.DateTimeFormat(undefined, f).format(v) : DATE.format(v)
-  if (typeof v === 'number') return f ? new Intl.NumberFormat(undefined, f).format(v) : (Math.abs(v) >= 1e4 ? COMPACT : NUMBER).format(v)
+  if (v instanceof Date) return f ? formatter(DATE_FORMATS, f, Intl.DateTimeFormat).format(v) : DATE.format(v)
+  if (typeof v === 'number') return f ? formatter(NUMBER_FORMATS, f, Intl.NumberFormat).format(v) : (Math.abs(v) >= 1e4 ? COMPACT : NUMBER).format(v)
   return String(v)
+}
+
+// A channel's Intl formatter, made once for its format options and kept: making one costs far more
+// than using it, and a chart formats a value a label, a tick and a tooltip row.
+/** @type {WeakMap<object, Intl.DateTimeFormat>} */
+const DATE_FORMATS = new WeakMap()
+/** @type {WeakMap<object, Intl.NumberFormat>} */
+const NUMBER_FORMATS = new WeakMap()
+
+/**
+ * @template T @param {WeakMap<object, T>} kept @param {object} options the channel's format - the
+ * object itself is the key, so one changed in place keeps the formatter it had
+ * @param {new (locale: undefined, options: any) => T} Format
+ * @returns {T}
+ */
+function formatter(kept, options, Format) {
+  let f = kept.get(options)
+  if (!f) kept.set(options, f = new Format(undefined, options))
+  return f
 }
 
 /**

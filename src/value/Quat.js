@@ -1,5 +1,6 @@
 import * as quat from '../math/quat.js'
 import { describe, fail } from '../validate.js'
+import { plainResults } from './plain.js'
 
 /** @import { QuatInput } from '../types.js' */
 
@@ -10,8 +11,6 @@ import { describe, fail } from '../validate.js'
  * afterwards when doing that.
  */
 export class Quat extends Float32Array {
-  static get [Symbol.species]() { return Float32Array }
-
   /** @internal Called after any change made through the methods below. @type {(() => void) | null} */
   onChange = null
 
@@ -141,3 +140,6 @@ export class Quat extends Float32Array {
     return this.toArray()
   }
 }
+
+// slice(), subarray(), map() and filter() answer with plain Float32Arrays (plain.js says why this way)
+plainResults(Quat)

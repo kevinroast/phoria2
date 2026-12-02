@@ -77,7 +77,18 @@ export function labelsOf(ctx, place) {
   if (!c) return null
   const p = c.priority
   const priority = typeof p === 'function' ? p : typeof p === 'string' ? (row) => Number(row[p]) || 0 : (p ?? 0)
-  return { text: (row) => (row ? ctx.format(c, c.get(row)) : null), place, className: valueClass(ctx), priority, occlude: true, overlap: ctx.overlap }
+  // a row's text is worked out once and kept while these labels are the mark's: the frame asks for
+  // every label's text every time it is drawn, and a formatted number isn't cheap to make
+  /** @type {WeakMap<object, string>} */
+  const texts = new WeakMap()
+  const text = (/** @type {any} */ row) => {
+    if (!row) return null
+    if (typeof row !== 'object') return ctx.format(c, c.get(row))
+    let t = texts.get(row)
+    if (t === undefined) texts.set(row, t = ctx.format(c, c.get(row)))
+    return t
+  }
+  return { text, place, className: valueClass(ctx), priority, occlude: true, overlap: ctx.overlap }
 }
 
 /** A position along a scale; bands give their centre. @param {Scale | undefined} s @param {Channel | undefined} c @param {any} row */

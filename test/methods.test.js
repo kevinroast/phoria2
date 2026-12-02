@@ -256,6 +256,27 @@ describe('chart values', () => {
     expect([formatValue(/** @type {any} */ ({}), null), formatValue(/** @type {any} */ ({}), 'North')]).toEqual(['', 'North'])
   })
 
+  it('makes a channel\'s Intl formatter once, however many values it formats', () => {
+    const made = { numbers: 0, dates: 0 }
+    const NumberFormat = Intl.NumberFormat, DateTimeFormat = Intl.DateTimeFormat
+    // counted: a formatter is costly to make, and a chart formats a value a label, every frame
+    Intl.NumberFormat = /** @type {any} */ (function (/** @type {any} */ locale, /** @type {any} */ options) { made.numbers++; return new NumberFormat(locale, options) })
+    Intl.DateTimeFormat = /** @type {any} */ (function (/** @type {any} */ locale, /** @type {any} */ options) { made.dates++; return new DateTimeFormat(locale, options) })
+    try {
+      const money = /** @type {any} */ ({ format: { style: 'currency', currency: 'GBP' } }), month = /** @type {any} */ ({ format: { month: 'long' } })
+      const texts = [1, 2.5, 300].map((v) => formatValue(money, v))
+      expect(texts).toEqual([1, 2.5, 300].map((v) => new NumberFormat(undefined, money.format).format(v)))
+      for (let i = 0; i < 5; i++) formatValue(month, new Date(2026, i, 1))
+      expect(made).toEqual({ numbers: 1, dates: 1 })
+      // another channel's format is another formatter, though it says the same
+      formatValue(/** @type {any} */ ({ format: { style: 'currency', currency: 'GBP' } }), 4)
+      expect(made.numbers).toBe(2)
+    } finally {
+      Intl.NumberFormat = NumberFormat
+      Intl.DateTimeFormat = DateTimeFormat
+    }
+  })
+
   it('reads dates from Date objects, timestamps and ISO strings, and says what to use otherwise', () => {
     const iso = toDate('2026-10-25')
     expect(iso.toISOString().slice(0, 10)).toBe('2026-10-25')

@@ -99,6 +99,28 @@ describe('chart specs', () => {
 })
 
 describe('charts', () => {
+  it('work out a value label\'s text once, not at every frame - and again after an update', () => {
+    const scene = new Scene()
+    let asked = 0
+    const format = (/** @type {number} */ v) => { asked++; return `£${v}` }
+    const bars = scene.add(chart({ mark: 'bar', data: rows, x: 'month', z: 'region', y: 'sales', label: { field: 'sales', format } }))
+    run(scene, 1)
+    const texts = () => collect(scene, camera()).labels.filter((l) => l.index !== null).map((l) => l.text)
+    const first = texts()
+    expect(first).toEqual(rows.map((r) => `£${r.sales}`))
+    asked = 0
+    // every frame asks for every label's text; the format isn't asked again
+    for (let i = 0; i < 5; i++) expect(texts()).toEqual(first)
+    expect(asked).toBe(0)
+    // the same key in each frame, too: the label keeps its element
+    const keys = () => collect(scene, camera()).labels.filter((l) => l.index !== null).map((l) => l.key)
+    expect(keys()).toEqual(keys())
+    // new data: new texts
+    bars.update({ data: rows.map((r) => ({ ...r, sales: r.sales + 1 })) })
+    run(scene, 1)
+    expect(texts()).toEqual(rows.map((r) => `£${r.sales + 1}`))
+  })
+
   it('build every mark as ordinary nodes, with axes and labels', () => {
     const scene = new Scene()
     const bars = scene.add(chart({ mark: 'bar', data: rows, x: 'month', z: 'region', y: 'sales', color: 'region', label: 'sales' }))

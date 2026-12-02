@@ -67,20 +67,36 @@ export class Ray {
    * @returns {{ t: number, u: number, v: number } | null}
    */
   intersectTriangle(a, b, c, cullBack) {
+    const hit = { t: 0, u: 0, v: 0 }
+    return this.hitTriangle(a, b, c, cullBack, hit) ? hit : null
+  }
+
+  /**
+   * @internal intersectTriangle, the answer written into `out` - nothing made, for a test run on
+   * thousands of triangles a frame.
+   * @param {ArrayLike<number>} a @param {ArrayLike<number>} b @param {ArrayLike<number>} c
+   * @param {boolean} cullBack @param {{ t: number, u: number, v: number }} out
+   * @returns {boolean} whether it hit
+   */
+  hitTriangle(a, b, c, cullBack, out) {
     edge1.set(b[0] - a[0], b[1] - a[1], b[2] - a[2])
     edge2.set(c[0] - a[0], c[1] - a[1], c[2] - a[2])
     pvec.copy(this.direction).cross(edge2)
     const det = edge1.dot(pvec)
-    if (cullBack ? det < 1e-10 : Math.abs(det) < 1e-10) return null
+    if (cullBack ? det < 1e-10 : Math.abs(det) < 1e-10) return false
     const inv = 1 / det
     tvec.set(this.origin[0] - a[0], this.origin[1] - a[1], this.origin[2] - a[2])
     const u = tvec.dot(pvec) * inv
-    if (u < 0 || u > 1) return null
+    if (u < 0 || u > 1) return false
     qvec.copy(tvec).cross(edge1)
     const v = this.direction.dot(qvec) * inv
-    if (v < 0 || u + v > 1) return null
+    if (v < 0 || u + v > 1) return false
     const t = edge2.dot(qvec) * inv
-    return t >= 0 ? { t, u, v } : null
+    if (!(t >= 0)) return false
+    out.t = t
+    out.u = u
+    out.v = v
+    return true
   }
 
   /** Squared distance from the ray to a point, and how far along the ray the closest approach is. @param {ArrayLike<number>} p @returns {{ distanceSq: number, t: number }} */

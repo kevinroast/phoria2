@@ -19,7 +19,13 @@ import { zoomedOut } from './frame.js'
  * @property {number} zoomedOut hidden because the view isn't zoomed in to their minScale
  */
 
-/** @typedef {{ el: HTMLDivElement, text: string, content: Element | null, className: string, width: number, height: number, showing: boolean, leader: SVGGElement | null, color: string, rule: number, label: FrameLabel | null, interactive: boolean }} Entry */
+/**
+ * A label's element and what is known of it. `drawn` is what its style was last given - display,
+ * opacity, place, z-index, column width and alignment - so a frame writes only what changed: a
+ * thousand labels standing still write nothing, and moving ones just their place.
+ * @typedef {{ el: HTMLDivElement, text: string, content: Element | null, className: string, width: number, height: number, showing: boolean, leader: SVGGElement | null, color: string, rule: number, label: FrameLabel | null, interactive: boolean,
+ *   drawn: { display: string, opacity: string, left: number, top: number, z: number, minWidth: string, textAlign: string } }} Entry
+ */
 
 /**
  * What the layer asks of its view: whether a label answers the pointer, and what to do when it does.
@@ -58,6 +64,11 @@ function followAll() {
 
 function soon() {
   if (!pending) pending = requestAnimationFrame(followAll)
+}
+
+/** Show a label's element or hide it ('' or 'none'), if it isn't so already. @param {Entry} entry @param {string} display */
+function show(entry, display) {
+  if (entry.drawn.display !== display) entry.el.style.display = entry.drawn.display = display
 }
 
 /** Did a change happen outside the label layers? Theirs - labels moving each frame - move nothing else. @param {MutationRecord[]} records */
@@ -180,11 +191,11 @@ export class LabelLayer {
       this.#elements.delete(key)
     }
     // 2. measure new or changed labels (one layout pass for all of them)
-    for (const { entry } of active) if (entry.width < 0) entry.el.style.display = ''
+    for (const { entry } of active) if (entry.width < 0) show(entry, '')
     for (const { entry } of active) {
       if (entry.width >= 0) continue
       // its own width, not the column's it was given
-      entry.el.style.minWidth = ''
+      if (entry.drawn.minWidth !== '') entry.el.style.minWidth = entry.drawn.minWidth = ''
       entry.width = entry.el.offsetWidth
       entry.height = entry.el.offsetHeight
     }
@@ -227,20 +238,34 @@ export class LabelLayer {
       if (state === 'dim') stats.dimmed++
       else stats.shown++
       this.shown.push(entry.el)
-      const el = entry.el, box = boxes[i]
-      el.style.display = ''
-      el.style.opacity = state === 'dim' ? DIM_OPACITY : ''
+      // each style written only when it isn't what the element has already (entry.drawn)
+      const el = entry.el, box = boxes[i], drawn = entry.drawn
+      show(entry, '')
+      const opacity = state === 'dim' ? DIM_OPACITY : ''
+      if (drawn.opacity !== opacity) el.style.opacity = drawn.opacity = opacity
       // whole pixels keep text crisp - and the box is rounded too, so a leader meets the label where it is drawn
       box.left = Math.round(box.left)
       box.top = Math.round(box.top)
-      el.style.transform = `translate(${box.left}px, ${box.top}px)`
+      if (drawn.left !== box.left || drawn.top !== box.top) {
+        drawn.left = box.left
+        drawn.top = box.top
+        el.style.transform = `translate(${box.left}px, ${box.top}px)`
+      }
       // a column's labels share its width; the right column's text keeps to the edge
       const edge = label.style.edge
       const minWidth = edge && entry.width !== box.width ? `${box.width}px` : '', textAlign = edge === 'right' ? 'right' : ''
-      if (el.style.minWidth !== minWidth || el.style.textAlign !== textAlign) Object.assign(el.style, { minWidth, textAlign, boxSizing: minWidth ? 'border-box' : '' })
+      if (drawn.minWidth !== minWidth || drawn.textAlign !== textAlign) {
+        drawn.minWidth = minWidth
+        drawn.textAlign = textAlign
+        Object.assign(el.style, { minWidth, textAlign, boxSizing: minWidth ? 'border-box' : '' })
+      }
       // nearer labels stack above further ones, and every dimmed label sits under every shown one
       const near = Math.max(0, Math.round(100000 - label.depth * 100))
-      el.style.zIndex = String(state === 'dim' ? Math.min(near, 99999) : 100000 + near)
+      const z = state === 'dim' ? Math.min(near, 99999) : 100000 + near
+      if (drawn.z !== z) {
+        drawn.z = z
+        el.style.zIndex = String(z)
+      }
       if (label.style.leader) this.#leader(entry, box, state === 'dim' ? +DIM_OPACITY : 1)
       else if (entry.leader) {
         entry.leader.remove()
@@ -249,7 +274,8 @@ export class LabelLayer {
     })
     for (const entry of hidden) {
       this.#leave(entry)
-      entry.el.style.display = 'none'
+      if (entry.drawn.display === 'none') continue
+      show(entry, 'none')
       if (entry.leader) entry.leader.style.display = 'none'
     }
     return stats
@@ -358,7 +384,8 @@ export class LabelLayer {
       // opacity eases, so dimming and brightening don't flash
       Object.assign(el.style, { position: 'absolute', left: '0', top: '0', willChange: 'transform', transition: 'opacity 0.15s' })
       root.append(el)
-      entry = { el, text: '', content: null, className: '', width: -1, height: -1, showing: false, leader: null, color: '', rule: 0, label: null, interactive: false }
+      entry = { el, text: '', content: null, className: '', width: -1, height: -1, showing: false, leader: null, color: '', rule: 0, label: null, interactive: false,
+        drawn: { display: '', opacity: '', left: NaN, top: NaN, z: -1, minWidth: '', textAlign: '' } }
       this.#elements.set(label.key, entry)
       this.#byElement.set(el, entry)
     }

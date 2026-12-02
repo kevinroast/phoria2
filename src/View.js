@@ -1539,21 +1539,31 @@ export class View {
   /** @param {FrameDescription} frame */
   #occlude(frame) {
     const labels = /** @type {(import('./frame.js').FrameLabel & { occluded?: boolean })[]} */ (frame.labels)
-    // a label waiting to be zoomed in to won't show either way, so it needs no ray
     const halfHeight = this.height / 2
-    const testing = labels.filter((l) => l.style.occlude && l.visible && !zoomedOut(l, halfHeight))
-    if (!testing.length) return
-    // what this frame drew hides what is behind it - the same surfaces the picture shows, each placed
-    // once for all the rays, which ask only whether anything is nearer than their label
-    const solids = Raycaster.solids([...frame.opaque, ...frame.transparent])
-    const raycaster = new Raycaster()
-    for (const label of testing) {
-      raycaster.setFromCamera(label.ndc, this.camera)
+    let raycaster = null, solids = null, asked = 0
+    for (let i = 0; i < labels.length; i++) {
+      const label = labels[i]
+      // a label waiting to be zoomed in to won't show either way, so it needs no ray
+      if (!label.style.occlude || !label.visible || zoomedOut(label, halfHeight)) continue
+      if (!raycaster || !solids) {
+        // the first label to ask: the camera read once for every ray, and what this frame drew - the
+        // same surfaces the picture shows - placed once for them all. A ray asks only whether anything
+        // is nearer than its label
+        raycaster = (this.#occluder ??= new Raycaster()).from(this.camera)
+        solids = Raycaster.solids(frame.opaque, frame.transparent)
+      }
+      // more than a few labels: the solids sorted across the screen, so each ray tests only what
+      // could be where it goes
+      if (++asked === SORT_FOR_LABELS) raycaster.sortForScreen(solids)
+      raycaster.through(label.ndc)
       const distance = label.position.distanceTo(raycaster.ray.origin)
       // only solid surfaces hide labels, and not the instance or point being labelled
-      label.occluded = raycaster.blocked(solids, distance * 0.995, label.node, label.index)
+      label.occluded = raycaster.blocked(solids, distance * 0.995, label.node, label.index, label.ndc)
     }
   }
+
+  /** The raycaster label occlusion aims, kept from frame to frame. @type {Raycaster | null} */
+  #occluder = null
 
   #listen() {
     const canvas = this.canvas
@@ -1800,6 +1810,10 @@ function setPlace(cam, place) {
   setTarget(cam, place.target)
   if (place.height !== undefined) cam.height = place.height
 }
+
+// How many labels asking whether they are hidden make it worth sorting the frame's solids across the
+// screen first (Raycaster.sortForScreen): a pass over every solid, repaid by each ray after it
+const SORT_FOR_LABELS = 8
 
 /**
  * A frame's label stats while the labels' code is still loading: none shown yet.

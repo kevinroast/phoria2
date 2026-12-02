@@ -1,5 +1,6 @@
 import * as vec3 from '../math/vec3.js'
 import { checkNumber, describe, fail } from '../validate.js'
+import { plainResults } from './plain.js'
 
 /** @import { Vec3Input } from '../types.js' */
 
@@ -8,9 +9,6 @@ import { checkNumber, describe, fail } from '../validate.js'
  * the vec3/mat4 functions and three.js-style code (`position.set(1, 2, 3)`, `position.x += 1`).
  */
 export class Vec3 extends Float32Array {
-  // slice(), map() etc. return plain Float32Arrays rather than calling this constructor
-  static get [Symbol.species]() { return Float32Array }
-
   /** @param {number} [x] @param {number} [y] @param {number} [z] */
   constructor(x = 0, y = 0, z = 0) {
     super(3)
@@ -182,3 +180,6 @@ export function across(d) {
 function toArray(v) {
   return Array.isArray(v) || ArrayBuffer.isView(v) ? /** @type {Float32Array | number[]} */ (v) : Vec3.fromInput(v)
 }
+
+// slice(), subarray(), map() and filter() answer with plain Float32Arrays (plain.js says why this way)
+plainResults(Vec3)

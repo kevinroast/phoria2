@@ -1,10 +1,9 @@
 import * as mat4 from '../math/mat4.js'
 import { Vec3 } from './Vec3.js'
+import { plainResults } from './plain.js'
 
 /** A 4x4 matrix: a column-major Float32Array(16), identity by default, with a few chainable methods. */
 export class Mat4 extends Float32Array {
-  static get [Symbol.species]() { return Float32Array }
-
   constructor() {
     super(16)
     this[0] = this[5] = this[10] = this[15] = 1
@@ -65,3 +64,6 @@ export class Mat4 extends Float32Array {
     return Array.from(this)
   }
 }
+
+// slice(), subarray(), map() and filter() answer with plain Float32Arrays (plain.js says why this way)
+plainResults(Mat4)

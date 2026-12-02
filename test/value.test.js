@@ -13,6 +13,36 @@ const close = (a, b, digits = 5) => {
   for (let i = 0; i < b.length; i++) expect(a[i]).toBeCloseTo(b[i], digits)
 }
 
+describe('the value classes as typed arrays', () => {
+  it('slice, subarray, map and filter answer with plain Float32Arrays, never a value built from a length', () => {
+    const values = { Vec3: new Vec3(1, 2, 3), Quat: new Quat(), Mat4: new Mat4(), Color: new Color([0.25, 0.5, 1]) }
+    for (const [name, v] of Object.entries(values)) {
+      const numbers = Array.from(v), Class = v.constructor
+      const plain = (/** @type {any} */ x) => Object.getPrototypeOf(x) === Float32Array.prototype
+      // the whole of it, and a part
+      expect([name, plain(v.slice()), Array.from(v.slice())]).toEqual([name, true, numbers])
+      expect([name, plain(v.slice(1, 3)), Array.from(v.slice(1, 3))]).toEqual([name, true, numbers.slice(1, 3)])
+      // each number through a function, and those a test keeps - shorter than the value
+      expect([name, plain(v.map((x) => x * 2)), Array.from(v.map((x) => x * 2))]).toEqual([name, true, numbers.map((x) => x * 2)])
+      const kept = v.filter((_, i) => i !== 1)
+      expect([name, plain(kept), Array.from(kept)]).toEqual([name, true, numbers.filter((_, i) => i !== 1)])
+      // a view of some of the same numbers: writing one writes the value's
+      const part = v.subarray(1, 3)
+      expect([name, plain(part), part.length, part.buffer === v.buffer]).toEqual([name, true, 2, true])
+      const was = v[1]
+      part[0] = 0.125
+      expect(v[1]).toBe(0.125)
+      v[1] = was
+      // and the value itself is still one of its class, of its own length
+      expect([name, v instanceof Class, v instanceof Float32Array, v.length]).toEqual([name, true, true, numbers.length])
+    }
+  })
+
+  it("don't declare a species: that made every new one several times slower to make", () => {
+    for (const Class of [Vec3, Quat, Mat4, Color]) expect(Object.hasOwn(Class, Symbol.species)).toBe(false)
+  })
+})
+
 describe('Vec3', () => {
   it('works three.js style and as a typed array', () => {
     const v = new Vec3()
