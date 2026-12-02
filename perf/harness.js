@@ -47,6 +47,53 @@ export async function frames(fn, contexts, n = 30) {
   return median(times)
 }
 
+/**
+ * What a frame leaves for the garbage collector: the median growth of the JS heap over fn(), in KB -
+ * frames a collection ran in (the heap shrank) left out. Garbage is what makes frames uneven: a
+ * collection is a pause, and the more a frame makes the more often they come. Null where the
+ * browser doesn't report its heap exactly - Chrome does with --enable-precise-memory-info, which
+ * perf/run.mjs passes; a page opened by hand reads it rounded, so the rows stay empty there.
+ * @param {() => void} fn a frame's work @param {number} [n]
+ * @returns {Promise<number | null>}
+ */
+export async function garbage(fn, n = 90) {
+  if (!preciseHeap()) return null
+  for (let i = 0; i < 5; i++) fn()
+  // reading the heap's size makes a little garbage itself: taken off
+  const reading = heapGrowth(() => {}, 30)
+  const grown = heapGrowth(fn, n)
+  await nextFrame()
+  return grown === null ? null : Math.max(0, grown - (reading ?? 0)) / 1024
+}
+
+// performance.memory is a snapshot, made anew at each read
+const heapNow = () => /** @type {any} */ (performance).memory.usedJSHeapSize
+
+/** The median growth of the heap over fn(), in bytes; null if a collection ran every time. @param {() => void} fn @param {number} n */
+function heapGrowth(fn, n) {
+  const grown = []
+  for (let i = 0; i < n; i++) {
+    const before = heapNow()
+    fn()
+    const after = heapNow()
+    if (after >= before) grown.push(after - before)
+  }
+  return grown.length ? median(grown) : null
+}
+
+/** @type {boolean | undefined} */
+let precise
+/** Does the heap's size read exactly? Rounded, a small allocation doesn't move it. */
+function preciseHeap() {
+  if (precise !== undefined) return precise
+  if (!(/** @type {any} */ (performance).memory)) return (precise = false)
+  const before = heapNow()
+  // a few hundred bytes: seen at once when exact, lost in the rounding when not
+  const kept = [new Array(32).fill(0), { a: 1, b: 2 }]
+  precise = heapNow() !== before && kept.length === 2
+  return precise
+}
+
 /** @param {number} w @param {number} h @param {number} [x] @param {number} [y] */
 export function canvas(w = WIDTH, h = HEIGHT, x = 0, y = 0) {
   const c = document.createElement('canvas')

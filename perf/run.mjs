@@ -58,7 +58,8 @@ const url = `${server.resolvedUrls?.local[0]}perf.html?auto${scenes.length ? `&s
 const profile = mkdtempSync(join(tmpdir(), 'phoria2-perf-'))
 const browser = spawn(chrome, [
   '--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check',
-  '--ignore-gpu-blocklist', '--enable-gpu', '--window-size=1000,800', url,
+  // the heap's exact size, for the garbage rows (harness.js garbage())
+  '--ignore-gpu-blocklist', '--enable-gpu', '--enable-precise-memory-info', '--window-size=1000,800', url,
 ], { stdio: 'ignore' })
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))

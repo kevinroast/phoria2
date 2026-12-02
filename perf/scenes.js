@@ -6,6 +6,7 @@
 // with ?pictures, to see they draw the same thing.
 import * as P from 'phoria2'
 import { Emitter } from 'phoria2/particles'
+import { chart } from 'phoria2/charts'
 import * as THREE from 'three'
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js'
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js'
@@ -17,7 +18,7 @@ import { LineSegments2 } from 'three/addons/lines/LineSegments2.js'
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js'
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js'
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js'
-import { HEIGHT, WIDTH, canvas, cloud, complete, disposeThree, frames, median, orbiter, phoriaBare, picture, random, record, stage, sync, threeBare } from './harness.js'
+import { HEIGHT, WIDTH, canvas, cloud, complete, disposeThree, frames, garbage, median, orbiter, phoriaBare, picture, random, record, stage, sync, threeBare } from './harness.js'
 
 const PI = Math.PI
 const HDR = 'hdr/studio_small_09_1k.hdr'
@@ -97,6 +98,9 @@ async function timePhoria(key, build, metrics) {
   /** @type {Record<string, number>} */
   const out = { build: built }
   for (const [name, step] of Object.entries(metrics)) out[name] = await frames(() => { step(view); view.render() }, view.renderer.gl)
+  // and what the first of them leaves for the garbage collector
+  const [first] = Object.values(metrics)
+  if (first) out.garbage = /** @type {number} */ (await garbage(() => { first(view); view.render() }))
   view.dispose()
   c.remove()
   return out
@@ -120,6 +124,8 @@ async function timeThree(key, build, metrics) {
   /** @type {Record<string, number>} */
   const out = { build: built }
   for (const [name, step] of Object.entries(metrics)) out[name] = await frames(() => { step(t); draw() }, t.gl)
+  const [first] = Object.values(metrics)
+  if (first) out.garbage = /** @type {number} */ (await garbage(() => { first(t); draw() }))
   t.dispose?.()
   disposeThree(t)
   return out
@@ -129,6 +135,9 @@ async function timeThree(key, build, metrics) {
 function recordAll(scene, p, t, names) {
   record(scene, 'build + first frame', 'ms', p.build, t.build)
   for (const [key, label] of Object.entries(names)) record(scene, label, 'ms', p[key] ?? null, t[key] ?? null)
+  // the first metric's frame again, as garbage - where the browser reports its heap exactly
+  const [first] = Object.values(names)
+  if (first && (p.garbage ?? t.garbage) != null) record(scene, `garbage a frame (${first.replace(/^frame, ?/, '')})`, 'KB', p.garbage ?? null, t.garbage ?? null)
 }
 
 /** A camera stepping round a circle each frame, for phoria2 and three.js alike. */
@@ -502,6 +511,158 @@ async function labels() {
   record('1k labels', "frame, moving (phoria2's default overlap)", 'ms', dimmed.moving, null)
 }
 
+// 5,000 cubes sharing a shape and a material, each turned a little every frame through the node's own
+// method - as an app's frame callback turns things - against three.js's rotateY
+async function spinning() {
+  const N = 5000, side = Math.ceil(Math.sqrt(N))
+  const at = (i) => [((i % side) - side / 2) * 3, 0, (Math.floor(i / side) - side / 2) * 3]
+  const camera = [0, 120, 160]
+  const p = await timePhoria('spinning', (c) => {
+    const view = phoriaBare(c, { position: camera, target: [0, 0, 0] })
+    phoriaLights(view)
+    const geometry = P.box(2), material = new P.Material({ color: '#6c8cff', roughness: 0.5 })
+    view.cubes = Array.from({ length: N }, (_, i) => view.scene.add(new P.Mesh({ geometry, material, position: at(i) })))
+    return view
+  }, { turning: (view) => { for (const cube of view.cubes) cube.rotateY(0.01) } })
+  const t = await timeThree('spinning', (c) => {
+    const t = threeBare(c, camera)
+    threeLights(t)
+    const geometry = new THREE.BoxGeometry(2, 2, 2), material = new THREE.MeshStandardMaterial({ color: '#6c8cff', roughness: 0.5 })
+    t.cubes = Array.from({ length: N }, (_, i) => {
+      const mesh = new THREE.Mesh(geometry, material)
+      mesh.position.set(...at(i))
+      t.scene.add(mesh)
+      return mesh
+    })
+    return t
+  }, { turning: (t) => { for (const cube of t.cubes) cube.rotateY(0.01) } })
+  recordAll('5k spinning cubes', p, t, { turning: 'frame, every cube turned (rotateY)' })
+}
+
+// 100,000 instances changed through the instancing API, not by writing the arrays: every one placed
+// each frame (setInstance, against three.js's setMatrixAt from an Object3D), then one recoloured a
+// frame - a hover or a selection - where what is sent to the GPU is the cost
+async function instanceApi() {
+  const N = 100_000, side = Math.ceil(Math.sqrt(N))
+  const camera = [0, 260, 420]
+  const x = (i) => ((i % side) - side / 2) * 1.2, z = (i) => (Math.floor(i / side) - side / 2) * 1.2
+  const height = (i, time) => 3 + Math.sin(i * 0.37 + time) * 2
+  let pt = 0, pi = 0
+  const position = [0, 0, 0], scale = [1, 1, 1], place = { position, scale }
+  const p = await timePhoria('instances', (c) => {
+    const view = phoriaBare(c, { position: camera, target: [0, 0, 0] })
+    phoriaLights(view)
+    view.bars = view.scene.add(new P.InstancedMesh({ geometry: P.box(1), count: N, material: { color: '#ffffff', roughness: 0.6 } }))
+    for (let i = 0; i < N; i++) view.bars.setInstance(i, { position: [x(i), 1.5, z(i)], scale: [1, 3, 1], color: '#4477cc' })
+    return view
+  }, {
+    placed: (view) => {
+      pt += 0.05
+      for (let i = 0; i < N; i++) {
+        const h = height(i, pt)
+        position[0] = x(i); position[1] = h / 2; position[2] = z(i)
+        scale[1] = h
+        view.bars.setInstance(i, place)
+      }
+    },
+    recoloured: (view) => view.bars.setColor(pi++ % N, pi & 1 ? '#ff5533' : '#4477cc'),
+  })
+  let tt = 0, ti = 0
+  const dummy = new THREE.Object3D(), hot = new THREE.Color('#ff5533'), cool = new THREE.Color('#4477cc')
+  const t = await timeThree('instances', (c) => {
+    const t = threeBare(c, camera)
+    threeLights(t)
+    t.bars = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.6 }), N)
+    for (let i = 0; i < N; i++) {
+      dummy.position.set(x(i), 1.5, z(i))
+      dummy.scale.set(1, 3, 1)
+      dummy.updateMatrix()
+      t.bars.setMatrixAt(i, dummy.matrix)
+      t.bars.setColorAt(i, cool)
+    }
+    t.scene.add(t.bars)
+    return t
+  }, {
+    placed: (t) => {
+      tt += 0.05
+      for (let i = 0; i < N; i++) {
+        const h = height(i, tt)
+        dummy.position.set(x(i), h / 2, z(i))
+        dummy.scale.set(1, h, 1)
+        dummy.updateMatrix()
+        t.bars.setMatrixAt(i, dummy.matrix)
+      }
+      t.bars.instanceMatrix.needsUpdate = true
+    },
+    recoloured: (t) => {
+      t.bars.setColorAt(ti++ % N, ti & 1 ? hot : cool)
+      t.bars.instanceColor.needsUpdate = true
+    },
+  })
+  recordAll('100k set by the API', p, t, { placed: 'frame, every instance placed', recoloured: 'frame, one instance recoloured' })
+}
+
+// A 30 x 30 bar chart with a value label on every bar, the camera orbiting: the labels' text, their
+// layout, and whether each is hidden behind a bar - worked out each frame. phoria2 alone: three.js has
+// no chart to draw
+async function chartLabels() {
+  const data = []
+  for (let i = 0; i < 30; i++) for (let j = 0; j < 30; j++) data.push({ month: `M${i}`, region: `R${j}`, sales: 20 + ((i * 37 + j * 91) % 60) })
+  const step = phoriaOrbit(60, 40)
+  const build = (label) => (c) => {
+    const view = phoriaBare(c, { position: [0, 40, 60], target: [0, 4, 0] })
+    phoriaLights(view)
+    view.scene.add(chart({ mark: 'bar', data, x: 'month', y: 'sales', z: 'region', ...(label ? { label } : {}), box: [40, 12, 40] }))
+    return view
+  }
+  const settle = () => stage.getBoundingClientRect() && document.body.offsetHeight
+  const plain = await timePhoria('chart-bars', build(null), { moving: step })
+  const labelled = await timePhoria('chart-labels', build('sales'), { moving: (view) => { step(view); settle() } })
+  const formatted = await timePhoria('chart-labels-format', build({ field: 'sales', format: { style: 'currency', currency: 'GBP', maximumFractionDigits: 0 } }), { moving: (view) => { step(view); settle() } })
+  record('900-bar chart', 'build + first frame, labelled', 'ms', labelled.build, null)
+  record('900-bar chart', 'frame, camera moving, no labels', 'ms', plain.moving, null)
+  record('900-bar chart', 'frame, camera moving, a label a bar', 'ms', labelled.moving, null)
+  record('900-bar chart', 'frame, moving, labels with a number format', 'ms', formatted.moving, null)
+  if (labelled.garbage != null) {
+    record('900-bar chart', 'garbage a frame, no labels', 'KB', plain.garbage, null)
+    record('900-bar chart', 'garbage a frame, a label a bar', 'KB', labelled.garbage, null)
+    record('900-bar chart', 'garbage a frame, labels with a number format', 'KB', formatted.garbage, null)
+  }
+}
+
+// A chart of a function of time: a 48 x 48 surface sampled again every frame (time: true), and the
+// same at 128 x 128. phoria2 alone
+async function timedSurface() {
+  const run = async (n) => timePhoria(`timed-${n}`, (c) => {
+    const view = phoriaBare(c, { position: [6, 6, 9], target: [0, 0, 0] })
+    phoriaLights(view)
+    view.scene.add(chart({ mark: 'surface', fn: (x, z, { t }) => Math.sin(Math.hypot(x, z) * 3 - t * 2), x: [-3, 3], z: [-3, 3], y: [-1, 1], time: true, samples: [n, n] }))
+    view.clock = 0
+    return view
+  }, { running: (view) => { view.clock += 1 / 60; view.scene.update(1 / 60, view.clock) } })
+  const small = await run(48), large = await run(128)
+  record('surface of time', 'frame, 48 x 48 sampled again', 'ms', small.running, null)
+  record('surface of time', 'frame, 128 x 128 sampled again', 'ms', large.running, null)
+  if (small.garbage != null) {
+    record('surface of time', 'garbage a frame, 48 x 48', 'KB', small.garbage, null)
+    record('surface of time', 'garbage a frame, 128 x 128', 'KB', large.garbage, null)
+  }
+}
+
+// An emitter with room for a million particles and ten alive: what a frame costs for its room alone
+async function sparseEmitter() {
+  const run = async (max) => timePhoria(`sparse-${max}`, (c) => {
+    const view = phoriaBare(c, { position: [0, 10, 40], target: [0, 6, 0] })
+    view.scene.add(new Emitter({ max, rate: 5, lifetime: 2, velocity: [0, 9, 0], velocitySpread: 3, gravity: [0, -6, 0], color: '#ffaa55', material: { size: 4, sizeAttenuation: false } }))
+    for (let i = 0; i < 150; i++) view.scene.update(1 / 60, i / 60)
+    view.clock = 150 / 60
+    return view
+  }, { running: (view) => { view.clock += 1 / 60; view.scene.update(1 / 60, view.clock) } })
+  const small = await run(1000), large = await run(1_000_000)
+  record('10 particles alive', 'frame, room for 1,000', 'ms', small.running, null)
+  record('10 particles alive', 'frame, room for 1,000,000', 'ms', large.running, null)
+}
+
 // 10,000 line segments 2 pixels wide, against three.js's LineSegments2
 async function thickLines() {
   const positions = cloud(20_000)
@@ -701,6 +862,7 @@ async function parts() {
   let pi = 0
   const pMove = () => { moved.position.x = home + Math.sin(pi++ * 0.2) * 0.5 }
   p.moving = await frames(() => { pMove(); view.render() }, view.renderer.gl)
+  p.garbage = /** @type {number} */ (await garbage(() => { pMove(); view.render() }))
   p.still = await frames(() => view.render(), view.renderer.gl)
   // the View's own loop: one part moving, in each render mode; then nothing moving in 'auto' - the
   // change check alone, as nothing is drawn
@@ -756,6 +918,7 @@ async function parts() {
   let ti = 0
   const tMove = () => { tMoved.position.x = tHome + Math.sin(ti++ * 0.2) * 0.5 }
   tr.moving = await frames(() => { tMove(); draw() }, t.gl)
+  tr.garbage = /** @type {number} */ (await garbage(() => { tMove(); draw() }))
   // nothing moving: the app tells three.js its shadow map can be kept
   t.renderer.shadowMap.autoUpdate = false
   tr.still = await frames(draw, t.gl)
@@ -799,4 +962,9 @@ export const MORE_SCENES = [
   ['section', '2k meshes, section plane', sectionPlane],
   ['particles', '50k particles', particles],
   ['parts', '5k parts', parts],
+  ['spinning', '5k spinning cubes', spinning],
+  ['instances', '100k set by the API', instanceApi],
+  ['chartlabels', '900-bar chart with labels', chartLabels],
+  ['timed', 'surface of time', timedSurface],
+  ['sparse', 'sparse emitter', sparseEmitter],
 ]

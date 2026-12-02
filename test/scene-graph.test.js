@@ -36,6 +36,28 @@ describe('Node transforms', () => {
     expect(n.rotateZ(0.1)).toBe(n)
   })
 
+  it('turns and moves many nodes with shared working values, each its own way', () => {
+    // rotate and translate work in values kept for every node: one node's turn mustn't show in another's
+    const a = new Node(), b = new Node(), axis = [0, 0, 3]
+    a.rotate(axis, Math.PI / 2)
+    b.rotateX(Math.PI / 2)
+    a.translate(1, 0, 0)
+    b.translate(0, 1, 0)
+    // a: a quarter turn about z (any length of axis), so its +x is the world's +y
+    close(a.quaternion, [0, 0, Math.SQRT1_2, Math.SQRT1_2])
+    close(a.position, [0, 1, 0])
+    // b: a quarter turn about x, so its +y is the world's +z
+    close(b.quaternion, [Math.SQRT1_2, 0, 0, Math.SQRT1_2])
+    close(b.position, [0, 0, 1])
+    // the axis given is left as it was
+    expect(axis).toEqual([0, 0, 3])
+    // the three named axes, as rotate about each
+    for (const [method, about] of /** @type {const} */ ([['rotateX', [1, 0, 0]], ['rotateY', [0, 1, 0]], ['rotateZ', [0, 0, 1]]])) {
+      close(new Node()[method](0.7).quaternion, new Node().rotate(about, 0.7).quaternion)
+    }
+    expect(() => a.rotate('up', 1)).toThrow()
+  })
+
   it('composes world = parent x child', () => {
     const parent = new Group({ position: [10, 0, 0], rotation: [0, Math.PI / 2, 0] })
     const child = parent.add(new Node({ position: [1, 0, 0] }))

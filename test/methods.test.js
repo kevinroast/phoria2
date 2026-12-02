@@ -125,6 +125,21 @@ describe('moving nodes', () => {
     expect(new Mesh({ geometry: box(1), data: { id: 7 } }).datumAt(3)).toEqual({ id: 7 })
   })
 
+  it('setInstance writes its own matrix in place - the ones either side untouched - and takes colours given as numbers', () => {
+    const mesh = new InstancedMesh({ geometry: box(1), count: 3 })
+    const identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
+    mesh.setInstance(1, { position: [3, 4, 5], scale: [2, 2, 2], rotation: [0, Math.PI / 2, 0], color: [1, 0.5, 0] })
+    const m = Array.from(mesh.instanceMatrices, (v) => Math.round(v * 1e6) / 1e6 || 0)
+    expect(m.slice(0, 16)).toEqual(identity)
+    expect(m.slice(32)).toEqual(identity)
+    // turned a quarter about y, doubled, at [3, 4, 5]
+    expect(m.slice(16, 32)).toEqual([0, 0, -2, 0, 0, 2, 0, 0, 2, 0, 0, 0, 3, 4, 5, 1])
+    // its colour alone, as linear light
+    expect(Array.from(mesh.instanceColors ?? [], (v) => +v.toFixed(3))).toEqual([1, 1, 1, 1, 0.214, 0, 1, 1, 1])
+    expect(() => mesh.setInstance(0, { color: [1, NaN, 0] })).toThrow('color components must be numbers')
+    expect(() => mesh.setInstance(0, { color: [1, '0.5', 0] })).toThrow('color components must be numbers')
+  })
+
   it('makes room for more instances in place, keeping those there', () => {
     const mesh = new InstancedMesh({ geometry: box(1), count: 2 })
     mesh.setInstance(1, { position: [3, 0, 0], color: '#ff0000' })

@@ -8,7 +8,7 @@
 // The scenes since 1.9 are in scenes.js; what they all share is in harness.js.
 import * as P from 'phoria2'
 import * as THREE from 'three'
-import { canvas, cloud, disposeThree, firstPicture, frames, median, nextFrame, orbiter, perf, phoriaView, record, roundSprite, sync, threeRenderer, WIDTH, HEIGHT, stage } from './harness.js'
+import { canvas, cloud, disposeThree, firstPicture, frames, garbage, median, nextFrame, orbiter, perf, phoriaView, record, roundSprite, sync, threeRenderer, WIDTH, HEIGHT, stage } from './harness.js'
 import { MORE_SCENES } from './scenes.js'
 
 const BARS = 100_000, POINTS = 1_000_000, VIEWS = 20, TILE_BARS = 400, SORTED = 100_000, MESHES = 2_000
@@ -294,6 +294,7 @@ async function meshes() {
   await firstPicture(view)
   const pBuild = performance.now() - t0
   const pFrame = await frames(() => view.render(), view.renderer.gl)
+  const pGarbage = await garbage(() => view.render())
   view.dispose()
   c.remove()
 
@@ -311,10 +312,12 @@ async function meshes() {
   sync(t.gl)
   const tBuild = performance.now() - t0
   const tFrame = await frames(() => t.renderer.render(t.scene, t.camera), t.gl)
+  const tGarbage = await garbage(() => t.renderer.render(t.scene, t.camera))
   disposeThree(t)
 
   record('2k meshes', 'build + first frame', 'ms', pBuild, tBuild)
   record('2k meshes', 'frame', 'ms', pFrame, tFrame)
+  if (pGarbage !== null) record('2k meshes', 'garbage a frame', 'KB', pGarbage, tGarbage)
 }
 
 async function views() {

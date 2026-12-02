@@ -66,6 +66,17 @@ const cases = {
   'quat.fromMat3': [quat.fromMat3, gl.quat.fromMat3, () => [gl.mat3.fromQuat([], gl.quat.normalize([], arr(4)))], 4],
 }
 
+describe('mat4.fromRotationTranslationScale at an offset', () => {
+  it('writes one matrix of an array of them, and nothing round it', () => {
+    const q = gl.quat.normalize([], [0.2, -0.4, 0.1, 0.8]), v = [1, 2, 3], s = [2, 3, 4]
+    const alone = mat4.fromRotationTranslationScale(new Float32Array(16), q, v, s)
+    const many = new Float32Array(48).fill(7)
+    expect(mat4.fromRotationTranslationScale(many, q, v, s, 16)).toBe(many)
+    expect(Array.from(many.subarray(16, 32))).toEqual(Array.from(alone))
+    expect([...many.subarray(0, 16), ...many.subarray(32)].every((x) => x === 7)).toBe(true)
+  })
+})
+
 describe('math matches gl-matrix', () => {
   for (const [name, [ours, ref, args, size]] of Object.entries(cases)) {
     it(name, () => {
