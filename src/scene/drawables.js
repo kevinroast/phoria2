@@ -390,6 +390,16 @@ export class InstancedMesh extends Mesh {
   instanceColors = null
   /** @internal Bumped when instance data changes, so renderers re-upload. */
   version = 0
+  // How many of those changes were to the transforms alone, and to the colours alone - so what reads
+  // only one of the two (the buffer of each, the instances' bounds, a shadow map) can tell a change
+  // to the other from one of its own. A change that says neither - needsUpdate(), more room, the
+  // version counted up by hand - is a change to both.
+  #matrixOnly = 0
+  #colorOnly = 0
+  /** @internal The version of the transforms: changes when they may have, and not for a colour alone. */
+  get matrixVersion() { return this.version - this.#colorOnly }
+  /** @internal The version of the colours: changes when they may have, and not for a transform alone. */
+  get colorVersion() { return this.version - this.#matrixOnly }
   /** A label per instance from its row of data - or a list of them, several per instance. @type {ReturnType<typeof instanceLabels>} */
   labels = null
 
@@ -434,15 +444,24 @@ export class InstancedMesh extends Mesh {
       if (typeof options.scale === 'number') scale.set(options.scale, options.scale, options.scale)
       else scale.copy(options.scale, 'InstancedMesh')
     } else scale.set(1, 1, 1)
-    q.set(0, 0, 0, 1)
-    if (options.quaternion) q.copy(options.quaternion, 'InstancedMesh').normalize()
-    else if (options.rotation) {
-      const r = options.rotation instanceof Euler ? options.rotation : scratch.rotation.copy(/** @type {any} */ (options.rotation), 'InstancedMesh')
-      q.setFromEuler(r.x, r.y, r.z)
+    const m = this.instanceMatrices, at = i * 16
+    if (!options.quaternion && !options.rotation) {
+      // not turned - a chart's bars, a grid of anything: its size down the diagonal and its place
+      m[at] = scale[0]; m[at + 1] = 0; m[at + 2] = 0; m[at + 3] = 0
+      m[at + 4] = 0; m[at + 5] = scale[1]; m[at + 6] = 0; m[at + 7] = 0
+      m[at + 8] = 0; m[at + 9] = 0; m[at + 10] = scale[2]; m[at + 11] = 0
+      m[at + 12] = position[0]; m[at + 13] = position[1]; m[at + 14] = position[2]; m[at + 15] = 1
+    } else {
+      if (options.quaternion) q.copy(options.quaternion, 'InstancedMesh').normalize()
+      else {
+        const r = options.rotation instanceof Euler ? options.rotation : scratch.rotation.copy(/** @type {any} */ (options.rotation), 'InstancedMesh')
+        q.setFromEuler(r.x, r.y, r.z)
+      }
+      // straight into its place in the array: a view of it would be an object made at every call
+      mat4.fromRotationTranslationScale(m, q, position, scale, at)
     }
-    // straight into its place in the array: a view of it would be an object made at every call
-    mat4.fromRotationTranslationScale(this.instanceMatrices, q, position, scale, i * 16)
     if (options.color !== undefined) this.#setColor(i, options.color)
+    else this.#matrixOnly++
     this.version++
     return this
   }
@@ -490,6 +509,7 @@ export class InstancedMesh extends Mesh {
   setColor(i, color) {
     this.#checkIndex(i)
     this.#setColor(i, color)
+    this.#colorOnly++
     this.version++
     return this
   }
@@ -527,14 +547,14 @@ export class InstancedMesh extends Mesh {
     // effects' size) - so kept until the instances, their geometry or the node's place change
     let b = this.#bounds
     // morphed copies reshape as their weights move: found again each time then
-    if (!b || isDeformed(this) || b.version !== this.version || b.count !== this.count || b.geometry !== this.geometry || b.geometryVersion !== this.geometry.version || b.pad !== pad || !sameMatrix(b.world, this.worldMatrix)) {
+    if (!b || isDeformed(this) || b.version !== this.matrixVersion || b.count !== this.count || b.geometry !== this.geometry || b.geometryVersion !== this.geometry.version || b.pad !== pad || !sameMatrix(b.world, this.worldMatrix)) {
       b = this.#bounds ??= { box: new Box3(), version: 0, count: 0, geometry: this.geometry, geometryVersion: 0, pad: 0, world: new Float32Array(16) }
       const own = b.box.makeEmpty()
       this.eachInstanceBox((x0, y0, z0, x1, y1, z1) => {
         own.expandByXYZ(x0 - pad, y0 - pad, z0 - pad)
         own.expandByXYZ(x1 + pad, y1 + pad, z1 + pad)
       })
-      Object.assign(b, { version: this.version, count: this.count, geometry: this.geometry, geometryVersion: this.geometry.version, pad })
+      Object.assign(b, { version: this.matrixVersion, count: this.count, geometry: this.geometry, geometryVersion: this.geometry.version, pad })
       b.world.set(this.worldMatrix)
     }
     return box.union(b.box)

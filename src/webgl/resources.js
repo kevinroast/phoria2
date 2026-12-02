@@ -45,6 +45,10 @@ const COMPRESSED = {
  * @property {Geometry} geometry the geometry they were made from - an instanced mesh can be given another
  * @property {number} version geometry version they were made from
  * @property {number} instanceVersion instance data version (instanced meshes)
+ * @property {number} [matrixVersion] and its transforms' and its colours', each buffer sent again for its own
+ * @property {number} [colorVersion]
+ * @property {number} [instancesSent] instances both buffers hold as of those versions: all the node
+ *   has room for when made, those it draws at each refill - drawing more needs them sent
  * @property {WebGLBuffer | null} [matrixBuffer] per-instance matrices, refilled when only they change
  * @property {WebGLBuffer | null} [colorBuffer] per-instance colours, likewise
  * @property {Record<string, WebGLBuffer>} [attributes] the geometry's buffers by attribute
@@ -60,6 +64,19 @@ const COMPRESSED = {
  * @param {MeshBuffers} entry @param {Geometry} geometry
  */
 const sentEnough = (entry, geometry) => !!geometry.indices || (entry.filledTo ?? Infinity) >= geometry.drawnVertices
+
+/**
+ * An instanced mesh as its buffers read it: its two arrays, how many of them it draws, and a version
+ * of all of it, of its transforms and of its colours.
+ * @typedef {{ instanceMatrices: Float32Array, instanceColors: Float32Array | null, version: number, matrixVersion: number, colorVersion: number, count: number }} Instances
+ */
+
+/**
+ * Whether an instanced mesh's buffers hold its instances as they are: nothing changed since, and no
+ * more of them drawn than were sent (a refill sends the instances drawn, not all there is room for).
+ * @param {MeshBuffers} entry @param {{ version: number, count: number }} instances
+ */
+const instancesSent = (entry, instances) => entry.instanceVersion === instances.version && (entry.instancesSent ?? Infinity) >= instances.count
 
 /**
  * The sizes of everything uploaded - equal layouts can reuse the same buffers.
@@ -216,7 +233,7 @@ export class Resources {
    * Vertex array for a mesh or points: the geometry's attributes, plus per-instance matrices and
    * colours when `instances` is given. Instanced meshes get their own vertex array, keyed by the node.
    * @param {Geometry} geometry
-   * @param {{ instanceMatrices: Float32Array, instanceColors: Float32Array | null, version: number } | null} instances
+   * @param {Instances | null} instances
    * @param {boolean} withNormals
    * @param {boolean} [withTangents] add tangents, for brushed metal - kept once added
    * @returns {MeshBuffers}
@@ -226,7 +243,7 @@ export class Resources {
     // would cost this path a context object at every call
     const key = instances ?? geometry
     const entry = (withNormals ? this.#triangles : this.#points).get(key)
-    if (entry && entry.geometry === geometry && entry.version === geometry.version && (!instances || entry.instanceVersion === instances.version) &&
+    if (entry && entry.geometry === geometry && entry.version === geometry.version && (!instances || instancesSent(entry, instances)) &&
       (entry.attributes?.tangent ? withNormals : !(withNormals && withTangents)) && sentEnough(entry, geometry)) {
       this.#mark(key)
       return entry
@@ -243,7 +260,7 @@ export class Resources {
     // instanced buffers are kept by the node, so check it still has the same geometry
     const same = entry?.geometry === geometry
     withTangents = withNormals && (withTangents || (same && !!entry?.attributes?.tangent))
-    if (entry && same && entry.version === geometry.version && (!instances || entry.instanceVersion === instances.version) &&
+    if (entry && same && entry.version === geometry.version && (!instances || instancesSent(entry, instances)) &&
       withTangents === !!entry.attributes?.tangent && sentEnough(entry, geometry)) return entry
     const layout = layoutOf(geometry, instances, withNormals, withTangents)
     if (entry && same && entry.layout === layout) {
@@ -279,10 +296,18 @@ export class Resources {
         }
         entry.version = geometry.version
       }
-      if (instances && entry.instanceVersion !== instances.version) {
-        this.#refill(entry.matrixBuffer, instances.instanceMatrices)
-        if (instances.instanceColors) this.#refill(entry.colorBuffer, instances.instanceColors)
+      if (instances && !instancesSent(entry, instances)) {
+        // Each buffer for its own change - a colour set (a hover, a selection) sends no transforms,
+        // 64 bytes an instance to its 12 - and the instances drawn, not all there is room for: a
+        // chart's marks keep room to grow into. More drawn than were sent: both, to there.
+        const n = instances.count, short = (entry.instancesSent ?? Infinity) < n
+        if (short || entry.matrixVersion !== instances.matrixVersion) this.#refill(entry.matrixBuffer, instances.instanceMatrices, n * 16)
+        if (instances.instanceColors && (short || entry.colorVersion !== instances.colorVersion)) this.#refill(entry.colorBuffer, instances.instanceColors, n * 3)
         entry.instanceVersion = instances.version
+        entry.matrixVersion = instances.matrixVersion
+        entry.colorVersion = instances.colorVersion
+        // the buffer not sent holds more than this, as it was: of no use beyond what the other holds
+        entry.instancesSent = n
       }
       return entry
     }
@@ -356,7 +381,8 @@ export class Resources {
     // every array sent whole
     const filled = Object.fromEntries(Object.keys(attributes).filter((k) => k !== 'tangent' && k !== 'joints' && k !== 'weights').map((k) => [k, geometry.vertexCount]))
     entry = { vao, buffers, count: geometry.elementCount, indexType, geometry, version: geometry.version,
-      instanceVersion: instances?.version ?? 0, matrixBuffer, colorBuffer, attributes, layout, filled, filledTo: geometry.vertexCount }
+      instanceVersion: instances?.version ?? 0, matrixVersion: instances?.matrixVersion ?? 0, colorVersion: instances?.colorVersion ?? 0,
+      instancesSent: instances ? instances.instanceMatrices.length / 16 : 0, matrixBuffer, colorBuffer, attributes, layout, filled, filledTo: geometry.vertexCount }
     cache.set(key, entry)
     return entry
   }
@@ -364,7 +390,7 @@ export class Resources {
   /**
    * Draw a mesh's triangles - instanced or not, indexed or not - with the program in use, as far as
    * its drawn count goes. Every pass that draws meshes draws them this way.
-   * @param {Geometry} geometry @param {{ instanceMatrices: Float32Array, instanceColors: Float32Array | null, version: number, count: number } | null} instances
+   * @param {Geometry} geometry @param {Instances | null} instances
    * @param {boolean} [withTangents] for brushed metal
    * @returns {number} triangles drawn
    */

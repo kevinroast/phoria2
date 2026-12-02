@@ -214,8 +214,24 @@ const NO_SHIFT = [0, 0]
 const NO_SHADOWS = []
 /** Glass, which bends what is behind it - its material's lit transmission. @param {DrawItem} item */
 const refracts = (item) => isGlass(item.material) && item.node.drawMode === 'triangles'
-/** Glass with one side: a solid piece, drawn by its nearest surface only (#glassSelf). @param {DrawItem} item */
+/** Glass with one side: a solid piece, drawn by its nearest surface only. @param {DrawItem} item */
 const solidGlass = (item) => refracts(item) && !item.material.doubleSided && drawKind(item.node) === 'mesh'
+// The shapes that are one surface thick whichever way they are seen - convex, or flat - by the
+// generator that made them (a geometry's `source`, gone once its vertices are edited)
+const ONE_SURFACE = new Set(['box', 'roundedBox', 'sphere', 'icosphere', 'cylinder', 'plane'])
+/**
+ * Solid glass that needs its own depth drawn first to find its nearest surface (#glassSelf): any but
+ * a shape of ONE_SURFACE as it was made - with its back faces left out, such a shape has one surface
+ * at each pixel already, and a pass of its own for every glass ball would find what is plain. Moved
+ * by a vertex hook, a skin or blend shapes, a shape may fold over itself, and instances stand in
+ * front of one another: those get the pass.
+ * @param {DrawItem} item
+ */
+const ownDepthGlass = (item) => {
+  if (!solidGlass(item)) return false
+  const source = item.geometry.source
+  return !(source && ONE_SURFACE.has(source.type) && !item.instances && !item.material.shader?.vertex && !item.geometry.deform)
+}
 // renderers made, so each keeps its own refine average in a shared context's pool
 let renderers = 0
 // the step out of linear light, at the end of a linear frame's chain
@@ -662,7 +678,7 @@ export class WebGLRenderer {
     const env = frame.environment
     const bg = frame.background
     const occlusion = plain ? null : this.#ambientOcclusion, groundShadow = plain ? null : this.#groundShadow
-    const passes = gpu.loadPasses(frame.transparent.some(solidGlass) || !!frame.shadow || frame.spotShadows.length > 0 || !!frame.pointShadow || frame.outlines.length > 0 || (typeof env === 'object' && !!env.image) || (!!bg && !('getHex' in bg) && !!bg.image) || !!occlusion || !!groundShadow)
+    const passes = gpu.loadPasses(frame.transparent.some(ownDepthGlass) || !!frame.shadow || frame.spotShadows.length > 0 || !!frame.pointShadow || frame.outlines.length > 0 || (typeof env === 'object' && !!env.image) || (!!bg && !('getHex' in bg) && !!bg.image) || !!occlusion || !!groundShadow)
     // ambient occlusion, the ground shadow and FXAA: their code loads the first time one is on (their
     // targets, like every pass's, are freed by the pool once no frame uses them)
     const effects = occlusion || groundShadow || (this.fxaa && !plain) ? gpu.loadEffects() : null
@@ -789,7 +805,7 @@ export class WebGLRenderer {
     for (const item of frame.transparent) {
       // a solid piece of glass is see-through but shows one surface: its nearest, which its own depth
       // finds - drawn alone first, so whatever is drawn after it (ice in a drink) isn't hidden
-      const solid = passes && solidGlass(item)
+      const solid = passes && ownDepthGlass(item)
       if (solid) {
         this.#endDraws()
         state.glassSelf = this.#glassSelf(passes, item, frame, drawingInto, width, height)

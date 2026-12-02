@@ -140,6 +140,18 @@ describe('moving nodes', () => {
     expect(() => mesh.setInstance(0, { color: [1, '0.5', 0] })).toThrow('color components must be numbers')
   })
 
+  it('places an instance that is not turned as one turned by nothing, over whatever was there', () => {
+    const mesh = new InstancedMesh({ geometry: box(), count: 2 })
+    const cases = [{ position: [1, -2, 3], scale: [2, 0.5, 4] }, { position: [0.1, 0.2, 0.3], scale: 3 }, { scale: [1, 2, 3] }, { position: [4, 5, 6] }, {}]
+    for (const options of cases) {
+      // a turned one first, so every number of the matrix has something to be written over
+      mesh.setInstance(0, { position: [9, 9, 9], rotation: [0.3, 0.4, 0.5], scale: 7 })
+      mesh.setInstance(0, options)
+      mesh.setInstance(1, { ...options, quaternion: [0, 0, 0, 1] })
+      expect([...mesh.instanceMatrices.subarray(0, 16)].map((v) => v + 0)).toEqual([...mesh.instanceMatrices.subarray(16, 32)].map((v) => v + 0))
+    }
+  })
+
   it('makes room for more instances in place, keeping those there', () => {
     const mesh = new InstancedMesh({ geometry: box(1), count: 2 })
     mesh.setInstance(1, { position: [3, 0, 0], color: '#ff0000' })

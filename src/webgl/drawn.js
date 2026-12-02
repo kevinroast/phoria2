@@ -141,7 +141,8 @@ export class DrawnFrom {
       } else r[n++] = -1
       if (weights) for (let i = 0; i < weights.length; i++) r[n++] = weights[i]
       if (instances) {
-        r[n++] = instances.version
+        // where the instances are: their colours are no part of a depth map, and are of a glass layer
+        r[n++] = glass ? instances.version : instances.matrixVersion
         r[n++] = instances.count
       } else {
         r[n++] = -1

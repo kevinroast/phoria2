@@ -2,7 +2,7 @@
 // into a target of its own rather than the canvas, and a frame drawn in linear light - the post
 // chain in its fixed order, bloom, the encode to sRGB, FXAA. Watched through the GL fake's draw log.
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { Mesh, PerspectiveCamera, Scene, box } from '../src/index.js'
+import { InstancedMesh, Mesh, PerspectiveCamera, Scene, box, cylinder, icosphere, plane, sphere, torus } from '../src/index.js'
 import { collect } from '../src/frame.js'
 import { WebGLRenderer } from '../src/webgl/WebGLRenderer.js'
 import { TargetPool, makeTarget } from '../src/webgl/targets.js'
@@ -209,9 +209,9 @@ describe('a frame drawn in linear light', () => {
 
 describe('glass', () => {
   /** A box, with a glass box in front of it, made of `material`. */
-  const withGlass = (/** @type {any} */ material) => {
+  const withGlass = (/** @type {any} */ material, /** @type {any} */ geometry = box(1)) => {
     const s = scene()
-    s.add(new Mesh({ geometry: box(1), position: [0, 0, 2], material }))
+    s.add(new Mesh({ geometry, position: [0, 0, 2], material }))
     s.updateWorldTree()
     return s
   }
@@ -277,13 +277,13 @@ describe('glass', () => {
   })
 
   it('draws one-sided glass by its nearest surface only: its own depth drawn first, apart from the picture', async () => {
-    const drawn = async (/** @type {any} */ material) => {
+    const drawn = async (/** @type {any} */ material, /** @type {any} */ geometry = torus()) => {
       const { gl, drawLog } = logged()
       const renderer = new WebGLRenderer({ canvas: fakeCanvas(gl) })
       renderer.setSize(64, 48)
       let ready = 0
       renderer.onReady = () => ready++
-      const frame = () => collect(withGlass({ transmission: 1, thickness: 0.5, ...material }), camera())
+      const frame = () => collect(withGlass({ transmission: 1, thickness: 0.5, ...material }, geometry), camera())
       renderer.renderFrame(frame())
       // one-sided: its depth pass's code, then a frame with it
       if (!material.doubleSided) await vi.waitFor(() => expect(ready).toBeGreaterThan(0))
@@ -301,6 +301,50 @@ describe('glass', () => {
     // double-sided glass shows its far side through its near one: all of it drawn
     const vessel = await drawn({ thinWalled: true, doubleSided: true })
     expect(definesOf(vessel.glass.program)).not.toContain('GLASS_SELF')
+  })
+
+  it('draws no depth of its own for glass one surface thick from every side - a box, a ball - as it was made', async () => {
+    /** The second frame's draws, by their defines - the first given time to load the depth pass, if it asks. */
+    const drawn = async (/** @type {any} */ geometry, /** @type {any} */ material = {}, instanced = false) => {
+      const { gl, drawLog } = logged()
+      const renderer = new WebGLRenderer({ canvas: fakeCanvas(gl) })
+      renderer.setSize(64, 48)
+      const glassy = { transmission: 1, thickness: 0.5, ...material }
+      const s = scene()
+      if (instanced) {
+        const many = new InstancedMesh({ geometry, material: glassy, count: 2 })
+        many.setInstance(0, { position: [0, 0, 2] })
+        many.setInstance(1, { position: [0.2, 0, 2.5] })
+        s.add(many)
+      } else s.add(new Mesh({ geometry, position: [0, 0, 2], material: glassy }))
+      s.updateWorldTree()
+      renderer.renderFrame(collect(s, camera()))
+      await new Promise((done) => setTimeout(done, 30))
+      drawLog.length = 0
+      renderer.renderFrame(collect(s, camera()))
+      // the meshes drawn: the copies of what is behind the glass are drawn too, as triangles alone
+      return drawLog.filter((d) => d.program && d.call.startsWith('drawElements')).map((d) => definesOf(d.program))
+    }
+    for (const geometry of [box(1), sphere(0.5), icosphere(0.5), cylinder({ radius: 0.5, height: 1 }), plane(1)]) {
+      const programs = await drawn(geometry)
+      const glass = programs.filter((d) => d.includes('REFRACTION'))
+      expect(glass).toHaveLength(1)
+      expect(glass[0]).not.toContain('GLASS_SELF')
+      // the box behind and the glass, and no depth of the glass between them
+      expect(programs).toHaveLength(2)
+    }
+    // a shape that folds over itself has more than one surface a pixel; so may one whose vertices
+    // were moved since it was made, one a hook moves, and one drawn many times over
+    const edited = box(1)
+    edited.positions[0] += 0.1
+    edited.needsUpdate()
+    const cases = [await drawn(torus()), await drawn(edited), await drawn(box(1), { shader: { vertex: 'position.y += 0.1;' } }), await drawn(box(1), {}, true)]
+    for (const programs of cases) {
+      const glass = programs.filter((d) => d.includes('REFRACTION'))
+      expect(glass).toHaveLength(1)
+      expect(glass[0]).toContain('GLASS_SELF')
+      expect(programs).toHaveLength(3)
+    }
   })
 
   it("tints by its body over a distance - none where the distance is Infinity, which a uniform can't hold", () => {

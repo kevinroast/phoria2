@@ -212,6 +212,26 @@ describe('a shadow map', () => {
     expect(draw()).toEqual(DRAWN)
   })
 
+  it("is kept when an instance changes colour - a hover, a selection - unless it is glass in the light's way", async () => {
+    const { draw, scene } = await lit(sun())
+    const many = scene.add(new InstancedMesh({ geometry: box(), count: 3, castShadow: true }))
+    for (let i = 0; i < 3; i++) many.setInstance(i, { position: [i * 2 - 2, 0.5, 2], color: '#4477cc' })
+    draw()
+    expect(draw()).toEqual(KEPT)
+    many.setColor(1, '#ff5533')
+    expect(draw()).toEqual(KEPT)
+    // its colours written directly: which changed isn't said, so the map is drawn
+    many.instanceColors[0] = 0.5
+    many.needsUpdate()
+    expect(draw()).toEqual(DRAWN)
+    // glass tints the light through it, and each instance by its own colour
+    many.material = new Material({ transmission: 1, color: '#88ccff' })
+    draw()
+    expect(draw()).toEqual(KEPT)
+    many.setColor(1, '#00ff00')
+    expect(draw()).toEqual(DRAWN)
+  })
+
   it('is drawn again when a section plane through a caster moves', async () => {
     const { draw, scene, crate } = await lit(sun())
     const cut = scene.add(new Group({ clip: { normal: [1, 0, 0], offset: 0 } }))
