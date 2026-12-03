@@ -63,6 +63,20 @@ export function grow(mesh, n) {
  * @property {(item: Float32Array) => void} [enter] make one item's state absent (zero height, zero size)
  * @property {(dt: number) => void} [tick] per-frame work, such as flowing packets
  * @property {(hit: any) => any} [tooltipRows] which tooltip channels apply to a hit, when not the chart's
+ * @property {(was: Was, target: Target) => { from: Float32Array, to: Float32Array, frame: Target } | null} [tween]
+ *   a mark whose items aren't independent (a line's points) builds its own tween: the states to go
+ *   between and the layout drawn meanwhile. Null to leave it to the chart
+ */
+
+/**
+ * What is drawn when a tween starts: the layout and state on screen, the state it was heading for,
+ * the update it was heading for, and the scales it was laid out with.
+ * @typedef {object} Was
+ * @property {Target} shown
+ * @property {Float32Array} state
+ * @property {Float32Array} goal
+ * @property {Target} final
+ * @property {{ x?: Scale, y?: Scale, z?: Scale }} scales
  */
 
 /** The theme's label class for values on marks. @param {MarkContext} ctx */
@@ -266,14 +280,39 @@ export function lineMark(ctx, area) {
       const { x, y, z } = ctx.scales, ch = ctx.spec.channels
       // series by colour, detail or z field; each in x order
       const by = ch.color?.field ? ch.color : ch.detail ?? (ch.z?.field ? ch.z : null)
+      // each row's x read once - a date channel makes a Date a read - and where it lands
+      const n = rows.length
+      const xvs = new Array(n), xws = new Float64Array(n)
+      /** @type {Map<string, number[]>} */
       const groups = new Map()
-      for (const row of rows) {
+      for (let r = 0; r < n; r++) {
+        const row = rows[r]
+        const xv = ch.x.get(row)
+        xvs[r] = xv
+        xws[r] = x(xv)
         const k = by ? String(by.get(row)) : ''
-        if (!groups.has(k)) groups.set(k, [])
-        groups.get(k).push(row)
+        let g = groups.get(k)
+        if (!g) groups.set(k, (g = []))
+        g.push(r)
       }
       // in order along the x axis, whatever its type (numbers, dates or categories)
-      const series = [...groups.values()].map((g) => g.sort((a, b) => x(ch.x.get(a)) - x(ch.x.get(b))))
+      const names = [...groups.keys()]
+      const order = [...groups.values()].map((g) => g.sort((a, b) => xws[a] - xws[b]))
+      const series = order.map((g) => g.map((r) => rows[r]))
+      // each point keyed by its x within its series, so a window that slides tweens as a scroll
+      // (scrollTween); the same x twice in a series is told apart by its order
+      const keys = []
+      for (const g of order) {
+        let last = null, repeat = 0
+        for (const r of g) {
+          const xv = xvs[r]
+          const key = xv instanceof Date ? xv.getTime() : xv
+          // a repeat follows its twin, the series being in x order
+          repeat = key === last ? repeat + 1 : 0
+          keys.push(repeat ? `${key}\u0001${repeat}` : key)
+          last = key
+        }
+      }
       // stacked areas: each series sits on the running total at its x
       const totals = new Map()
       const ordered = series.flat()
@@ -291,28 +330,50 @@ export function lineMark(ctx, area) {
           i++
         }
       }
-      return { rows: ordered, keys: null, state, stride: 4, shape: { lengths: series.map((s) => s.length), colors: series.map((s) => ctx.rgb(s[0])) } }
+      return { rows: ordered, keys, state, stride: 4, shape: { lengths: series.map((s) => s.length), colors: series.map((s) => ctx.rgb(s[0])), series: names, clip: xClip(x) } }
+    },
+    tween(was, target) {
+      return scrollTween(was, target, ctx.scales)
     },
     apply(state, target) {
-      const { lengths, colors } = target.shape
-      const seg = [], segColors = [], dotPos = [], dotColors = [], tri = [], triColors = [], index = []
+      const { lengths, colors, clip } = target.shape
+      const seg = [], segColors = [], dotPos = [], dotColors = [], dotRows = [], tri = [], triColors = [], index = []
+      // what is drawn is cut at the ends of the x axis: a scrolling line slides out of the box at one
+      // end and in at the other, rather than through its walls
+      const [lo, hi] = clip ?? [-Infinity, Infinity]
+      const quad = (ax, ay, az, ab, bx, by, bz, bb, c) => {
+        const v = triColors.length / 3
+        tri.push(ax, ay, az, ax, ab, az, bx, by, bz, bx, bb, bz)
+        triColors.push(...c, ...c, ...c, ...c)
+        index.push(v, v + 1, v + 2, v + 1, v + 3, v + 2)
+      }
       let i = 0
       lengths.forEach((n, s) => {
         const c = colors[s]
         for (let k = 0; k < n; k++, i++) {
           const [px, py, pz, base] = state.subarray(i * 4, i * 4 + 4)
-          dotPos.push(px, py, pz)
-          dotColors.push(...c)
-          if (k > 0) {
-            seg.push(...state.subarray((i - 1) * 4, (i - 1) * 4 + 3), px, py, pz)
-            segColors.push(...c, ...c)
+          if (px >= lo && px <= hi) {
+            dotPos.push(px, py, pz)
+            dotColors.push(...c)
+            dotRows.push(target.rows[i])
           }
-          if (fill) {
-            const v = triColors.length / 3
-            tri.push(px, py, pz, px, base, pz)
-            triColors.push(...c, ...c)
-            if (k > 0) index.push(v - 2, v - 1, v, v - 1, v + 1, v)
+          if (k === 0) continue
+          let [ax, ay, az, ab] = state.subarray((i - 1) * 4, i * 4)
+          let bx = px, by = py, bz = pz, bb = base
+          // the segment's part inside the axis
+          if ((ax < lo && bx < lo) || (ax > hi && bx > hi)) continue
+          const at = (x) => (bx === ax ? 0 : (x - ax) / (bx - ax))
+          const cut = (t) => [ax + (bx - ax) * t, ay + (by - ay) * t, az + (bz - az) * t, ab + (bb - ab) * t]
+          const t0 = ax < lo ? at(lo) : ax > hi ? at(hi) : 0
+          const t1 = bx < lo ? at(lo) : bx > hi ? at(hi) : 1
+          if (t0 !== 0 || t1 !== 1) {
+            const a = cut(t0), b = cut(t1)
+            ;[ax, ay, az, ab] = a
+            ;[bx, by, bz, bb] = b
           }
+          seg.push(ax, ay, az, bx, by, bz)
+          segColors.push(...c, ...c)
+          if (fill) quad(ax, ay, az, ab, bx, by, bz, bb, c)
         }
       })
       lines.geometry = replace(lines.geometry, seg.length ? { positions: seg, colors: segColors } : { positions: [0, 0, 0, 0, 0, 0] })
@@ -320,12 +381,140 @@ export function lineMark(ctx, area) {
       dots.geometry.drawCount = dotPos.length / 3
       // dense series get smaller dots, so the line still reads
       dots.material.size = Math.max(...lengths, 0) > 40 ? 4 : 7
-      dots.data = target.rows
+      dots.data = dotRows
       if (fill) fill.geometry = replace(fill.geometry, index.length ? { positions: tri, colors: triColors, indices: index } : { positions: [0, 0, 0, 0, 0, 0, 0, 0, 0] })
     },
   }
 }
 
+/** A line target's points by series, then key: the index of each. @param {Target} t */
+function byKey(t) {
+  /** @type {Map<string, Map<any, number>>} */
+  const out = new Map()
+  let i = 0
+  t.shape.lengths.forEach((/** @type {number} */ n, /** @type {number} */ k) => {
+    const m = new Map()
+    out.set(t.shape.series[k], m)
+    for (let e = i + n; i < e; i++) m.set(/** @type {any[]} */ (t.keys)[i], i)
+  })
+  return out
+}
+
+/** The x axis's ends, to cut a line at - for a scale of numbers or dates; null for categories. @param {Scale | undefined} x */
+function xClip(x) {
+  if (!x?.invert || !x.range) return null
+  const [a, b] = x.range
+  return [Math.min(a, b), Math.max(a, b)]
+}
+
+/**
+ * A line's or area's tween, point by point by key, as a scroll: a point kept moves from where it is
+ * drawn to its new place; a new one starts where the old axes would have put it - off the end of the
+ * box when the window has slid, so it slides in with the rest - and one leaving goes where the new
+ * axes put it, off the other end. Each series is drawn through its points, kept, new and leaving, in
+ * x order, and cut at the box's ends (lineMark's apply). Null - the chart's own tween - where the
+ * axes can't be read back (categories) or nothing was drawn before.
+ * @param {Was} was @param {Target} target @param {{ x?: Scale, y?: Scale }} scales the new axes
+ * @returns {{ from: Float32Array, to: Float32Array, frame: Target } | null}
+ */
+export function scrollTween(was, target, scales) {
+  const { shown, state: cur, goal, final } = was
+  const ox = was.scales.x, oy = was.scales.y, nx = scales.x, ny = scales.y
+  if (!shown.keys || !final.keys || shown.stride !== 4 || !ox?.invert || !oy?.invert || !nx?.invert || !ny?.invert || !shown.shape?.series) return null
+  const oxi = ox.invert, oyi = oy.invert, nxi = nx.invert, nyi = ny.invert
+  // what is on screen now, by series and key - but not a point that was already on its way out: it
+  // has gone
+  const heading = byKey(final)
+  /** @type {Map<string, Map<any, number>>} */
+  const before = new Map()
+  /** @type {number[]} each point on screen's series */
+  const seriesOf = []
+  let i = 0
+  shown.shape.lengths.forEach((/** @type {number} */ n, /** @type {number} */ k) => {
+    const name = shown.shape.series[k], going = heading.get(name)
+    const here = new Map()
+    before.set(name, here)
+    for (let e = i + n; i < e; i++) {
+      seriesOf.push(k)
+      const key = /** @type {any[]} */ (shown.keys)[i]
+      if (going?.has(key)) here.set(key, i)
+    }
+  })
+  const keys = /** @type {any[]} */ (target.keys), n = keys.length
+  // the target's points first, then any leaving, each as an index into from and to
+  const now = byKey(target)
+  /** @type {number[]} */
+  const leaving = []
+  for (const [name, here] of before) {
+    const kept = now.get(name)
+    for (const [key, j] of here) if (!kept?.has(key)) leaving.push(j)
+  }
+  /** @type {(number | undefined)[]} where each target point is on screen */
+  const onScreen = new Array(n)
+  i = 0
+  target.shape.lengths.forEach((/** @type {number} */ len, /** @type {number} */ k) => {
+    const here = before.get(target.shape.series[k])
+    for (let e = i + len; i < e; i++) onScreen[i] = here?.get(keys[i])
+  })
+  const count = n + leaving.length
+  const from = new Float32Array(count * 4), to = new Float32Array(count * 4)
+  to.set(target.state)
+  for (let p = 0; p < n; p++) {
+    const j = onScreen[p]
+    const o = p * 4
+    if (j !== undefined) {
+      from[o] = cur[j * 4]; from[o + 1] = cur[j * 4 + 1]; from[o + 2] = cur[j * 4 + 2]; from[o + 3] = cur[j * 4 + 3]
+    } else {
+      // new: where the old axes put it
+      from[o] = ox(nxi(to[o])); from[o + 1] = oy(nyi(to[o + 1])); from[o + 2] = to[o + 2]; from[o + 3] = oy(nyi(to[o + 3]))
+    }
+  }
+  // leaving: from where it is drawn to where the new axes put what it was heading for
+  const names = [...target.shape.series], colors = [...target.shape.colors]
+  const slot = new Map(names.map((name, k) => [name, k]))
+  /** @type {number[][]} leaving points' indices, by the frame's series */
+  const out = names.map(() => [])
+  leaving.forEach((j, e) => {
+    const o = (n + e) * 4
+    from[o] = cur[j * 4]; from[o + 1] = cur[j * 4 + 1]; from[o + 2] = cur[j * 4 + 2]; from[o + 3] = cur[j * 4 + 3]
+    to[o] = nx(oxi(goal[j * 4])); to[o + 1] = ny(oyi(goal[j * 4 + 1])); to[o + 2] = goal[j * 4 + 2]; to[o + 3] = ny(oyi(goal[j * 4 + 3]))
+    const name = shown.shape.series[seriesOf[j]]
+    let k = slot.get(name)
+    if (k === undefined) {
+      slot.set(name, (k = names.length))
+      names.push(name)
+      colors.push(shown.shape.colors[seriesOf[j]])
+      out.push([])
+    }
+    out[k].push(n + e)
+  })
+  if (!leaving.length) return { from, to, frame: { ...target, state: to } }
+  // each series' points in x order: the target's are already; the leaving merged in among them
+  const order = new Uint32Array(count), lengths = []
+  let w = 0, start = 0
+  names.forEach((_, k) => {
+    const len = k < target.shape.lengths.length ? target.shape.lengths[k] : 0
+    const going = out[k].sort((p, q) => to[p * 4] - to[q * 4])
+    let t = start, g = 0
+    const end = start + len
+    while (t < end || g < going.length) {
+      if (g >= going.length || (t < end && to[t * 4] <= to[going[g] * 4])) order[w++] = t++
+      else order[w++] = going[g++]
+    }
+    start = end
+    lengths.push(len + going.length)
+  })
+  const f = new Float32Array(count * 4), tt = new Float32Array(count * 4)
+  const rows = new Array(count), frameKeys = new Array(count)
+  for (let p = 0; p < count; p++) {
+    const q = order[p]
+    f.set(from.subarray(q * 4, q * 4 + 4), p * 4)
+    tt.set(to.subarray(q * 4, q * 4 + 4), p * 4)
+    rows[p] = q < n ? target.rows[q] : shown.rows[leaving[q - n]]
+    frameKeys[p] = q < n ? keys[q] : /** @type {any[]} */ (shown.keys)[leaving[q - n]]
+  }
+  return { from: f, to: tt, frame: { ...target, rows, keys: frameKeys, state: tt, shape: { ...target.shape, lengths, colors, series: names } } }
+}
 /** A new geometry in place of an old one, freeing the old one's GPU copy. @param {Geometry} old @param {any} options */
 function replace(old, options) {
   old.dispose()

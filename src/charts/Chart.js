@@ -69,6 +69,7 @@ export class Chart extends Group {
   /** @type {Float32Array | null} */ #current = null
   /** @type {Target | null} */ #shown = null
   /** @type {{ from: Float32Array, to: Float32Array, t: number, frame: Target, final: Target } | null} */ #tween = null
+  /** @type {Record<string, any>} the scales before the latest update */ #was = {}
   // a chart with time: true - its clock, in seconds, handed to fn as t
   #time = 0
 
@@ -202,6 +203,8 @@ export class Chart extends Group {
     if (!['dim', 'hide', 'show'].includes(overlap)) fail('chart()', `overlap '${overlap}' - expected 'dim', 'hide' or 'show'`)
     const visible = this.#visible(spec.rows)
 
+    // the axes the marks were laid out with, for a mark that tweens itself (a line that scrolls)
+    const was = this.scales
     this.scales = scalesFor(spec, box, equal?.domains)
     const color = this.scales.color
     const fallback = Color.fromInput(ch.color?.field ? SCHEMES.category[0] : ch.color?.value ?? SCHEMES.category[0], 'chart()').toSRGB()
@@ -239,6 +242,7 @@ export class Chart extends Group {
       this.#current = this.#shown = null
       this.#tween = null
     }
+    this.#was = was
     const frameKind = o.frame === false || (spec.mark === 'network' && o.layout !== 'given') ? null : o.frame === 'origin' ? 'origin' : 'chart'
     const axes = frameKind ? axesFor(spec, this.scales) : null
     // curved coordinates on axes through the origin: rings around it, as polar graph paper - drawn
@@ -369,6 +373,12 @@ export class Chart extends Group {
     if (!animate) return this.#draw(target.state, target, target)
     const { stride } = target
     let from, to, frame = target
+    // a mark that builds its own tween, from what is drawn and where it was heading
+    const own = mark.tween && now && cur ? mark.tween({ shown: now, state: cur, goal: this.#tween?.to ?? cur, final: this.#tween?.final ?? now, scales: this.#was }, target) : null
+    if (own) {
+      this.#tween = { from: own.from, to: own.to, t: 0, frame: own.frame, final: target }
+      return this.#draw(own.from, own.frame, own.frame)
+    }
     if (target.keys && mark.enter) {
       // keyed: match items by key; new ones enter from nothing, missing ones leave to nothing
       const before = new Map(now?.keys?.map((k, i) => [k, i]) ?? [])
