@@ -455,7 +455,9 @@ out vec3 vWorldPosition;
 out vec3 vNormal;
 out vec2 vUv;
 out vec3 vColor;
-flat out float vHighlight;
+// not flat, though it is the same at a triangle's three vertices: a flat varying costs a quarter of a
+// millisecond per 100,000 instances on Direct3D (Windows browsers), and this one draws the same without
+out float vHighlight;
 #ifdef TRIPLANAR
 // the mesh's own space, so projected maps stay on it as it moves; and how its normals turn into the world
 out vec3 vObjectPosition;
@@ -717,7 +719,7 @@ in vec3 vWorldPosition;
 in vec3 vNormal;
 in vec2 vUv;
 in vec3 vColor;
-flat in float vHighlight;
+in float vHighlight;
 
 uniform vec4 uHighlight;     // linear colour, and how far to move towards it
 uniform vec3 uColor;         // linear
