@@ -27,24 +27,45 @@ export const sync = (gl) => gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE,
 export const median = (xs) => [...xs].sort((a, b) => a - b)[xs.length >> 1]
 export const nextFrame = () => new Promise((r) => setTimeout(r, 0))
 
+// How a frame is timed: drawn flat out for a second or more, with a wait for the GPU after every ten
+// frames, and the median of the later half of those tens taken. Timed one frame at a time in a burst
+// of thirty - as this did until December 2026 - a short frame's reading was mostly not the frame: the
+// clock steps by 0.1 ms, each wait costs about a tenth of a millisecond whatever was drawn, and a GPU
+// kept busy for 30 ms at a time changes its speed over a long run (a 1 ms frame has read 2.6 ms).
+// Every row is timed this way, long frames too, so that the two libraries in a row never differ in
+// how they were timed. What it reads is frames a second turned upside down: the JavaScript of one
+// frame may run while the GPU draws the one before, as in an app, so a frame of 2 ms of each reads
+// nearer 2 ms than 4.
+const STEADY_MS = 1000
+const PER_WAIT = 10
+// and at least this many tens, however long the frame
+const LEAST = 4
+
 /**
- * Median ms of fn() with the GPU waited for.
+ * Median ms of fn(), drawn flat out with the GPU waited for after every ten.
  * @param {() => void} fn @param {WebGL2RenderingContext | WebGL2RenderingContext[]} contexts every context drawn
  */
-export async function frames(fn, contexts, n = 30) {
+export async function frames(fn, contexts) {
   const all = [contexts].flat()
   const syncAll = () => all.forEach(sync)
+  // a wait is one read a context: with twenty contexts, twenty times the frames between waits
+  const per = PER_WAIT * all.length
   for (let i = 0; i < 3; i++) fn()
   syncAll()
-  const times = []
-  for (let i = 0; i < n; i++) {
-    const t = performance.now()
-    fn()
+  const each = []
+  const start = performance.now()
+  let last = start
+  while (last - start < STEADY_MS || each.length < LEAST) {
+    for (let i = 0; i < per; i++) fn()
     syncAll()
-    times.push(performance.now() - t)
-    if (i % 10 === 9) await nextFrame()
+    const now = performance.now()
+    each.push((now - last) / per)
+    last = now
+    // a long frame's tens: the page gets a turn between them
+    if (now - start > STEADY_MS) await nextFrame()
   }
-  return median(times)
+  await nextFrame()
+  return median(each.slice(each.length >> 1))
 }
 
 /**

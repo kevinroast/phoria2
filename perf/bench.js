@@ -62,12 +62,12 @@ async function bars() {
   const pUpdate = await frames(() => {
     fillBars(pbars.instanceMatrices, BARS, performance.now() / 1000)
     pbars.needsUpdate()
-  }, view.renderer.gl, 10)
+  }, view.renderer.gl)
   const pUpdateFrame = await frames(() => {
     fillBars(pbars.instanceMatrices, BARS, performance.now() / 1000)
     pbars.needsUpdate()
     view.render()
-  }, view.renderer.gl, 15)
+  }, view.renderer.gl)
 
   // picking: phoria2 on the GPU - what the main thread spends on a hover, and a click's full wait
   const points = Array.from({ length: 12 }, (_, i) => [80 + ((i * 263) % 640), 80 + ((i * 151) % 440)])
@@ -99,12 +99,12 @@ async function bars() {
   const tUpdate = await frames(() => {
     fillBars(/** @type {Float32Array} */ (tbars.instanceMatrix.array), BARS, performance.now() / 1000)
     tbars.instanceMatrix.needsUpdate = true
-  }, t.gl, 10)
+  }, t.gl)
   const tUpdateFrame = await frames(() => {
     fillBars(/** @type {Float32Array} */ (tbars.instanceMatrix.array), BARS, performance.now() / 1000)
     tbars.instanceMatrix.needsUpdate = true
     t.renderer.render(t.scene, t.camera)
-  }, t.gl, 15)
+  }, t.gl)
   const raycaster = new THREE.Raycaster()
   const tPick = []
   for (const [x, y] of points) {
@@ -346,7 +346,7 @@ async function views() {
   const pBuild = performance.now() - t0
   const pLost = lostCount()
   const pContexts = [...new Set(tiles.map((v) => v.renderer.gl))]
-  const pAll = await frames(() => tiles.forEach((v) => v.render()), pContexts, 10)
+  const pAll = await frames(() => tiles.forEach((v) => v.render()), pContexts)
   const contexts = pContexts.length
   const pDrawn = tiles.filter((v) => !v.renderer.gl.isContextLost()).length
   await new Promise((r) => setTimeout(r, 300))
@@ -367,7 +367,7 @@ async function views() {
   threes.forEach((t) => sync(t.gl))
   const tBuild = performance.now() - t0
   // only contexts still alive draw; waiting on a lost one returns at once
-  const tAll = await frames(() => threes.forEach((t) => t.renderer.render(t.scene, t.camera)), threes.map((t) => t.gl), 10)
+  const tAll = await frames(() => threes.forEach((t) => t.renderer.render(t.scene, t.camera)), threes.map((t) => t.gl))
   await new Promise((r) => setTimeout(r, 300))
   const tLostCount = tLost()
   const tDrawn = threes.filter((t) => !t.gl.isContextLost()).length
