@@ -76,7 +76,7 @@ float ltcIntegral(vec3 n, vec3 v, mat3 mInv, vec3 corners[4]) {
       vec3 radiance = emitted;
 #ifdef SPOT_SHADOWS
       float tile = uRectShadow[i];
-      if (tile >= 0.0) radiance *= spotShadow(int(tile), surfaceNormal, d);
+      if (tile >= 0.0) radiance *= spotShadow(int(tile), surfaceNormal, d, 1.0);
 #ifdef CAUSTICS
       if (tile >= 0.0 && tile == uCausticTile) radiance += emitted * causticBent();
 #endif
@@ -96,7 +96,7 @@ float ltcIntegral(vec3 n, vec3 v, mat3 mInv, vec3 corners[4]) {
 #endif
 ${throughLight(`vec3 light = emitted * asPoint;
 #ifdef SPOT_SHADOWS
-      if (tile >= 0.0) light *= spotShadow(int(tile), -surfaceNormal, d);
+      if (tile >= 0.0) light *= spotShadow(int(tile), -surfaceNormal, d, 1.0);
 #endif`)}
     }
   }

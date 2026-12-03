@@ -622,14 +622,29 @@ export const throughLight = (light) => /* glsl */ `
     }
 #endif`
 
+// How far the surface is turned to the light `l`, for that light's shadow lookup: at nothing or
+// less every lobe of LIGHT_CONTRIBUTION returns nothing, so what is in the light's way doesn't
+// matter and the lookup isn't made (shadowAt and the others return at once) - with soft shadows that
+// is a hundred reads a pixel saved on every surface facing away. A toon ramp's darkest tone need not
+// be black, so toon always looks.
+const TURNED = /* glsl */ `
+#ifdef TOON
+    float turned = 1.0;
+#elif defined(CLEARCOAT)
+    float turned = max(dot(n, l), dot(coatNormal, l));
+#else
+    float turned = dot(n, l);
+#endif`
+
 // directional lights: parallel, from far away; the shadow-casting one always comes first
 const DIRECTIONAL_LIGHTS = /* glsl */ `
 #if NUM_DIRECTIONAL > 0
   for (int i = 0; i < NUM_DIRECTIONAL; i++) {
     vec3 l = uDirectionalDirection[i];
     vec3 radiance = uDirectionalColor[i];
+${TURNED}
 #ifdef SHADOW
-    if (i == 0) radiance *= sunShadow(surfaceNormal, l);
+    if (i == 0) radiance *= sunShadow(surfaceNormal, l, turned);
 #ifdef CAUSTICS
     if (i == 0 && uCausticTile < 0.0) radiance += uDirectionalColor[i] * causticBent();
 #endif
@@ -637,7 +652,7 @@ const DIRECTIONAL_LIGHTS = /* glsl */ `
 ${LIGHT_CONTRIBUTION}
 ${throughLight(`vec3 light = uDirectionalColor[i];
 #ifdef SHADOW
-      if (i == 0) light *= sunShadow(-surfaceNormal, l);
+      if (i == 0) light *= sunShadow(-surfaceNormal, l, 1.0);
 #endif`)}
   }
 #endif`
@@ -656,24 +671,25 @@ const PUNCTUAL_LIGHTS = /* glsl */ `
     float cosAngle = dot(-l, uPunctualDirection[i]);
     float cone = smoothstep(uPunctualCone[i].x, uPunctualCone[i].y, cosAngle);
     vec3 radiance = uPunctualColor[i] * falloff * cone;
+${TURNED}
 #ifdef SPOT_SHADOWS
     float tile = uPunctualShadow[i];
-    if (tile >= 0.0 && cone > 0.0) radiance *= spotShadow(int(tile), surfaceNormal, d);
+    if (tile >= 0.0 && cone > 0.0) radiance *= spotShadow(int(tile), surfaceNormal, d, turned);
 #ifdef CAUSTICS
     // bent light, its cone taken where it went through the glass - it lands inside the beam or not
     if (tile >= 0.0 && tile == uCausticTile) radiance += uPunctualColor[i] * falloff * causticBent();
 #endif
 #endif
 #ifdef POINT_SHADOW
-    if (float(i) == uPointShadowIndex) radiance *= pointShadowAt(uPunctualPosition[i], surfaceNormal, d);
+    if (float(i) == uPointShadowIndex) radiance *= pointShadowAt(uPunctualPosition[i], surfaceNormal, d, turned);
 #endif
 ${LIGHT_CONTRIBUTION}
 ${throughLight(`vec3 light = uPunctualColor[i] * falloff * cone;
 #ifdef SPOT_SHADOWS
-      if (tile >= 0.0 && cone > 0.0) light *= spotShadow(int(tile), -surfaceNormal, d);
+      if (tile >= 0.0 && cone > 0.0) light *= spotShadow(int(tile), -surfaceNormal, d, 1.0);
 #endif
 #ifdef POINT_SHADOW
-      if (float(i) == uPointShadowIndex) light *= pointShadowAt(uPunctualPosition[i], -surfaceNormal, d);
+      if (float(i) == uPointShadowIndex) light *= pointShadowAt(uPunctualPosition[i], -surfaceNormal, d, 1.0);
 #endif`)}
   }
 #endif`
@@ -1179,8 +1195,8 @@ vec3 causticBent() {
 #ifdef SHADOW
 // the shadow-casting directional light's share that reaches here, coloured by any glass it came
 // through - for the caustic light, only what didn't go through thick glass (that is bent, and added)
-vec3 sunShadow(vec3 n, vec3 l) {
-  vec3 lit = vec3(shadowAt(n, l));
+vec3 sunShadow(vec3 n, vec3 l, float turned) {
+  vec3 lit = vec3(shadowAt(n, l, turned));
 #ifdef SHADOW_GLASS
   vec4 s = uShadowMatrix * vec4(vWorldPosition + n * uShadowBias, 1.0);
   lit *= glassLayer(uShadowGlass, s.xyz / s.w, vec4(0.0, 0.0, 1.0, 1.0));
@@ -1194,8 +1210,8 @@ vec3 sunShadow(vec3 n, vec3 l) {
 #ifdef SPOT_SHADOWS
 // a spot or rect light's share that reaches here, coloured by any glass it came through - for the
 // caustic light, only what didn't go through thick glass (that is bent, and added)
-vec3 spotShadow(int k, vec3 n, float distance) {
-  vec3 lit = vec3(spotShadowAt(k, n, distance));
+vec3 spotShadow(int k, vec3 n, float distance, float turned) {
+  vec3 lit = vec3(spotShadowAt(k, n, distance, turned));
 #ifdef SPOT_SHADOWS_GLASS
   vec4 s = uSpotShadowMatrix[k] * vec4(vWorldPosition + n * uSpotShadowBias[k] * distance, 1.0);
   if (s.w > 0.0) lit *= glassLayer(uSpotShadowGlass, s.xyz / s.w, uSpotShadowTile[k]);

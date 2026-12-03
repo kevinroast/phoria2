@@ -105,8 +105,14 @@ vec2 softSlope(vec3 n, vec3 a, vec3 b, vec3 g, float limit) {
 }
 `,
   'shadow': /* glsl */ `
-// 0 in shadow to 1 lit: nine hardware-filtered comparisons, for a soft edge a few texels wide
-float shadowAt(vec3 n, vec3 l) {
+// 0 in shadow to 1 lit: nine hardware-filtered comparisons, for a soft edge a few texels wide.
+// turned: how far the surface is turned to the light, worked out in the light loops - or 1.0, to
+// look whatever it is
+float shadowAt(vec3 n, vec3 l, float turned) {
+  // a surface turned away from the light gets none of it, whatever is in the way: no lookup. The
+  // test is here and not round the call - inside the light loop D3D's compiler flattens a branch
+  // round a texture read, and both sides run
+  if (turned <= 0.0) return 1.0;
   // push the lookup out along the normal, more on surfaces turned away from the light
   vec3 p = vWorldPosition + n * uShadowBias * (1.0 - 0.5 * clamp(dot(n, l), 0.0, 1.0));
   vec4 s = uShadowMatrix * vec4(p, 1.0);
@@ -158,7 +164,8 @@ float shadowAt(vec3 n, vec3 l) {
 `,
   'spot-shadows': /* glsl */ `
 // up to four spot lights' shadows share one depth map, a tile each
-float spotShadowAt(int k, vec3 n, float distance) {
+float spotShadowAt(int k, vec3 n, float distance, float turned) {
+  if (turned <= 0.0) return 1.0;
   // push the lookup out along the normal, more for surfaces further from the light
   vec3 p = vWorldPosition + n * uSpotShadowBias[k] * distance;
   vec4 s = uSpotShadowMatrix[k] * vec4(p, 1.0);
@@ -227,7 +234,8 @@ float spotShadowAt(int k, vec3 n, float distance) {
   'point-shadow': /* glsl */ `
 // a point light's shadow: the depth cube looked up along the way from the light, compared with
 // this point's depth in whichever face it falls in
-float pointShadowAt(vec3 light, vec3 n, float distance) {
+float pointShadowAt(vec3 light, vec3 n, float distance, float turned) {
+  if (turned <= 0.0) return 1.0;
   // push the lookup out along the normal, more for surfaces further from the light
   vec3 d = vWorldPosition + n * uPointShadowBias * distance - light;
   vec3 a = abs(d);
