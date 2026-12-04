@@ -24,7 +24,7 @@ const run = (scene, s, t = { now: 0 }) => {
 const linesOf = (c) => c.marks.find((m) => m.constructor.type === 'lines')
 const dotsOf = (c) => c.marks.find((m) => m.constructor.type === 'points')
 /** The x of each line vertex drawn. */
-const xs = (c) => [...linesOf(c).geometry.positions].filter((_, i) => i % 3 === 0)
+const xs = (c) => [...linesOf(c).geometry.positions.subarray(0, linesOf(c).geometry.drawnVertices * 3)].filter((_, i) => i % 3 === 0)
 /** Where the dot for a row is drawn, or undefined. */
 const dotX = (c, pred) => {
   const dots = dotsOf(c), i = dots.data.findIndex(pred)
@@ -99,7 +99,7 @@ describe('a line keyed by x', () => {
     c.update(rows(0, 10, ['a']))
     run(scene, 1)
     expect(dotsOf(c).data.length).toBe(10)
-    expect(linesOf(c).geometry.positions.length).toBe(9 * 6)
+    expect(linesOf(c).geometry.drawnVertices).toBe(9 * 2)
   })
 
   it('scrolls an area too, its fill cut at the box with its line', () => {

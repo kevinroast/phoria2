@@ -7,6 +7,7 @@ import { Texture } from '../material/Texture.js'
 import { InstancedMesh, Lines, Mesh, Points } from '../scene/drawables.js'
 import { fail } from '../validate.js'
 import { distinct, scaleColor } from './scales.js'
+import { keep, room, written } from './kept.js'
 
 /**
  * Where a row stacks: on the others at its x and in its depth series, negatives down from zero on
@@ -340,51 +341,66 @@ export function lineMark(ctx, area) {
     },
     apply(state, target) {
       const { lengths, colors, clip } = target.shape
-      const seg = [], segColors = [], dotPos = [], dotColors = [], dotRows = [], tri = [], triColors = [], index = []
+      const n = state.length / 4
+      // kept geometry, written in place: a segment (two vertices) a point at most, a dot a point, and
+      // for an area four vertices and six indices a segment
+      const L = lines.geometry = room(lines.geometry, 2 * n)
+      const D = dots.geometry = room(dots.geometry, n)
+      const F = fill ? (fill.geometry = room(fill.geometry, 4 * n, { indices: 6 * n })) : null
+      const lp = L.positions, lc = /** @type {Float32Array} */ (L.colors), dp = D.positions, dc = /** @type {Float32Array} */ (D.colors)
+      const fp = F ? F.positions : lp, fc = F ? /** @type {Float32Array} */ (F.colors) : lc, fi = F ? /** @type {Uint32Array} */ (F.indices) : null
+      /** @type {any[]} */
+      const dotRows = []
+      let lv = 0, dv = 0, fv = 0, fx = 0
       // what is drawn is cut at the ends of the x axis: a scrolling line slides out of the box at one
       // end and in at the other, rather than through its walls
       const [lo, hi] = clip ?? [-Infinity, Infinity]
-      const quad = (ax, ay, az, ab, bx, by, bz, bb, c) => {
-        const v = triColors.length / 3
-        tri.push(ax, ay, az, ax, ab, az, bx, by, bz, bx, bb, bz)
-        triColors.push(...c, ...c, ...c, ...c)
-        index.push(v, v + 1, v + 2, v + 1, v + 3, v + 2)
+      /** @param {Float32Array} p @param {Float32Array} c @param {number} v @param {number} x @param {number} y @param {number} z @param {number[]} rgb */
+      const put = (p, c, v, x, y, z, rgb) => {
+        p[v * 3] = x; p[v * 3 + 1] = y; p[v * 3 + 2] = z
+        c[v * 3] = rgb[0]; c[v * 3 + 1] = rgb[1]; c[v * 3 + 2] = rgb[2]
       }
       let i = 0
-      lengths.forEach((n, s) => {
+      lengths.forEach((/** @type {number} */ len, /** @type {number} */ s) => {
         const c = colors[s]
-        for (let k = 0; k < n; k++, i++) {
-          const [px, py, pz, base] = state.subarray(i * 4, i * 4 + 4)
+        for (let k = 0; k < len; k++, i++) {
+          const o = i * 4
+          const px = state[o], py = state[o + 1], pz = state[o + 2], base = state[o + 3]
           if (px >= lo && px <= hi) {
-            dotPos.push(px, py, pz)
-            dotColors.push(...c)
+            put(dp, dc, dv++, px, py, pz, c)
             dotRows.push(target.rows[i])
           }
           if (k === 0) continue
-          let [ax, ay, az, ab] = state.subarray((i - 1) * 4, i * 4)
+          let ax = state[o - 4], ay = state[o - 3], az = state[o - 2], ab = state[o - 1]
           let bx = px, by = py, bz = pz, bb = base
           // the segment's part inside the axis
           if ((ax < lo && bx < lo) || (ax > hi && bx > hi)) continue
-          const at = (x) => (bx === ax ? 0 : (x - ax) / (bx - ax))
-          const cut = (t) => [ax + (bx - ax) * t, ay + (by - ay) * t, az + (bz - az) * t, ab + (bb - ab) * t]
-          const t0 = ax < lo ? at(lo) : ax > hi ? at(hi) : 0
-          const t1 = bx < lo ? at(lo) : bx > hi ? at(hi) : 1
+          const t0 = ax < lo ? (lo - ax) / (bx - ax) : ax > hi ? (hi - ax) / (bx - ax) : 0
+          const t1 = bx < lo ? (lo - ax) / (bx - ax) : bx > hi ? (hi - ax) / (bx - ax) : 1
           if (t0 !== 0 || t1 !== 1) {
-            const a = cut(t0), b = cut(t1)
-            ;[ax, ay, az, ab] = a
-            ;[bx, by, bz, bb] = b
+            const x0 = ax, y0 = ay, z0 = az, b0 = ab, dx = bx - ax, dy = by - ay, dz = bz - az, db = bb - ab
+            ax = x0 + dx * t0; ay = y0 + dy * t0; az = z0 + dz * t0; ab = b0 + db * t0
+            bx = x0 + dx * t1; by = y0 + dy * t1; bz = z0 + dz * t1; bb = b0 + db * t1
           }
-          seg.push(ax, ay, az, bx, by, bz)
-          segColors.push(...c, ...c)
-          if (fill) quad(ax, ay, az, ab, bx, by, bz, bb, c)
+          put(lp, lc, lv++, ax, ay, az, c)
+          put(lp, lc, lv++, bx, by, bz, c)
+          if (fi) {
+            // a quad from the line down to its base
+            put(fp, fc, fv, ax, ay, az, c)
+            put(fp, fc, fv + 1, ax, ab, az, c)
+            put(fp, fc, fv + 2, bx, by, bz, c)
+            put(fp, fc, fv + 3, bx, bb, bz, c)
+            fi[fx] = fv; fi[fx + 1] = fv + 1; fi[fx + 2] = fv + 2; fi[fx + 3] = fv + 1; fi[fx + 4] = fv + 3; fi[fx + 5] = fv + 2
+            fv += 4
+            fx += 6
+          }
         }
       })
-      lines.geometry = replace(lines.geometry, seg.length ? { positions: seg, colors: segColors } : { positions: [0, 0, 0, 0, 0, 0] })
-      dots.geometry = replace(dots.geometry, { positions: dotPos.length ? dotPos : [0, 0, 0], colors: dotPos.length ? dotColors : [0, 0, 0] })
-      dots.geometry.drawCount = dotPos.length / 3
+      written(L, lv)
+      written(D, dv)
+      if (F) written(F, fv, fx)
       dots.material.size = target.shape.dense ? 4 : 7
       dots.data = dotRows
-      if (fill) fill.geometry = replace(fill.geometry, index.length ? { positions: tri, colors: triColors, indices: index } : { positions: [0, 0, 0, 0, 0, 0, 0, 0, 0] })
     },
   }
 }
@@ -631,7 +647,7 @@ export function surfaceMark(ctx) {
         // the heights given, or about contours.count of the y axis's ticks, leaving out its two ends
         const values = contours.values ?? y.ticks(contours.count).filter((v) => y(v) > lo + 1e-6 && y(v) < hi - 1e-6)
         const segments = contourSegments(positions, nx, nz, values.map((v) => y(v)), contours.place)
-        lines.geometry = replace(lines.geometry, { positions: segments.length ? segments : [0, 0, 0, 0, 0, 0] })
+        lines.geometry = keep(lines.geometry, segments)
       }
     },
   }
@@ -685,7 +701,7 @@ export function curveMark(ctx) {
           data.push(target.rows[i])
         }
       }
-      lines.geometry = replace(lines.geometry, positions.length ? { positions, colors } : { positions: [0, 0, 0, 0, 0, 0] })
+      lines.geometry = keep(lines.geometry, positions, colors)
       lines.data = data
     },
   }

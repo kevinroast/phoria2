@@ -142,7 +142,7 @@ describe("the network chart's hover", () => {
     // n0 is now the last row; its two links start or end where it is drawn
     const row = mesh.data.findIndex((r) => r.id === 'n0')
     const at = [...mesh.instanceMatrices.subarray(row * 16 + 12, row * 16 + 15)]
-    const p = active.geometry.positions
+    const p = active.geometry.positions.subarray(0, active.geometry.drawnVertices * 3)
     const ends = Array.from({ length: p.length / 3 }, (_, i) => [p[i * 3], p[i * 3 + 1], p[i * 3 + 2]])
     expect(ends).toHaveLength(4)
     expect(ends.filter((e) => e.every((v, k) => Math.abs(v - at[k]) < 1e-5))).toHaveLength(2)

@@ -8,6 +8,7 @@ import { InstancedMesh, Lines, Points } from '../scene/drawables.js'
 import { Color } from '../value/Color.js'
 import { describe, fail } from '../validate.js'
 import { grow, labelsOf } from './marks.js'
+import { keep } from './kept.js'
 
 /** @import { MarkContext, Mark } from './marks.js' */
 
@@ -102,8 +103,7 @@ export function networkMark(ctx) {
       })
       linkNodes.forEach((node, i) => {
         const bucket = byWidth[i]
-        node.geometry.dispose()
-        node.geometry = new Geometry(bucket.positions.length ? { positions: bucket.positions, colors: bucket.colors } : { positions: [0, 0, 0, 0, 0, 0] })
+        node.geometry = keep(node.geometry, bucket.positions, bucket.colors)
         node.visible = bucket.positions.length > 0
         node.data = bucket.rows
       })
@@ -159,8 +159,7 @@ export function networkMark(ctx) {
       const a = indexNow.get(l[source]), b = indexNow.get(l[target])
       if (a !== undefined && b !== undefined) p.push(...at[a], ...at[b])
     }
-    active.geometry.dispose()
-    active.geometry = new Geometry({ positions: p })
+    active.geometry = keep(active.geometry, p)
   }
 
   /** the hovered node's neighbours by key, and what they were found for @type {{ key: unknown, links: any[], near: Set<unknown> } | null} */

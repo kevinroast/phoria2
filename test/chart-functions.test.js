@@ -139,11 +139,11 @@ describe('curves', () => {
     const c = chart({ mark: 'curve', fn: helix, t: [0, 4 * Math.PI], samples: 100, size: 4 })
     const lines = c.marks[0]
     expect(lines).toBeInstanceOf(Lines)
-    expect(lines.geometry.vertexCount).toBe(99 * 2)
+    expect(lines.geometry.drawnVertices).toBe(99 * 2)
     expect(lines.material.width).toBe(4)
     expect(lines.data).toHaveLength(99)
     expect(lines.data[0].t).toBeCloseTo(4 * Math.PI / 99)
-    const colors = /** @type {Float32Array} */ (lines.geometry.colors)
+    const colors = /** @type {Float32Array} */ (lines.geometry.colors).subarray(0, 99 * 2 * 3)
     expect([...colors.slice(0, 3)]).not.toEqual([...colors.slice(-3)])
     expect(c.spec.options.equal).toBe(true)
   })
@@ -152,7 +152,7 @@ describe('curves', () => {
     const rows = [{ x: 0, y: 0, z: 0, id: 'a' }, { x: 2, y: 1, z: 0, id: 'a' }, { x: 1, y: 2, z: 1, id: 'a' }, { x: 0, y: 0, z: 2, id: 'b' }, { x: 1, y: 0, z: 2, id: 'b' }]
     const c = chart({ mark: 'curve', data: rows, x: 'x', y: 'y', z: 'z', detail: 'id' })
     // 2 segments for a, 1 for b
-    expect(c.marks[0].geometry.vertexCount).toBe(6)
+    expect(c.marks[0].geometry.drawnVertices).toBe(6)
   })
 })
 
@@ -211,22 +211,22 @@ describe('contours', () => {
     const lines = on.marks[1]
     expect(lines).toBeInstanceOf(Lines)
     // a ring at height 0.5: every point on it at that height, about 0.71 out from the middle
-    const p = lines.geometry.positions, y = on.scales.y, x = on.scales.x, z = on.scales.z
+    const p = lines.geometry.positions.subarray(0, lines.geometry.drawnVertices * 3), y = on.scales.y, x = on.scales.x, z = on.scales.z
     for (let i = 0; i < p.length; i += 3) {
       expect(p[i + 1]).toBeCloseTo(y(0.5), 4)
       expect(Math.hypot(x.invert(p[i]), z.invert(p[i + 2]))).toBeCloseTo(Math.SQRT1_2, 1)
     }
     const both = chart({ mark: 'surface', fn: bowl, x: [-1, 1], z: [-1, 1], samples: 21, contours: { values: [0.5], place: 'both' } })
-    expect(both.marks[1].geometry.vertexCount).toBe(lines.geometry.vertexCount * 2)
+    expect(both.marks[1].geometry.drawnVertices).toBe(lines.geometry.drawnVertices * 2)
     const floor = chart({ mark: 'surface', fn: bowl, x: [-1, 1], z: [-1, 1], samples: 21, contours: { values: [0.5], place: 'floor' } })
-    const fp = floor.marks[1].geometry.positions
+    const fp = floor.marks[1].geometry.positions.subarray(0, floor.marks[1].geometry.drawnVertices * 3)
     for (let i = 1; i < fp.length; i += 3) expect(fp[i]).toBe(0)
   })
 
   it('takes a count of the y axis ticks, and says what is wrong', () => {
     const c = chart({ mark: 'surface', fn: bowl, x: [-1, 1], z: [-1, 1], samples: 11, contours: true })
     expect(c.spec.options.contours).toMatchObject({ count: 10, place: 'surface' })
-    expect(c.marks[1].geometry.vertexCount).toBeGreaterThan(0)
+    expect(c.marks[1].geometry.drawnVertices).toBeGreaterThan(0)
     expect(() => normalise({ mark: 'curve', fn: (t) => [t, t, t], t: [0, 1], contours: true })).toThrow("'contours' are lines of equal height on a surface")
     expect(() => normalise({ mark: 'surface', fn: bowl, x: [0, 1], z: [0, 1], contours: { at: 2 } })).toThrow("contours has no 'at'")
     expect(() => normalise({ mark: 'surface', fn: bowl, x: [0, 1], z: [0, 1], contours: { place: 'under' } })).toThrow("contours' place is 'surface', 'floor' or 'both'")
