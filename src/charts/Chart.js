@@ -68,10 +68,26 @@ export class Chart extends Group {
   // what is drawn now: its state, and the layout that state is in
   /** @type {Float32Array | null} */ #current = null
   /** @type {Target | null} */ #shown = null
-  /** @type {{ from: Float32Array, to: Float32Array, t: number, frame: Target, final: Target } | null} */ #tween = null
+  /** @type {{ from: Float32Array, to: Float32Array, t: number, frame: Target, final: Target, pace?: { duration: number, ease: string } | null } | null} */ #tween = null
   /** @type {Record<string, any>} the scales before the latest update */ #was = {}
   // a chart with time: true - its clock, in seconds, handed to fn as t
   #time = 0
+  // the scene's clock as this chart has seen it, in seconds - for the pace of appends
+  #clock = 0
+  // live data (append()): on since the first append, until update() brings new data
+  #live = {
+    on: false,
+    /** @type {number | { time: number } | null} how many rows a series keeps, or how far back in x */
+    window: /** @type {number | { time: number } | null} */ (null),
+    /** @type {number[]} the clock at the last few appends */
+    times: /** @type {number[]} */ ([]),
+    /** @type {[number, number] | null} the y domain shown, which shrinks only lazily */
+    y: /** @type {[number, number] | null} */ (null),
+    /** @type {number | null} since when the data has used under half the y domain */
+    low: /** @type {number | null} */ (null),
+    /** @type {{ duration: number, ease: string } | null} the next tween's pace: until the next append is due */
+    pace: /** @type {{ duration: number, ease: string } | null} */ (null),
+  }
 
   /** @param {Record<string, any>} spec mark, data, channels and options - and node options such as position */
   constructor(spec) {
@@ -97,7 +113,7 @@ export class Chart extends Group {
     return { mark: s.mark, channels: s.channels, options: s.options }
   }
 
-  /** The data as given. */
+  /** The data as given - after append(), the rows in its window. */
   get data() {
     return this.#input.data
   }
@@ -117,8 +133,123 @@ export class Chart extends Group {
   update(change) {
     const data = Array.isArray(change) || (change && 'nodes' in change && 'links' in change)
     this.#input = data ? { ...this.#input, data: change } : { ...this.#input, ...change }
+    // new data is a new start: no longer the rows appended so far
+    if (data || (change && typeof change === 'object' && 'data' in change)) this.#live = { on: false, window: null, times: [], y: null, low: null, pace: null }
     this.#rebuild(true)
     return this
+  }
+
+  /**
+   * Add rows to the chart - live data, as it arrives - and keep only a window of them: the oldest go
+   * as the newest come in, and lines and areas scroll.
+   *
+   *     latency.append(rows, { window: 120 })              // the last 120 rows of each series
+   *     latency.append(rows, { window: { time: 60_000 } }) // the last minute, by x
+   *
+   * The window is kept for later appends until another is given. A number counts rows a series (by
+   * colour, or detail, or z), in the order they were appended; `{ time }` keeps the rows within that
+   * much of the newest x (milliseconds, for dates) and holds the x axis to exactly that span, so it
+   * slides evenly. Rows appended at a steady pace - up to 2 s apart - glide: each tween lasts until the
+   * next append is due, at an even speed, unless `transition` sets a duration. On appended data, an x
+   * axis of numbers isn't rounded out to nice ends (`scale: { nice: true }` rounds it), and the y axis
+   * grows at once but shrinks only once the data has used under half of it for 5 s - unless its
+   * domain is set. `update()` with new data starts afresh.
+   * @param {any | any[]} rows a row or an array of them
+   * @param {{ window?: number | { time: number } }} [options]
+   * @returns {this}
+   */
+  append(rows, options = {}) {
+    const data = this.#input.data
+    if (!Array.isArray(data)) fail('Chart', `append() adds rows to a chart of rows - this one's data is ${describe(data)}`)
+    const added = Array.isArray(rows) ? rows : [rows]
+    if (added.some((r) => !r || typeof r !== 'object')) fail('Chart', `append() takes a row (an object) or an array of them, got ${describe(rows)}`)
+    if (!options || typeof options !== 'object') fail('Chart', `append()'s options are { window }, got ${describe(options)}`)
+    const live = this.#live
+    if (options.window !== undefined) live.window = checkWindow(options.window)
+    live.on = true
+    // the pace: rows that come at a steady rate glide from one append to the next
+    live.times.push(this.#clock)
+    if (live.times.length > 5) live.times.shift()
+    const gaps = live.times.slice(1).map((t, i) => t - live.times[i]).sort((a, b) => a - b)
+    const gap = gaps.length ? gaps[gaps.length >> 1] : 0
+    const o = this.#input.transition
+    live.pace = gap > 1 / 120 && gap <= 2 && !(o && typeof o === 'object' && o.duration !== undefined)
+      ? { duration: gap, ease: (o && typeof o === 'object' && o.ease) || 'linear' } : null
+    this.#input = { ...this.#input, data: this.#windowed([...data, ...added]) }
+    this.#rebuild(true)
+    return this
+  }
+
+  /** The rows within the window (append()). @param {any[]} rows */
+  #windowed(rows) {
+    const win = this.#live.window
+    if (win === null) return rows
+    const ch = /** @type {ReturnType<typeof normalise>} */ (this.#spec).channels
+    if (typeof win === 'number') {
+      // the last so many of each series, counted back from the newest
+      const by = ch.color?.field ? ch.color : ch.detail ?? (ch.z?.field ? ch.z : null)
+      if (!by) return rows.length > win ? rows.slice(rows.length - win) : rows
+      /** @type {Map<string, number>} */
+      const counts = new Map()
+      const keep = new Array(rows.length)
+      for (let i = rows.length - 1; i >= 0; i--) {
+        const k = String(by.get(rows[i])), n = (counts.get(k) ?? 0) + 1
+        counts.set(k, n)
+        keep[i] = n <= win
+      }
+      return rows.filter((_, i) => keep[i])
+    }
+    const x = ch.x
+    if (!x?.field) fail('Chart', "append()'s window: { time } keeps rows by x - this chart has no x field")
+    const at = (/** @type {any} */ r) => +toDate(x.get(r))
+    let newest = -Infinity
+    for (const r of rows) newest = Math.max(newest, at(r))
+    return rows.filter((r) => at(r) >= newest - win.time)
+  }
+
+  /**
+   * Live data's own axes: x held to the time window's span and not rounded to nice ends, and y's
+   * domain as shown - grown at once to take in the data, shrunk lazily.
+   * @param {ReturnType<typeof normalise>} spec @param {[number, number, number]} box
+   */
+  #liveScales(spec, box) {
+    const live = this.#live, ch = spec.channels
+    /** @type {{ stream: true, x?: [number, number], y?: [number, number] }} */
+    const opts = { stream: true }
+    const win = live.window
+    if (win !== null && typeof win === 'object' && ch.x?.field && !ch.x.scale.domain && spec.rows.length) {
+      let newest = -Infinity
+      for (const r of spec.rows) newest = Math.max(newest, +toDate(ch.x.get(r)))
+      opts.x = [newest - win.time, newest]
+    }
+    let scales = scalesFor(spec, box, null, opts)
+    const y = ch.y, fresh = /** @type {any} */ (scales.y)
+    const lazy = y?.field && y.type === 'quantitative' && !y.scale.domain && y.scale.type !== 'log' && fresh?.kind === 'linear'
+    if (!lazy) {
+      live.y = null
+      return scales
+    }
+    const [a, b] = /** @type {[number, number]} */ (fresh.domain)
+    const shown = live.y
+    let next = /** @type {[number, number]} */ ([a, b])
+    if (shown) {
+      if (a < shown[0] || b > shown[1]) {
+        // the data has gone past an end: grow at once, keeping the other end
+        next = [Math.min(a, shown[0]), Math.max(b, shown[1])]
+        live.low = null
+      } else if (b - a < (shown[1] - shown[0]) / 2) {
+        // using under half: shrink once it has been so for a while
+        live.low ??= this.#clock
+        if (this.#clock - live.low >= SHRINK_AFTER) live.low = null
+        else next = shown
+      } else {
+        next = shown
+        live.low = null
+      }
+    }
+    live.y = next
+    if (next[0] !== a || next[1] !== b) scales = scalesFor(spec, box, null, { ...opts, y: next })
+    return scales
   }
 
   /** Show only the rows that pass, animated; null shows them all. @param {((row: any) => boolean) | null} fn @returns {this} */
@@ -205,7 +336,7 @@ export class Chart extends Group {
 
     // the axes the marks were laid out with, for a mark that tweens itself (a line that scrolls)
     const was = this.scales
-    this.scales = scalesFor(spec, box, equal?.domains)
+    this.scales = this.#live.on && !equal ? this.#liveScales(spec, box) : scalesFor(spec, box, equal?.domains)
     const color = this.scales.color
     const fallback = Color.fromInput(ch.color?.field ? SCHEMES.category[0] : ch.color?.value ?? SCHEMES.category[0], 'chart()').toSRGB()
     const linkColors = spec.link.color?.field ? colorScale(spec.link.color, spec.links.map((l) => spec.link.color.get(l))) : null
@@ -279,6 +410,8 @@ export class Chart extends Group {
 
     // a chart with time redraws every frame, so a change shows at once rather than tweening
     this.#show(/** @type {Mark} */ (this.#mark).layout(visible), moves)
+    // an append's pace is for the tween it starts, if any - not a later one
+    this.#live.pace = null
     // with no tween to carry it, the frame goes straight to where it ends
     if (!this.#tween && this.#frame) frameAt(this.#frame, 1)
   }
@@ -385,7 +518,7 @@ export class Chart extends Group {
     // a mark that builds its own tween, from what is drawn and where it was heading
     const own = mark.tween && now && cur ? mark.tween({ shown: now, state: cur, goal: this.#tween?.to ?? cur, final: this.#tween?.final ?? now, scales: this.#was }, target) : null
     if (own) {
-      this.#tween = { from: own.from, to: own.to, t: 0, frame: own.frame, final: target }
+      this.#tween = { from: own.from, to: own.to, t: 0, frame: own.frame, final: target, pace: this.#takePace() }
       return this.#draw(own.from, own.frame, own.frame)
     }
     if (target.keys && mark.enter) {
@@ -427,8 +560,15 @@ export class Chart extends Group {
     } else {
       return this.#draw(target.state, target, target)
     }
-    this.#tween = { from, to, t: 0, frame, final: target }
+    this.#tween = { from, to, t: 0, frame, final: target, pace: this.#takePace() }
     this.#draw(from, frame, frame)
+  }
+
+  /** The pace an append set for the tween it starts, once. */
+  #takePace() {
+    const pace = this.#live.pace
+    this.#live.pace = null
+    return pace
   }
 
   /** @param {Float32Array} state @param {Target} frame @param {Target} shown */
@@ -440,6 +580,7 @@ export class Chart extends Group {
 
   /** @param {number} dt */
   #step(dt) {
+    this.#clock += dt
     // with motion reduced (the View's reducedMotion), flows stand still and a change shows at once
     const still = /** @type {any} */ (this.root).motionReduced === true
     if (!still) this.#mark?.tick?.(dt)
@@ -460,8 +601,8 @@ export class Chart extends Group {
     const tw = this.#tween
     if (!tw) return
     const o = this.#input.transition ?? {}
-    const duration = o.duration ?? 0.5
-    const ease = EASES[o.ease ?? 'out']
+    const duration = tw.pace?.duration ?? o.duration ?? 0.5
+    const ease = EASES[tw.pace?.ease ?? o.ease ?? 'out']
     if (!ease) fail('chart()', `transition ease '${o.ease}' - expected ${Object.keys(EASES).map((e) => `'${e}'`).join(', ')}`)
     tw.t = still ? 1 : Math.min(1, tw.t + dt / duration)
     const k = ease(tw.t)
@@ -495,6 +636,17 @@ function makeMark(mark, ctx) {
   if (mark === 'curve') return curveMark(ctx)
   if (mark === 'vector') return vectorMark(ctx)
   return networkMark(ctx)
+}
+
+// live data's y axis shrinks once the data has used under half of it for this long, in seconds
+const SHRINK_AFTER = 5
+
+/** append()'s window: rows a series, or { time } - how far back in x. @param {any} w */
+function checkWindow(w) {
+  if (w === null) return null
+  if (typeof w === 'number' && Number.isInteger(w) && w > 0) return w
+  if (w && typeof w === 'object' && typeof w.time === 'number' && w.time > 0) return { time: w.time }
+  return fail('Chart', `append()'s window is a number of rows a series, or { time } - how far back in x to keep (milliseconds, for dates); null keeps every row. Got ${describe(w)}`)
 }
 
 /** @param {ReturnType<typeof normalise>} spec @returns {[number, number, number]} */
@@ -575,7 +727,7 @@ function equalFrame(spec, box) {
  * @param {ReturnType<typeof normalise>} spec @param {[number, number, number]} box
  * @param {Record<string, [number, number]>} [domains] fixed domains, for equal units - not rounded out
  */
-function scalesFor(spec, box, domains) {
+function scalesFor(spec, box, domains, live = null) {
   const [w, h, d] = box
   const ch = spec.channels, rows = spec.rows, out = {}
   const ranges = { x: [-w / 2, w / 2], y: [0, h], z: [d / 2, -d / 2] }
@@ -594,15 +746,19 @@ function scalesFor(spec, box, domains) {
     if (banded) {
       out[name] = scaleBand({ domain: c.scale.domain ?? distinct(values), padding: 0.2, ...o })
     } else if (c.type === 'temporal') {
-      const [a, b] = extent(values.map((v) => toDate(v).getTime()))
+      const [a, b] = live?.[name] ?? extent(values.map((v) => toDate(v).getTime()))
       out[name] = scaleTime({ domain: /** @type {any} */ (c.scale.domain ?? [a, b]), ...o })
+    } else if (live?.[name] && !c.scale.domain) {
+      // live data's own domain (append()): a time window's span on x, y as shown
+      out[name] = c.scale.type === 'log' ? scaleLog({ domain: live[name], ...o }) : scaleLinear({ domain: live[name], ...o })
     } else {
       let domain = domains?.[name] ?? c.scale.domain ?? extent(values)
       // stacked bars and areas reach the totals, not the single values
       if (name === 'y' && spec.options.stack) domain = extent([0, ...stackTotals(spec)])
       if (c.scale.type === 'log') out[name] = scaleLog({ domain, ...o })
       else if (domains) out[name] = scaleLinear({ domain, ...o })
-      else out[name] = scaleLinear({ domain, nice: c.scale.nice ?? true, zero: c.scale.zero ?? (name === 'y' && ['bar', 'area'].includes(spec.mark) && !ch.y2), ...o })
+      // a live x isn't rounded to nice ends: it would step rather than slide
+      else out[name] = scaleLinear({ domain, nice: c.scale.nice ?? !(live?.stream && name === 'x'), zero: c.scale.zero ?? (name === 'y' && ['bar', 'area'].includes(spec.mark) && !ch.y2), ...o })
     }
   }
   const color = ch.color
