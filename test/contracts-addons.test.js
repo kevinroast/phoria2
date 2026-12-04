@@ -76,6 +76,7 @@ contract('chart()', {
     $schema: { value: 'https://example.com/chart.json', only: 'metadata, for editors' },
     description: { value: 'Monthly sales', read: opt('description') },
     equal: { value: true, read: opt('equal'), bad: 'yes', error: "'equal' is true or false" },
+    decimate: { value: false, read: opt('decimate'), bad: 'yes', error: "'decimate' is true or false" },
     frame: { value: false, read: (c) => c.children.some((n) => n.name === 'axes'), expect: false, bad: 'none', error: "'frame' is true (walls), false (none) or 'origin'" },
     time: { value: true, read: opt('time'), bad: 'yes', error: "'time' is true or false" },
     contours: { value: 6, read: (c) => c.spec.options.contours.count, expect: 6, bad: 'lots', error: "'contours' is true, a count" },

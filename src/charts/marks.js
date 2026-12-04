@@ -8,6 +8,7 @@ import { InstancedMesh, Lines, Mesh, Points } from '../scene/drawables.js'
 import { fail } from '../validate.js'
 import { distinct, scaleColor } from './scales.js'
 import { keep, room, written } from './kept.js'
+import { DECIMATE_OVER, along, bucketWidth, decimate } from './decimate.js'
 
 /**
  * Where a row stacks: on the others at its x and in its depth series, negatives down from zero on
@@ -275,6 +276,8 @@ export function lineMark(ctx, area) {
   const lines = new Lines({ geometry: new Geometry({ positions: [0, 0, 0, 0, 0, 0] }), material: { width: 2.5, vertexColors: true }, pickable: false })
   const dots = new Points({ geometry: emptyPoints(8), material: { size: 7, sizeAttenuation: false, vertexColors: true }, labels: labelsOf(ctx, 'above') })
   const fill = area ? new Mesh({ geometry: new Geometry({ positions: [0, 0, 0, 0, 0, 0, 0, 0, 0] }), material: { vertexColors: true, opacity: 0.55, doubleSided: true, unlit: true }, pickable: false }) : null
+  // a long series' buckets of x (decimate.js): their width kept from one layout to the next
+  let bucket = { kind: '', width: 0 }
   return {
     nodes: fill ? [fill, lines, dots] : [lines, dots],
     layout(rows) {
@@ -299,7 +302,7 @@ export function lineMark(ctx, area) {
       // in order along the x axis, whatever its type (numbers, dates or categories)
       const names = [...groups.keys()]
       const order = [...groups.values()].map((g) => g.sort((a, b) => xws[a] - xws[b]))
-      const series = order.map((g) => g.map((r) => rows[r]))
+      const lengths = order.map((g) => g.length)
       // each point keyed by its x within its series, so a window that slides tweens as a scroll
       // (scrollTween); the same x twice in a series is told apart by its order
       const keys = []
@@ -315,26 +318,45 @@ export function lineMark(ctx, area) {
         }
       }
       // stacked areas: each series sits on the running total at its x
+      const stack = ctx.spec.options.stack
       const totals = new Map()
-      const ordered = series.flat()
-      const state = new Float32Array(ordered.length * 4)
+      const ordered = new Array(n), from = new Uint32Array(n)
+      const state = new Float32Array(n * 4)
       let i = 0
-      for (const s of series) {
-        for (const row of s) {
-          const xv = ch.x.get(row), v = Number(ch.y.get(row)) || 0
-          const at = stackKey(ch, row, v)
-          const below = ctx.spec.options.stack ? totals.get(at) ?? 0 : 0
-          if (ctx.spec.options.stack) totals.set(at, below + v)
+      for (const g of order) {
+        for (const r of g) {
+          const row = rows[r], v = Number(ch.y.get(row)) || 0
+          let below = 0
+          if (stack) {
+            const at = stackKey(ch, row, v)
+            below = totals.get(at) ?? 0
+            totals.set(at, below + v)
+          }
           // an area fills down to y2 - the other edge of a band - or to what's below it
-          const edge = ch.y2 ? y(Number(ch.y2.get(row)) || 0) : y(below)
-          state.set([x(xv), y(below + v), pos(z, ch.z, row), edge], i * 4)
-          i++
+          const o = i * 4
+          state[o] = xws[r]
+          state[o + 1] = y(below + v)
+          state[o + 2] = pos(z, ch.z, row)
+          state[o + 3] = ch.y2 ? y(Number(ch.y2.get(row)) || 0) : y(below)
+          ordered[i] = row
+          from[i++] = r
         }
+      }
+      // a long series drawn as the lowest and highest point in each bucket of x - after the stack's
+      // totals, which need every point
+      let out = { rows: ordered, keys, state, lengths }
+      const kind = x?.kind
+      if (ctx.spec.options.decimate !== false && (kind === 'linear' || kind === 'log' || kind === 'time') && lengths.some((len) => len > DECIMATE_OVER)) {
+        if (bucket.kind !== kind) bucket = { kind, width: 0 }
+        const [d0, d1] = x.domain
+        bucket.width = bucketWidth(Math.abs(along(kind, d1) - along(kind, d0)), bucket.width)
+        const cut = decimate(lengths, (j) => along(kind, xvs[from[j]]), state, 4, bucket.width)
+        if (cut) out = picked(out, cut)
       }
       // dense series get smaller dots, so the line still reads - decided by the data, not by a scroll's
       // frames, which carry a point or two more on their way out
-      const dense = series.some((s) => s.length > 40)
-      return { rows: ordered, keys, state, stride: 4, shape: { lengths: series.map((s) => s.length), colors: series.map((s) => ctx.rgb(s[0])), series: names, clip: xClip(x), dense } }
+      const dense = lengths.some((len) => len > 40)
+      return { rows: out.rows, keys: out.keys, state: out.state, stride: 4, shape: { lengths: out.lengths, colors: order.map((g) => ctx.rgb(rows[g[0]])), series: names, clip: xClip(x), dense } }
     },
     tween(was, target) {
       return scrollTween(was, target, ctx.scales)
@@ -403,6 +425,22 @@ export function lineMark(ctx, area) {
       dots.data = dotRows
     },
   }
+}
+
+/**
+ * The points decimate() kept of a line's layout.
+ * @param {{ rows: any[], keys: any[], state: Float32Array }} all
+ * @param {{ keep: Uint32Array, lengths: number[] }} cut
+ */
+function picked(all, { keep, lengths }) {
+  const m = keep.length, rows = new Array(m), keys = new Array(m), state = new Float32Array(m * 4)
+  for (let p = 0; p < m; p++) {
+    const j = keep[p]
+    rows[p] = all.rows[j]
+    keys[p] = all.keys[j]
+    state[p * 4] = all.state[j * 4]; state[p * 4 + 1] = all.state[j * 4 + 1]; state[p * 4 + 2] = all.state[j * 4 + 2]; state[p * 4 + 3] = all.state[j * 4 + 3]
+  }
+  return { rows, keys, state, lengths }
 }
 
 /** A line target's points by series, then key: the index of each. @param {Target} t */

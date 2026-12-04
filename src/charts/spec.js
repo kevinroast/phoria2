@@ -26,7 +26,7 @@ import { CURVED_OPTIONS, FUNCTION_OPTIONS, placeData, sampleFunction } from './f
 export const MARKS = /** @type {Mark[]} */ (['bar', 'point', 'line', 'area', 'surface', 'curve', 'vector', 'network'])
 export const CHANNELS = ['x', 'y', 'z', 'x2', 'y2', 'color', 'size', 'opacity', 'label', 'key', 'detail']
 export const OPTIONS = ['mark', 'data', 'encoding', 'tooltip', 'box', 'stack', 'width', 'layout', 'flat', 'steps', 'seed',
-  'source', 'target', 'link', 'highlight', 'legend', 'theme', 'overlap', 'transition', 'title', '$schema', 'description', 'equal', 'frame', 'time', 'contours',
+  'source', 'target', 'link', 'highlight', 'legend', 'theme', 'overlap', 'transition', 'title', '$schema', 'description', 'equal', 'frame', 'time', 'contours', 'decimate',
   ...FUNCTION_OPTIONS, ...CHANNELS]
 export const CHANNEL_OPTIONS = ['field', 'type', 'title', 'format', 'scale', 'axis', 'value', 'priority', 'legend']
 
@@ -164,6 +164,7 @@ export function normalise(input) {
     fail('chart()', `'box' is the chart's size in the scene, [x, y, z] above 0, got ${describe(options.box)}`)
   }
   if (options.equal !== undefined && typeof options.equal !== 'boolean') fail('chart()', `'equal' is true or false, got ${describe(options.equal)}`)
+  if (options.decimate !== undefined && typeof options.decimate !== 'boolean') fail('chart()', `'decimate' is true or false, got ${describe(options.decimate)}`)
   if (options.frame !== undefined && options.frame !== true && options.frame !== false && options.frame !== 'origin') {
     fail('chart()', `'frame' is true (walls), false (none) or 'origin' (axes through zero, with arrows), got ${describe(options.frame)}`)
   }

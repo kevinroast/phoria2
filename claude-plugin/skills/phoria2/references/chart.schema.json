@@ -65,6 +65,7 @@
       "type": "array", "items": { "type": "number", "exclusiveMinimum": 0 }, "minItems": 3, "maxItems": 3
     },
     "stack": { "type": "boolean", "description": "Stack bars (by colour, when there is no z) or areas." },
+    "decimate": { "type": "boolean", "description": "Draw a line or area series of more than 3,000 points as the lowest and highest point in each bucket of x, a pixel or two wide (default true). false draws every point." },
     "width": { "type": "number", "minimum": 0, "maximum": 1, "description": "A bar's share of its band (default 0.7)." },
     "layout": {
       "description": "How a network is laid out.",
