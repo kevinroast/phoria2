@@ -179,6 +179,8 @@ export class LabelLayer {
       if (!label.visible) stats.offscreen++
       // details for closer up: until then they take no part, so they can't push other labels out
       else if (zoomedOut(label, rect.height / 2)) stats.zoomedOut++
+      // faded right out (a chart's tick on its way in or out): no part in the layout either
+      else if (label.fade !== undefined && label.fade <= 0) continue
       else if (label.occluded && label.style.overlap === 'hide') stats.occluded++
       else active.push({ label, entry: this.#entry(label, root) })
     }
@@ -241,7 +243,8 @@ export class LabelLayer {
       // each style written only when it isn't what the element has already (entry.drawn)
       const el = entry.el, box = boxes[i], drawn = entry.drawn
       show(entry, '')
-      const opacity = state === 'dim' ? DIM_OPACITY : ''
+      const fade = label.fade ?? 1
+      const opacity = state === 'dim' ? fade < 1 ? String(+DIM_OPACITY * fade) : DIM_OPACITY : fade < 1 ? String(Math.round(fade * 100) / 100) : ''
       if (drawn.opacity !== opacity) el.style.opacity = drawn.opacity = opacity
       // whole pixels keep text crisp - and the box is rounded too, so a leader meets the label where it is drawn
       box.left = Math.round(box.left)

@@ -330,7 +330,10 @@ export function lineMark(ctx, area) {
           i++
         }
       }
-      return { rows: ordered, keys, state, stride: 4, shape: { lengths: series.map((s) => s.length), colors: series.map((s) => ctx.rgb(s[0])), series: names, clip: xClip(x) } }
+      // dense series get smaller dots, so the line still reads - decided by the data, not by a scroll's
+      // frames, which carry a point or two more on their way out
+      const dense = series.some((s) => s.length > 40)
+      return { rows: ordered, keys, state, stride: 4, shape: { lengths: series.map((s) => s.length), colors: series.map((s) => ctx.rgb(s[0])), series: names, clip: xClip(x), dense } }
     },
     tween(was, target) {
       return scrollTween(was, target, ctx.scales)
@@ -379,8 +382,7 @@ export function lineMark(ctx, area) {
       lines.geometry = replace(lines.geometry, seg.length ? { positions: seg, colors: segColors } : { positions: [0, 0, 0, 0, 0, 0] })
       dots.geometry = replace(dots.geometry, { positions: dotPos.length ? dotPos : [0, 0, 0], colors: dotPos.length ? dotColors : [0, 0, 0] })
       dots.geometry.drawCount = dotPos.length / 3
-      // dense series get smaller dots, so the line still reads
-      dots.material.size = Math.max(...lengths, 0) > 40 ? 4 : 7
+      dots.material.size = target.shape.dense ? 4 : 7
       dots.data = dotRows
       if (fill) fill.geometry = replace(fill.geometry, index.length ? { positions: tri, colors: triColors, indices: index } : { positions: [0, 0, 0, 0, 0, 0, 0, 0, 0] })
     },

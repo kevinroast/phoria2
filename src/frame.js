@@ -163,6 +163,7 @@ function worldBox(i) {
  * @property {[number, number]} ndc [x, y] in -1..1
  * @property {number} depth
  * @property {boolean} visible in front of the camera and inside the view
+ * @property {number} [fade] how far shown, 0-1 (a Label's fade): 0 leaves it out
  * @property {number} scale how far zoomed in at the point: half the view's height, in world units, is 1 / scale -
  *   the layer turns it into pixels to one world unit, for minScale
  */
@@ -381,7 +382,7 @@ export function collect(scene, camera, { display = true, labels = display, light
     } else if (node.isLabel) {
       if (!labels) return
       const position = node.worldPosition
-      frame.labels.push({ key: node, node, index: null, text: node.text, content: node.content, style: node, position, ...project(position, viewProjection, view, projection[5]) })
+      frame.labels.push({ key: node, node, index: null, text: node.text, content: node.content, style: node, fade: node.fade, position, ...project(position, viewProjection, view, projection[5]) })
     } else if (node.lightKind) {
       addLight(/** @type {Light} */ (node))
     }

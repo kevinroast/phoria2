@@ -57,6 +57,17 @@ describe('a line keyed by x', () => {
     expect(dotsOf(c).data.length).toBe(20)
   })
 
+  it('keeps its dots the size the data gives them through a scroll, which carries a point more', () => {
+    const { scene, c } = make('line', rows(0, 40))
+    expect(dotsOf(c).material.size).toBe(7)
+    c.update(rows(1, 40))
+    run(scene, 0.2)
+    expect(dotsOf(c).material.size).toBe(7)
+    c.update(rows(0, 41))
+    run(scene, 1)
+    expect(dotsOf(c).material.size).toBe(4)
+  })
+
   it('moves every point by the same step as it scrolls - a slide, not a ripple', () => {
     const { scene, c } = make()
     c.update(rows(1))

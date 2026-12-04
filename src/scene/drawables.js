@@ -751,6 +751,8 @@ export class Label extends Node {
   edge = null
   /** Shown only when zoomed in this far: CSS pixels to one world unit at its point; 0 for always. */
   minScale = 0
+  /** @internal How far shown, 0-1, for a label that fades in and out as it moves (a chart's ticks); 0 takes it out of the layout. */
+  fade = 1
 
   /** @param {LabelOptions} options */
   constructor(options) {

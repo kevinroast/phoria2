@@ -7,7 +7,7 @@ import { Label } from '../scene/drawables.js'
 import { Color } from '../value/Color.js'
 import { registerType } from '../registry.js'
 import { describe, fail } from '../validate.js'
-import { chartFrame, curvedGuides, frameKey, originFrame } from './axes.js'
+import { chartFrame, curvedGuides, frameAt, frameKey, frameSettled, originFrame } from './axes.js'
 import { legend } from './legend.js'
 import { barMark, curveMark, lineMark, pointMark, stackKey, surfaceMark, vectorMark } from './marks.js'
 import { networkMark } from './network.js'
@@ -249,10 +249,17 @@ export class Chart extends Group {
     // from the rows, so a frame with them is made again each update
     const guided = frameKind === 'origin' && !!spec.coords
     const frameNow = frameKind && axes && !guided ? frameKey(frameKind, { box, theme, overlap, axes }) : null
-    if (frameNow === null || frameNow !== this.#frameKey) {
-      if (this.#frame) dropNode(this, this.#frame)
-      const frameOf = frameKind === 'origin' ? originFrame : chartFrame
-      this.#frame = frameKind && axes ? this.add(frameOf({ box, theme, overlap, axes })) : null
+    // a chart that tweens moves its ticks with its data: the new frame is made from the one drawn
+    const moves = animate && o.transition !== false && !o.time
+    // (one still moving is made again too, from where it is, as the data's tween starts again)
+    if (frameNow === null || frameNow !== this.#frameKey || (this.#frame && !frameSettled(this.#frame))) {
+      const from = this.#frame
+      const made = !frameKind || !axes ? null
+        : frameKind === 'origin' ? originFrame({ box, theme, overlap, axes })
+        : chartFrame({ box, theme, overlap, axes, from: moves ? from : null, was: moves ? was : null })
+      // after the new frame is made: it takes the labels it keeps from the old one
+      if (from) dropNode(this, from)
+      this.#frame = made ? this.add(made) : null
       const guides = this.#frame && guided ? curvedGuides({ coords: /** @type {any} */ (spec.coords), upright: spec.mark === 'curve', rows: spec.rows, scales: this.scales, theme, overlap, rings: spec.rings }) : null
       if (guides) this.#frame?.add(guides)
       this.#frameKey = frameNow
@@ -271,7 +278,9 @@ export class Chart extends Group {
     this.highlightAmount = WHOLE_TINT[spec.mark]
 
     // a chart with time redraws every frame, so a change shows at once rather than tweening
-    this.#show(/** @type {Mark} */ (this.#mark).layout(visible), animate && o.transition !== false && !o.time)
+    this.#show(/** @type {Mark} */ (this.#mark).layout(visible), moves)
+    // with no tween to carry it, the frame goes straight to where it ends
+    if (!this.#tween && this.#frame) frameAt(this.#frame, 1)
   }
 
   /** The rows shown: passing the filter, and not switched off in the legend. @param {any[]} rows */
@@ -456,6 +465,7 @@ export class Chart extends Group {
     if (!ease) fail('chart()', `transition ease '${o.ease}' - expected ${Object.keys(EASES).map((e) => `'${e}'`).join(', ')}`)
     tw.t = still ? 1 : Math.min(1, tw.t + dt / duration)
     const k = ease(tw.t)
+    if (this.#frame) frameAt(this.#frame, tw.t < 1 ? k : 1)
     const state = new Float32Array(tw.from.length)
     for (let i = 0; i < state.length; i++) state[i] = tw.from[i] + (tw.to[i] - tw.from[i]) * k
     if (tw.t < 1) return this.#draw(state, tw.frame, tw.frame)

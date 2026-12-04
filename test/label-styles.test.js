@@ -83,4 +83,19 @@ describe('label styles', () => {
     expect(elements[1].style.display).toBe('none')
     view.dispose()
   })
+
+  it('fade a label by its fade, and take one faded right out of the layout', () => {
+    const { view, labels, elements } = labelled(2)
+    labels[0].fade = 0.5
+    view.render()
+    expect(elements[0].style.opacity).toBe('0.5')
+    labels[0].fade = 0
+    view.render()
+    expect(elements[0].style.display).toBe('none')
+    labels[0].fade = 1
+    view.render()
+    expect(elements[0].style.display).toBe('')
+    expect(elements[0].style.opacity).toBe('')
+    view.dispose()
+  })
 })

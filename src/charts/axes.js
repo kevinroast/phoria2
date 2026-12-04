@@ -42,69 +42,183 @@ function look(box, camera, cy) {
  */
 
 /**
+ * A tick of a frame as it moves: where along its axis (world units) and how far shown (0-1) at the
+ * start of the frame's move and at its end. A tick is kept from frame to frame by its value and text.
+ * @typedef {{ key: string, value: any, p0: number, p1: number, f0: number, f1: number, grid: boolean, labels: Label[] }} Tick
+ */
+
+/**
+ * A frame's ticks, and how far through its move it is - for the frame made after it, which starts
+ * each tick from where it is drawn.
+ * @typedef {{ ticks: Record<string, Tick[]>, kinds: Record<string, string | null>, titles: Record<string, Label[]>, k: number, moving: boolean, set: (k: number) => void }} Motion
+ */
+/** @type {WeakMap<Group, Motion>} */
+const motion = new WeakMap()
+
+/** A tick at k (0-1) through its frame's move: [where along its axis, how far shown]. @param {Tick} t @param {number} k */
+const tickAt = (t, k) => [t.p0 + (t.p1 - t.p0) * k, t.f0 + (t.f1 - t.f0) * k]
+
+/**
+ * Move a frame made from the one before (chartFrame's from) k of the way, 0-1, as its chart's data
+ * tweens. A frame that doesn't move is left alone.
+ * @param {Group} frame @param {number} k
+ */
+export function frameAt(frame, k) {
+  const m = motion.get(frame)
+  if (m?.moving && m.k !== k) m.set(k)
+}
+
+/** Has a frame finished its move (or never had one)? @param {Group} frame */
+export function frameSettled(frame) {
+  const m = motion.get(frame)
+  return !m || !m.moving || m.k >= 1
+}
+
+/**
  * Walls, ticks and titles for a chart box spanning x -w/2..w/2, y 0..h, z -d/2..d/2.
- * @param {{ box: [number, number, number], axes: { x?: AxisSpec, y?: AxisSpec, z?: AxisSpec }, theme: 'dark' | 'light', overlap: 'dim' | 'hide' | 'show' }} options
+ *
+ * Made from the frame before (from), with the axes before (was), the ticks move: a tick the axis
+ * keeps goes from where it is drawn to its new place, a new one comes in from where the old axis put
+ * its value and fades in, and one the axis drops goes where the new axis puts its value and fades
+ * out - so a window that slides carries its ticks and gridlines with the data, and a domain that
+ * grows squeezes them, rather than the frame jumping. frameAt() moves it; a tick outside the box is
+ * not drawn. Without from, the frame is drawn where it ends.
+ * @param {{ box: [number, number, number], axes: { x?: AxisSpec, y?: AxisSpec, z?: AxisSpec }, theme: 'dark' | 'light', overlap: 'dim' | 'hide' | 'show',
+ *   from?: Group | null, was?: Record<string, any> | null }} options
  * @returns {Group}
  */
-export function chartFrame({ box, axes, theme, overlap }) {
+export function chartFrame({ box, axes, theme, overlap, from = null, was = null }) {
   const [w, h, d] = box
   const frame = new Group({ name: 'axes', pickable: false })
   const dir = (camera) => look(frame, camera, h / 2)
   const wallColor = theme === 'light' ? '#c3c8d2' : '#3a3d47'
-  const ticksOf = (a) => (a && a.scale.kind !== 'band' && a.channel?.axis !== false ? tickValues(a) : [])
-  const xt = ticksOf(axes.x), yt = ticksOf(axes.y), zt = ticksOf(axes.z)
+  /** @type {Record<string, [number, number]>} */
+  const ends = { x: [-w / 2, w / 2], y: [0, h], z: [-d / 2, d / 2] }
+  const prev = from ? motion.get(from) ?? null : null
+  const prevK = prev ? prev.k : 1
 
-  // six walls: grid lines at the ticks of the two axes they span, and a border
-  const wall = (axis, side) => {
-    const p = []
-    const seg = (a, b) => p.push(...a, ...b)
-    const at = (v) => (side < 0 ? -v / 2 : v / 2)
+  // each axis's ticks: the new axis's, then any the old one had that still show, on their way out
+  /** @type {Record<string, Tick[]>} */
+  const ticks = { x: [], y: [], z: [] }
+  /** @type {Record<string, string | null>} */
+  const kinds = { x: null, y: null, z: null }
+  for (const name of ['x', 'y', 'z']) {
+    const a = axes[name]
+    if (!a || a.channel?.axis === false) continue
+    const kind = kinds[name] = a.scale.kind
+    const grid = kind !== 'band'
+    // ticks of an axis of another kind (numbers before, categories now) aren't carried over
+    const before = prev && prev.kinds[name] === kind ? prev.ticks[name] : []
+    const old = new Map(before.map((t) => [t.key, t]))
+    // a value's place on an axis of numbers or dates, which places values off its ends too
+    const along = (/** @type {any} */ s) => (s && s.kind === kind && typeof s.invert === 'function' ? s : null)
+    const oldScale = along(was?.[name]), newScale = along(a.scale)
+    const list = ticks[name]
+    for (const value of tickValues(a)) {
+      const text = a.scale.format(value)
+      const key = `${value instanceof Date ? value.getTime() : value}\u0001${text}`
+      const p1 = a.scale(value), o = old.get(key)
+      let p0 = p1, f0 = 1
+      if (o) {
+        [p0, f0] = tickAt(o, prevK)
+        old.delete(key)
+      } else if (prev) {
+        f0 = 0
+        if (oldScale) p0 = oldScale(value)
+      }
+      list.push({ key, value, p0, p1, f0, f1: 1, grid, labels: o ? o.labels : [] })
+    }
+    for (const o of old.values()) {
+      const [p, f] = tickAt(o, prevK)
+      if (f < 0.01) continue
+      const q = newScale ? newScale(o.value) : NaN
+      list.push({ ...o, p0: p, f0: f, p1: Number.isFinite(q) ? q : p, f1: 0 })
+    }
+  }
+  const moving = Object.values(ticks).some((list) => list.some((t) => t.p0 !== t.p1 || t.f0 !== t.f1))
+
+  // six walls, each in up to three parts: the border and the gridlines staying, those coming in and
+  // those going (these two fade). A wall carries the gridlines of the two axes it spans
+  /** @type {{ lines: Lines, segs: { seg: (p: number) => number[], tick: Tick, axis: string }[], part: string }[]} */
+  const wallParts = []
+  const wall = (/** @type {string} */ axis, /** @type {number} */ side) => {
+    /** @type {[string, (p: number) => number[]][]} */
+    let carries
+    /** @type {number[][]} */
+    let corners
     if (axis === 'y') {
       const y = side < 0 ? 0 : h
-      for (const t of xt) { const x = axes.x.scale(t); seg([x, y, -d / 2], [x, y, d / 2]) }
-      for (const t of zt) { const z = axes.z.scale(t); seg([-w / 2, y, z], [w / 2, y, z]) }
-      rect(seg, [-w / 2, y, -d / 2], [w / 2, y, -d / 2], [w / 2, y, d / 2], [-w / 2, y, d / 2])
+      carries = [['x', (x) => [x, y, -d / 2, x, y, d / 2]], ['z', (z) => [-w / 2, y, z, w / 2, y, z]]]
+      corners = [[-w / 2, y, -d / 2], [w / 2, y, -d / 2], [w / 2, y, d / 2], [-w / 2, y, d / 2]]
     } else if (axis === 'x') {
-      const x = at(w)
-      for (const t of yt) { const y = axes.y.scale(t); seg([x, y, -d / 2], [x, y, d / 2]) }
-      for (const t of zt) { const z = axes.z.scale(t); seg([x, 0, z], [x, h, z]) }
-      rect(seg, [x, 0, -d / 2], [x, h, -d / 2], [x, h, d / 2], [x, 0, d / 2])
+      const x = side < 0 ? -w / 2 : w / 2
+      carries = [['y', (y) => [x, y, -d / 2, x, y, d / 2]], ['z', (z) => [x, 0, z, x, h, z]]]
+      corners = [[x, 0, -d / 2], [x, h, -d / 2], [x, h, d / 2], [x, 0, d / 2]]
     } else {
-      const z = at(d)
-      for (const t of yt) { const y = axes.y.scale(t); seg([-w / 2, y, z], [w / 2, y, z]) }
-      for (const t of xt) { const x = axes.x.scale(t); seg([x, 0, z], [x, h, z]) }
-      rect(seg, [-w / 2, 0, z], [w / 2, 0, z], [w / 2, h, z], [-w / 2, h, z])
+      const z = side < 0 ? -d / 2 : d / 2
+      carries = [['y', (y) => [-w / 2, y, z, w / 2, y, z]], ['x', (x) => [x, 0, z, x, h, z]]]
+      corners = [[-w / 2, 0, z], [w / 2, 0, z], [w / 2, h, z], [-w / 2, h, z]]
     }
     const k = 'xyz'.indexOf(axis)
     // a wall shows when it is on the far side of the box from the camera
-    frame.add(new Lines({
-      geometry: new Geometry({ positions: p }), material: { color: wallColor }, pickable: false,
-      showFrom: (camera) => -side * dir(camera)[k] > EDGE_ON,
-    }))
+    const showFrom = (camera) => -side * dir(camera)[k] > EDGE_ON
+    /** @type {Record<string, { seg: (p: number) => number[], tick: Tick, axis: string }[]>} */
+    const parts = { stay: [], come: [], go: [] }
+    for (const [name, seg] of carries) {
+      for (const tick of ticks[name]) {
+        if (tick.grid) parts[tick.f1 === 0 ? 'go' : tick.f0 >= 1 ? 'stay' : 'come'].push({ seg, tick, axis: name })
+      }
+    }
+    /** @type {number[]} */
+    const rim = []
+    rect((p, q) => rim.push(...p, ...q), corners[0], corners[1], corners[2], corners[3])
+    for (const part of ['stay', 'come', 'go']) {
+      const segs = parts[part]
+      if (part !== 'stay' && !segs.length) continue
+      const fixed = part === 'stay' ? rim : []
+      const positions = new Float32Array(segs.length * 6 + fixed.length)
+      positions.set(fixed, segs.length * 6)
+      const lines = frame.add(new Lines({ geometry: new Geometry({ positions }), material: { color: wallColor }, pickable: false, showFrom }))
+      wallParts.push({ lines, segs, part })
+    }
   }
   for (const axis of ['x', 'y', 'z']) for (const side of [-1, 1]) wall(axis, side)
 
   // tick label sets: one per candidate edge, shown when it is the edge nearest the viewer
   const margin = Math.max(w, h, d) * 0.04
   const cls = (kind) => `phoria-axis-${kind} phoria-${theme}`
+  /** @type {Record<string, ((p: number, m: number) => number[])[]>} */
+  const edgesOf = { x: [], y: [], z: [] }
+  /** @type {Record<string, Label[]>} */
+  const titles = { x: [], y: [], z: [] }
   const labels = (name, edges, place) => {
     const a = axes[name]
     if (!a || a.channel?.axis === false) return
     const k = 'xyz'.indexOf(name)
-    const values = tickValues(a)
-    for (const edge of edges) {
+    edges.forEach((edge, e) => {
       const set = frame.add(new Group({
         showFrom: (camera) => {
           const v = dir(camera)
           return Math.abs(v[k]) < ALONG && edge.when(v)
         },
       }))
-      for (const t of values) {
-        set.add(new Label({ text: a.scale.format(t), position: edge.at(a.scale(t), margin), place, className: cls('tick'), priority: 1, overlap }))
+      edgesOf[name].push(edge.at)
+      for (const t of ticks[name]) {
+        // the label it had in the frame before, if any, so its element stays on the page; one on
+        // its way out gives way to the rest
+        const style = { place, className: cls('tick'), priority: t.f1 === 0 ? 0 : 1, overlap }
+        let label = t.labels[e]
+        if (label) Object.assign(label, style)
+        else label = t.labels[e] = new Label({ text: a.scale.format(t.value), ...style })
+        set.add(label)
       }
       // an empty title (axis: { title: '' }) leaves the axis untitled
-      if (a.title) set.add(new Label({ text: a.title, position: edge.title(margin), place, className: cls('title'), priority: 2, overlap }))
-    }
+      if (a.title) {
+        const style = { text: a.title, position: edge.title(margin), place, className: cls('title'), priority: 2, overlap }
+        const title = prev?.titles[name]?.[e]
+        titles[name][e] = set.add(title ? Object.assign(title, style) : new Label(style))
+      }
+    })
   }
   const bottom = (v) => v[1] >= -EDGE_ON
   // which side the camera is on - leaning to + so a view from straight ahead (or nearly) keeps its
@@ -128,6 +242,49 @@ export function chartFrame({ box, axes, theme, overlap }) {
     at: (y, m) => [xs * (w / 2 + m), y, zs * d / 2],
     title: (m) => [xs * (w / 2 + m), h + m * 2, zs * d / 2],
   }))), 'left')
+
+  // everything placed k of the way through the move. A tick outside the box isn't drawn: its
+  // gridline folds to a point and its labels fade out
+  const eps = Math.max(w, h, d) * 1e-6
+  const inside = (/** @type {string} */ name, /** @type {number} */ p) => p >= ends[name][0] - eps && p <= ends[name][1] + eps
+  const set = (/** @type {number} */ k) => {
+    m.k = k
+    for (const name of ['x', 'y', 'z']) {
+      for (const t of ticks[name]) {
+        const [p, f] = tickAt(t, k)
+        const fade = inside(name, p) ? f : 0
+        edgesOf[name].forEach((at, e) => {
+          const label = t.labels[e]
+          if (!label) return
+          label.position = at(p, margin)
+          label.fade = fade
+        })
+      }
+    }
+    for (const { lines, segs, part } of wallParts) {
+      const positions = lines.geometry.positions
+      let shown = 0
+      segs.forEach(({ seg, tick, axis }, i) => {
+        const [p, f] = tickAt(tick, k)
+        if (inside(axis, p)) {
+          shown += f
+          positions.set(seg(p), i * 6)
+        } else {
+          // folded to a point on the box's edge, so the chart's bounds don't take it in
+          const s = seg(Math.min(Math.max(p, ends[axis][0]), ends[axis][1]))
+          positions.set(s.slice(0, 3), i * 6)
+          positions.set(s.slice(0, 3), i * 6 + 3)
+        }
+      })
+      // coming or going, a part fades as one: by how far shown its gridlines are, on average
+      if (part !== 'stay') lines.material.opacity = Math.min(1, shown / segs.length)
+      lines.geometry.needsUpdate()
+    }
+  }
+  /** @type {Motion} */
+  const m = { ticks, kinds, titles, k: 1, moving, set }
+  motion.set(frame, m)
+  set(moving ? 0 : 1)
   return frame
 }
 
