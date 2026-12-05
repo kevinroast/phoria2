@@ -37,8 +37,10 @@ const PREPARE = {
     await new Promise((r) => setTimeout(r, 2200))
   })()`,
   dashboard: TILES,
-  // its keys crowd the axis titles at card size
+  // its keys crowd the axis titles at card size; three columns, as on a wide screen, so its five
+  // tiles are two rows rather than three thin ones
   'live-ops': `${TILES}
+    grid.style.gridTemplateColumns = 'repeat(3, 1fr)'
     for (const key of document.querySelectorAll('.phoria-legend')) key.style.display = 'none'`,
   // the maths plots alone, three across and two down - no titles, notes, sliders or code - given a
   // moment to draw at their new sizes

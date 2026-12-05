@@ -13,13 +13,16 @@ const SLA = 300
 const ALERT = 60
 // seconds of p99 history: 21,600 points, drawn decimated - the lowest and highest in each pixel or two
 const HISTORY = 6 * 3600
+// minutes of p99 as candles, one a minute
+const CANDLES = 30
 const WINDOWS = { '1 min': 60, '2 min': 120, '5 min': 300, '15 min': 900 }
 const RATES = { '1x': 1, '2x': 2, '5x': 5, '10x': 10, '20x': 20 }
 const SECOND = 1000
 
-// A live ops dashboard: four tiles fed one second of data at a time. Latency percentiles and request
+// A live ops dashboard: five tiles fed one second of data at a time. Latency percentiles and request
 // rates stream in with chart.append() and a time window, so they scroll; error counts are keyed bars
-// that grow and shrink in place; six hours of p99 stream into a chart of 21,600 points a series, drawn
+// that grow and shrink in place; p99 a minute at a time is a candle - its first, worst, best and last
+// second - the newest one forming as its seconds come in; six hours of p99 stream into a chart of 21,600 points a series, drawn
 // decimated. Rules mark the SLA, the alert level and each deploy - the deploys scroll out with the data.
 export default function run({ canvas, gui, info }) {
   canvas.style.display = 'none'
@@ -76,10 +79,22 @@ export default function run({ canvas, gui, info }) {
   }
   for (let t = s - 29; t <= s; t++) recent.push(errorsIn(t))
   const errorRows = () => SERVICES.map((v, k) => ({ service: v.name, errors: recent.reduce((sum, e) => sum + e[k], 0) }))
+  // minute m's p99 as a candle, from its seconds up to now
+  const minuteOf = (/** @type {number} */ m) => {
+    const ms = []
+    for (let t = m * 60; t < Math.min((m + 1) * 60, s + 1); t++) ms.push(Math.round(latency(t)[2]))
+    return { minute: at(m * 60), open: ms[0], high: Math.max(...ms), low: Math.min(...ms), close: ms[ms.length - 1] }
+  }
+  const candleRows = () => {
+    const now = Math.floor(s / 60), out = []
+    for (let m = now - CANDLES + 1; m <= now; m++) out.push(minuteOf(m))
+    return out
+  }
 
   const deployRules = (/** @type {number} */ since) => deploys.filter((d) => d > since).map((d) => ({ x: at(d), label: 'deploy', color: '#76b7b2' }))
   const latencyRules = () => [{ y: SLA, label: `SLA ${SLA} ms`, color: '#e15759' }, ...deployRules(s - windowOf())]
   const historyRules = () => [{ y: SLA, label: 'SLA', color: '#e15759' }, ...deployRules(s - HISTORY)]
+  const candleRules = () => [{ y: SLA, label: 'SLA', color: '#e15759' }, ...deployRules((Math.floor(s / 60) - CANDLES + 1) * 60)]
   // each tile a little from the right and above, its y axis upright
   const camera = (/** @type {number[]} */ position, /** @type {number[]} */ target, fov = 32) => new PerspectiveCamera({ position, target, fov })
   const ratesCamera = () => camera([5.843, 3.685, 13.725], [0, 2.1, 0])
@@ -88,6 +103,9 @@ export default function run({ canvas, gui, info }) {
     'ribbons in depth': { mark: 'area', stack: false, z: { field: 'service', title: 'Service', scale: { domain: SERVICES.map((v) => v.name).reverse() } } },
     lines: { mark: 'line', stack: false, z: null },
   }
+  // the history tile is two tiles wide once the grid has two columns (demos.css), and its chart twice
+  // as long to fill it - seen from the same place, the wider canvas takes in the longer box
+  const wide = matchMedia('(min-width: 940px)').matches
   const tiles = {
     latency: { title: 'Latency (ms)', camera: camera([5.131, 4.14, 13.948], [0, 2.1, 0]), spec: {
       mark: 'line', data: span(windowOf(), latencyRows), x: { field: 'time', title: '' }, y: { field: 'ms', title: 'ms' }, color: { field: 'percentile', title: '' },
@@ -98,20 +116,26 @@ export default function run({ canvas, gui, info }) {
     errors: { title: 'Errors, last 30 s', camera: camera([5.64, 4.338, 13.168], [0, 1.8, 0], 34), spec: {
       mark: 'bar', data: errorRows(), x: { field: 'service', title: '' }, y: { field: 'errors', title: 'errors' }, color: 'service', label: 'errors', legend: false,
       rules: [{ y: ALERT, label: 'alert', color: '#e15759' }] } },
-    history: { title: 'p99 latency, last 6 hours (21,600 points)', camera: camera([6.377, 4.034, 13.493], [0.031, 1.705, 0.101]), spec: {
+    // latency getting worse over a minute is the warm colour, better the cool one
+    candles: { title: 'p99 latency, a candle a minute', camera: camera([5.131, 4.14, 13.948], [0, 2.1, 0]), spec: {
+      mark: 'candle', data: candleRows(), x: { field: 'minute', title: '' }, open: 'open', high: 'high', low: 'low', close: 'close',
+      y: { title: 'ms' }, color: { up: '#f28e2b', down: '#4e79a7' }, rules: candleRules() } },
+    history: { title: 'p99 latency, last 6 hours (21,600 points)', wide, box: wide ? [20, 4, 2] : undefined,
+      // the long chart from further back and nearer the front, so its far end doesn't crowd in
+      camera: wide ? camera([4, 4.4, 19.5], [0, 1.8, 0], 24) : camera([6.377, 4.034, 13.493], [0.031, 1.705, 0.101]), spec: {
       mark: 'line', data: span(HISTORY, (t) => [{ time: at(t), ms: Math.round(latency(t)[2]) }]), x: { field: 'time', title: '' }, y: { field: 'ms', title: 'ms' }, color: '#f28e2b',
       rules: historyRules() } },
   }
   /** @type {Record<string, any>} */
   const charts = {}
-  const views = Object.entries(tiles).map(([key, { title, camera, spec }]) => {
+  const views = Object.entries(tiles).map(([key, { title, camera, spec, wide, box = [10, 4, 2] }]) => {
     const tile = document.createElement('section')
-    tile.className = 'demo-tile'
+    tile.className = wide ? 'demo-tile demo-tile-wide' : 'demo-tile'
     tile.innerHTML = '<h3></h3><canvas></canvas>'
     tile.querySelector('h3').textContent = title
     grid.append(tile)
-    const view = new View({ canvas: tile.querySelector('canvas'), orbit: true, background: '#1b1c22', camera, framing: { keep: 'both', aspect: 1.6 }, keyboard: true })
-    charts[key] = view.scene.add(chart({ box: [10, 4, 2], ...spec }))
+    const view = new View({ canvas: tile.querySelector('canvas'), orbit: true, background: '#1b1c22', camera, framing: { keep: 'both', aspect: wide ? 3.2 : 1.6 }, keyboard: true })
+    charts[key] = view.scene.add(chart({ box, ...spec }))
     return view
   })
 
@@ -131,6 +155,7 @@ export default function run({ canvas, gui, info }) {
     deploys.push(s)
     charts.latency.update({ rules: latencyRules() })
     charts.history.update({ rules: historyRules() })
+    charts.candles.update({ rules: candleRules() })
   } }, 'deploy').name('deploy now')
   gui.add({ incident: () => incidents.push(s) }, 'incident').name('start an incident')
 
@@ -151,10 +176,13 @@ export default function run({ canvas, gui, info }) {
     recent.shift()
     // keyed bars: the same services, new heights
     charts.errors.update(errorRows())
+    // candles keyed by minute: the newest grows as its seconds come in, and a new minute slides the rest on
+    charts.candles.update(candleRows())
     // a deploy that has scrolled out of a window leaves its rules
     if (s % 5 === 0) {
       charts.latency.update({ rules: latencyRules() })
       charts.history.update({ rules: historyRules() })
+      charts.candles.update({ rules: candleRules() })
     }
     appendMs = appendMs * 0.9 + (performance.now() - a) * 0.1
     const p99 = latency(s)[2]

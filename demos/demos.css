@@ -3442,8 +3442,26 @@ button.demo-legend-item {
 }
 
 /* the live ops demo: four wider tiles, each with room for its key */
+/* one column, then two, then three: five tiles, the history two wide, fill two or three rows */
 .demo-ops {
-  grid-template-columns: repeat(auto-fill, minmax(440px, 1fr));
+  grid-template-columns: 1fr;
+}
+
+@media (min-width: 940px) {
+  .demo-ops {
+    grid-template-columns: repeat(2, 1fr);
+  }
+
+  /* six hours of history reads better wide: two tiles' room (live-ops.js lengthens its chart to match) */
+  .demo-ops .demo-tile-wide {
+    grid-column: span 2;
+  }
+}
+
+@media (min-width: 1280px) {
+  .demo-ops {
+    grid-template-columns: repeat(3, 1fr);
+  }
 }
 
 .demo-ops .demo-tile {

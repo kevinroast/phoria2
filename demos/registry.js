@@ -12,7 +12,7 @@ export const slug = (name) => name.replaceAll(' ', '-')
 export const DEMOS = [
   { section: 'Charts and diagrams', name: 'bars', title: 'a bar chart from a spec - axes, legend, value labels, animated updates' },
   { name: 'scatter', title: 'a 3D scatter of points from a spec - legend, tooltips, flat projections, selection modes', hint: 'Drag a lasso round points to select · set drag mode to orbit the chart' },
-  { name: 'live ops', title: 'streaming ops metrics - latency, requests and errors, SLA and deploy rules, six hours decimated', hint: 'Drag to orbit a tile · deploy or start an incident from the controls' },
+  { name: 'live ops', title: 'streaming ops metrics - latency, requests, errors and p99 candles, SLA rules, hours decimated', hint: 'Drag to orbit a tile · deploy or start an incident from the controls' },
   { name: 'surface', title: 'latency by hour and day as heat-coloured surface, tweens to new data' },
   { name: 'maths', title: 'beautiful function plots - surfaces, contours, gradients, parametric and polar curves, linear maps', hint: 'Drag to orbit any plot · the sliders change them live' },
   { name: 'science', title: 'maths at work - waves, fields, orbitals, antenna and microphone patterns, gradient descent', hint: 'Drag to orbit any plot · the sliders change them live' },
