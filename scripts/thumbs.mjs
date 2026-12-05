@@ -13,10 +13,10 @@ import { DEMOS, slug } from '../demos/registry.js'
 
 const WIDTH = 960, HEIGHT = 600, SCALE = 0.5
 // seconds to let a demo run first - longer for those that load models or build up to something
-const WAIT = { viewer: 7, 'guided-tour': 4, 'point-lights': 7, 'fog-shadows': 5, fireworks: 6, paint: 7, particles: 5, textures: 5, lights: 5, artemis: 4, cpu: 4, volcano: 5, engine: 4.5, skull: 5, 'advanced-materials': 5, glass: 6, vase: 6, 'viewer-passes': 5, 'render-textures': 4, 'custom-element': 5, maths: 5, science: 5 }
+const WAIT = { viewer: 7, 'guided-tour': 4, 'point-lights': 7, 'fog-shadows': 5, fireworks: 6, paint: 7, particles: 5, textures: 5, lights: 5, artemis: 4, cpu: 4, volcano: 5, engine: 4.5, skull: 5, 'advanced-materials': 5, glass: 6, vase: 6, 'viewer-passes': 5, 'render-textures': 4, 'custom-element': 5, maths: 5, science: 5, 'live-ops': 5 }
 // several views on one page: captured from the page, not one view's toImage() - for cells, the
 // whole poster: both cells, their titles and the paper behind them
-const PAGE = ['dashboard', 'chartlab', 'cells', 'colour', 'cad', 'schematic', 'custom-element', 'maths', 'science']
+const PAGE = ['dashboard', 'live-ops', 'chartlab', 'cells', 'colour', 'cad', 'schematic', 'custom-element', 'maths', 'science']
 // set a demo up for its picture first - scene-json aims off-centre to clear its editor panel, which
 // the picture leaves out: its turntable goes back to the start, with the objects side by side, and it
 // is framed in the middle from a little to the right and above; artemis stops on its way home, with
@@ -37,6 +37,9 @@ const PREPARE = {
     await new Promise((r) => setTimeout(r, 2200))
   })()`,
   dashboard: TILES,
+  // its keys crowd the axis titles at card size
+  'live-ops': `${TILES}
+    for (const key of document.querySelectorAll('.phoria-legend')) key.style.display = 'none'`,
   // the maths plots alone, three across and two down - no titles, notes, sliders or code - given a
   // moment to draw at their new sizes
   maths: `(async () => {

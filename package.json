@@ -90,7 +90,8 @@
     "colours": "node scripts/colours.mjs",
     "shaders": "node scripts/shaders.mjs",
     "prepublishOnly": "npm run lint && npm run typecheck && npm test && npm run build",
-    "plugin": "node scripts/plugin.mjs"
+    "plugin": "node scripts/plugin.mjs",
+    "version": "node scripts/plugin.mjs && git add claude-plugin"
   },
   "devDependencies": {
     "@dimforge/rapier3d-compat": "^0.21.0",

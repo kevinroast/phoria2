@@ -20,4 +20,8 @@ describe('claude plugin', () => {
     const market = JSON.parse(read('.claude-plugin/marketplace.json')), plugin = JSON.parse(read('claude-plugin/.claude-plugin/plugin.json'))
     expect([market.plugins[0].source, plugin.name]).toEqual(['./claude-plugin', 'phoria2'])
   })
+
+  it('is at the package version - npm version writes it (the "version" script)', () => {
+    expect(JSON.parse(read('claude-plugin/.claude-plugin/plugin.json')).version).toBe(JSON.parse(read('package.json')).version)
+  })
 })

@@ -55,8 +55,10 @@ Before a big release, a release candidate (`-rc.N`) lets people try it with
 0. **Update the README's CDN example.** Its import map pins the version (`phoria2@1.0.0-rc.2/...`):
    change it to the version you're about to release, and commit that first.
 
-1. **Bump the version.** This edits `package.json` and `package-lock.json`, commits them, and tags
-   that commit `v<version>` - all in one go, so the tag can't end up on the wrong commit:
+1. **Bump the version.** This edits `package.json` and `package-lock.json` - and, through the
+   `version` script, the Claude Code plugin's copies and its `version` (installed plugins update only
+   when that changes) - commits them, and tags that commit `v<version>` - all in one go, so the tag
+   can't end up on the wrong commit:
 
    ```sh
    npm version prerelease --preid rc

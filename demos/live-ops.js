@@ -66,7 +66,7 @@ export default function run({ canvas, gui, info }) {
   const errorsIn = (/** @type {number} */ t) => SERVICES.map((v, k) => Math.round(Math.max(0, v.errors + noise(t, k + 7) * 2 + (v.name === 'payments' ? trouble(t) * 9 : trouble(t)))))
   const recent = []
 
-  const settings = { 'feed rate': '1x', window: '2 min', 'request rates': 'stacked areas', paused: false }
+  const settings = { 'feed rate': '5x', window: '5 min', 'request rates': 'lines', paused: false }
   const windowOf = () => WINDOWS[settings.window]
   // what a chart of the last w seconds holds, made up to now
   const span = (/** @type {number} */ w, /** @type {(t: number) => any[]} */ rows) => {
@@ -80,23 +80,25 @@ export default function run({ canvas, gui, info }) {
   const deployRules = (/** @type {number} */ since) => deploys.filter((d) => d > since).map((d) => ({ x: at(d), label: 'deploy', color: '#76b7b2' }))
   const latencyRules = () => [{ y: SLA, label: `SLA ${SLA} ms`, color: '#e15759' }, ...deployRules(s - windowOf())]
   const historyRules = () => [{ y: SLA, label: 'SLA', color: '#e15759' }, ...deployRules(s - HISTORY)]
-  const front = () => new PerspectiveCamera({ position: [0, 2.3, 15], target: [0, 2.1, 0], fov: 32 })
+  // each tile a little from the right and above, its y axis upright
+  const camera = (/** @type {number[]} */ position, /** @type {number[]} */ target, fov = 32) => new PerspectiveCamera({ position, target, fov })
+  const ratesCamera = () => camera([5.843, 3.685, 13.725], [0, 2.1, 0])
   const rateLayouts = {
     'stacked areas': { mark: 'area', stack: true, z: null },
     'ribbons in depth': { mark: 'area', stack: false, z: { field: 'service', title: 'Service', scale: { domain: SERVICES.map((v) => v.name).reverse() } } },
     lines: { mark: 'line', stack: false, z: null },
   }
   const tiles = {
-    latency: { title: 'Latency (ms)', camera: front(), spec: {
+    latency: { title: 'Latency (ms)', camera: camera([5.131, 4.14, 13.948], [0, 2.1, 0]), spec: {
       mark: 'line', data: span(windowOf(), latencyRows), x: { field: 'time', title: '' }, y: { field: 'ms', title: 'ms' }, color: { field: 'percentile', title: '' },
       rules: latencyRules(), legend: { position: 'top-left' } } },
-    rates: { title: 'Requests a second', camera: front(), spec: {
-      ...rateLayouts['stacked areas'], data: span(windowOf(), rpsRows), x: { field: 'time', title: '' }, y: { field: 'rps', title: 'req/s' }, color: { field: 'service', title: '' },
+    rates: { title: 'Requests a second', camera: ratesCamera(), spec: {
+      ...rateLayouts[settings['request rates']], data: span(windowOf(), rpsRows), x: { field: 'time', title: '' }, y: { field: 'rps', title: 'req/s' }, color: { field: 'service', title: '' },
       legend: { position: 'top-left' } } },
-    errors: { title: 'Errors, last 30 s', camera: new PerspectiveCamera({ position: [5, 6, 13], target: [0, 1.8, 0], fov: 34 }), spec: {
+    errors: { title: 'Errors, last 30 s', camera: camera([5.64, 4.338, 13.168], [0, 1.8, 0], 34), spec: {
       mark: 'bar', data: errorRows(), x: { field: 'service', title: '' }, y: { field: 'errors', title: 'errors' }, color: 'service', label: 'errors', legend: false,
       rules: [{ y: ALERT, label: 'alert', color: '#e15759' }] } },
-    history: { title: 'p99 latency, last 6 hours (21,600 points)', camera: front(), spec: {
+    history: { title: 'p99 latency, last 6 hours (21,600 points)', camera: camera([6.377, 4.034, 13.493], [0.031, 1.705, 0.101]), spec: {
       mark: 'line', data: span(HISTORY, (t) => [{ time: at(t), ms: Math.round(latency(t)[2]) }]), x: { field: 'time', title: '' }, y: { field: 'ms', title: 'ms' }, color: '#f28e2b',
       rules: historyRules() } },
   }
@@ -122,7 +124,7 @@ export default function run({ canvas, gui, info }) {
   gui.add(settings, 'request rates', Object.keys(rateLayouts)).onChange((name) => {
     charts.rates.update(rateLayouts[name])
     // ribbons read best from an angle
-    views[1].camera = name === 'ribbons in depth' ? new PerspectiveCamera({ position: [7, 7, 12], target: [0, 1.6, 0], fov: 38 }) : front()
+    views[1].camera = name === 'ribbons in depth' ? camera([7, 7, 12], [0, 1.6, 0], 38) : ratesCamera()
   })
   gui.add(settings, 'paused')
   gui.add({ deploy: () => {
@@ -164,6 +166,6 @@ export default function run({ canvas, gui, info }) {
     timer = setInterval(tick, SECOND / RATES[settings['feed rate']])
   }
   restart()
-  info.textContent = 'Streaming - a second of data a second'
+  info.textContent = `Streaming - ${RATES[settings['feed rate']]} s of data a second`
   return views[0]
 }
