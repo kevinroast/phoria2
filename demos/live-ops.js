@@ -2,11 +2,12 @@ import { PerspectiveCamera, View } from 'phoria2'
 import { chart } from 'phoria2/charts'
 
 const PCT = ['p50', 'p95', 'p99']
+// each service's request rate, errors a second, and its latency against the whole site's p50
 const SERVICES = [
-  { name: 'checkout', rps: 420, errors: 0.9 },
-  { name: 'search', rps: 260, errors: 0.5 },
-  { name: 'payments', rps: 140, errors: 0.3 },
-  { name: 'catalog', rps: 300, errors: 0.7 },
+  { name: 'checkout', rps: 420, errors: 0.9, slow: 1.3 },
+  { name: 'search', rps: 260, errors: 0.5, slow: 0.8 },
+  { name: 'payments', rps: 140, errors: 0.3, slow: 2 },
+  { name: 'catalog', rps: 300, errors: 0.7, slow: 0.6 },
 ]
 // the SLA on p99 latency, and the error count over the last 30 s that pages someone
 const SLA = 300
@@ -15,14 +16,17 @@ const ALERT = 60
 const HISTORY = 6 * 3600
 // minutes of p99 as candles, one a minute
 const CANDLES = 30
+// requests timed a second for each service's box plot, over the last minute
+const TIMED = 20
 const WINDOWS = { '1 min': 60, '2 min': 120, '5 min': 300, '15 min': 900 }
 const RATES = { '1x': 1, '2x': 2, '5x': 5, '10x': 10, '20x': 20 }
 const SECOND = 1000
 
-// A live ops dashboard: five tiles fed one second of data at a time. Latency percentiles and request
+// A live ops dashboard: six tiles fed one second of data at a time. Latency percentiles and request
 // rates stream in with chart.append() and a time window, so they scroll; error counts are keyed bars
 // that grow and shrink in place; p99 a minute at a time is a candle - its first, worst, best and last
-// second - the newest one forming as its seconds come in; six hours of p99 stream into a chart of 21,600 points a series, drawn
+// second - the newest one forming as its seconds come in; each service's latency over the last minute
+// is a box plot - p5, quartiles, median and p99 - moving as each second comes in; six hours of p99 stream into a chart of 21,600 points a series, drawn
 // decimated. Rules mark the SLA, the alert level and each deploy - the deploys scroll out with the data.
 export default function run({ canvas, gui, info }) {
   canvas.style.display = 'none'
@@ -65,6 +69,20 @@ export default function run({ canvas, gui, info }) {
     time: at(t), service: v.name,
     rps: Math.round(v.rps * (1 + 0.15 * Math.sin(t / 300 + k)) * (1 + 0.08 * noise(t, k + 3)) * (v.name === 'payments' ? 1 - trouble(t) * 0.5 : 1)),
   }))
+  // some of each service's requests in second t, timed: about its share of the site's p50, spread
+  // log-normally, with now and then a slow one - and payments hit hardest in an incident
+  const timed = (/** @type {number} */ t) => {
+    const p50 = latency(t)[0], f = trouble(t)
+    return SERVICES.map((v, k) => Array.from({ length: TIMED }, (_, j) => {
+      const n = t * 131 + k * 17 + j * 0.613
+      // a normal draw from two uniform ones
+      const z = Math.sqrt(-2 * Math.log(1 - hash(n))) * Math.cos(2 * Math.PI * hash(n + 0.5))
+      const slow = hash(n + 0.25) > 0.985 ? 3 : 1
+      return p50 * v.slow * Math.exp(0.4 * z) * slow * (v.name === 'payments' ? 1 + f * 2 : 1 + f * 0.4)
+    }))
+  }
+  // the last minute's timings, a second at a time
+  const lastMinute = []
   // errors in each second, and the last 30 seconds' worth kept to count
   const errorsIn = (/** @type {number} */ t) => SERVICES.map((v, k) => Math.round(Math.max(0, v.errors + noise(t, k + 7) * 2 + (v.name === 'payments' ? trouble(t) * 9 : trouble(t)))))
   const recent = []
@@ -78,6 +96,13 @@ export default function run({ canvas, gui, info }) {
     return out
   }
   for (let t = s - 29; t <= s; t++) recent.push(errorsIn(t))
+  for (let t = s - 59; t <= s; t++) lastMinute.push(timed(t))
+  // each service's last minute as a box: p5 to p99, its quartiles and median
+  const boxRows = () => SERVICES.map((v, k) => {
+    const ms = lastMinute.flatMap((second) => second[k]).sort((a, b) => a - b)
+    const p = (/** @type {number} */ q) => Math.round(ms[Math.round(q * (ms.length - 1))])
+    return { service: v.name, p5: p(0.05), q1: p(0.25), median: p(0.5), q3: p(0.75), p99: p(0.99) }
+  })
   const errorRows = () => SERVICES.map((v, k) => ({ service: v.name, errors: recent.reduce((sum, e) => sum + e[k], 0) }))
   // minute m's p99 as a candle, from its seconds up to now
   const minuteOf = (/** @type {number} */ m) => {
@@ -103,9 +128,6 @@ export default function run({ canvas, gui, info }) {
     'ribbons in depth': { mark: 'area', stack: false, z: { field: 'service', title: 'Service', scale: { domain: SERVICES.map((v) => v.name).reverse() } } },
     lines: { mark: 'line', stack: false, z: null },
   }
-  // the history tile is two tiles wide once the grid has two columns (demos.css), and its chart twice
-  // as long to fill it - seen from the same place, the wider canvas takes in the longer box
-  const wide = matchMedia('(min-width: 940px)').matches
   const tiles = {
     latency: { title: 'Latency (ms)', camera: camera([5.131, 4.14, 13.948], [0, 2.1, 0]), spec: {
       mark: 'line', data: span(windowOf(), latencyRows), x: { field: 'time', title: '' }, y: { field: 'ms', title: 'ms' }, color: { field: 'percentile', title: '' },
@@ -116,26 +138,27 @@ export default function run({ canvas, gui, info }) {
     errors: { title: 'Errors, last 30 s', camera: camera([5.64, 4.338, 13.168], [0, 1.8, 0], 34), spec: {
       mark: 'bar', data: errorRows(), x: { field: 'service', title: '' }, y: { field: 'errors', title: 'errors' }, color: 'service', label: 'errors', legend: false,
       rules: [{ y: ALERT, label: 'alert', color: '#e15759' }] } },
+    boxes: { title: 'Latency by service, last minute (p5 to p99)', camera: camera([5.64, 4.338, 13.168], [0, 1.8, 0], 34), spec: {
+      mark: 'box', data: boxRows(), x: { field: 'service', title: '' }, min: { field: 'p5', title: 'p5' }, q1: 'q1', median: 'median', q3: 'q3', max: { field: 'p99', title: 'p99' },
+      y: { title: 'ms' }, color: 'service', legend: false, rules: [{ y: SLA, label: 'SLA', color: '#e15759' }] } },
     // latency getting worse over a minute is the warm colour, better the cool one
     candles: { title: 'p99 latency, a candle a minute', camera: camera([5.131, 4.14, 13.948], [0, 2.1, 0]), spec: {
       mark: 'candle', data: candleRows(), x: { field: 'minute', title: '' }, open: 'open', high: 'high', low: 'low', close: 'close',
       y: { title: 'ms' }, color: { up: '#f28e2b', down: '#4e79a7' }, rules: candleRules() } },
-    history: { title: 'p99 latency, last 6 hours (21,600 points)', wide, box: wide ? [20, 4, 2] : undefined,
-      // the long chart from further back and nearer the front, so its far end doesn't crowd in
-      camera: wide ? camera([4, 4.4, 19.5], [0, 1.8, 0], 24) : camera([6.377, 4.034, 13.493], [0.031, 1.705, 0.101]), spec: {
+    history: { title: 'p99 latency, last 6 hours (21,600 points)', camera: camera([6.377, 4.034, 13.493], [0.031, 1.705, 0.101]), spec: {
       mark: 'line', data: span(HISTORY, (t) => [{ time: at(t), ms: Math.round(latency(t)[2]) }]), x: { field: 'time', title: '' }, y: { field: 'ms', title: 'ms' }, color: '#f28e2b',
       rules: historyRules() } },
   }
   /** @type {Record<string, any>} */
   const charts = {}
-  const views = Object.entries(tiles).map(([key, { title, camera, spec, wide, box = [10, 4, 2] }]) => {
+  const views = Object.entries(tiles).map(([key, { title, camera, spec }]) => {
     const tile = document.createElement('section')
-    tile.className = wide ? 'demo-tile demo-tile-wide' : 'demo-tile'
+    tile.className = 'demo-tile'
     tile.innerHTML = '<h3></h3><canvas></canvas>'
     tile.querySelector('h3').textContent = title
     grid.append(tile)
-    const view = new View({ canvas: tile.querySelector('canvas'), orbit: true, background: '#1b1c22', camera, framing: { keep: 'both', aspect: wide ? 3.2 : 1.6 }, keyboard: true })
-    charts[key] = view.scene.add(chart({ box, ...spec }))
+    const view = new View({ canvas: tile.querySelector('canvas'), orbit: true, background: '#1b1c22', camera, framing: { keep: 'both', aspect: 1.6 }, keyboard: true })
+    charts[key] = view.scene.add(chart({ box: [10, 4, 2], ...spec }))
     return view
   })
 
@@ -176,6 +199,10 @@ export default function run({ canvas, gui, info }) {
     recent.shift()
     // keyed bars: the same services, new heights
     charts.errors.update(errorRows())
+    // keyed boxes: each service's last minute, a second on
+    lastMinute.push(timed(s))
+    lastMinute.shift()
+    charts.boxes.update(boxRows())
     // candles keyed by minute: the newest grows as its seconds come in, and a new minute slides the rest on
     charts.candles.update(candleRows())
     // a deploy that has scrolled out of a window leaves its rules
