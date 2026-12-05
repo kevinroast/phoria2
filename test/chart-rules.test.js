@@ -38,10 +38,11 @@ describe('chart rules', () => {
     const lines = named(c, 'rule-line')
     expect(lines).toHaveLength(4)
     for (const l of lines) for (const p of points(l)) expect(p[1]).toBeCloseTo(y, 5)
-    // on the walls: x at an end, or z at an end
+    // on the walls - just inside them, so a rule on a border or a gridline draws in front of it: x at an
+    // end, or z at an end
     for (const l of lines) {
       const [a, b] = points(l)
-      const onX = Math.abs(Math.abs(a[0]) - 5) < 1e-6 && a[0] === b[0], onZ = Math.abs(Math.abs(a[2]) - 1) < 1e-6 && a[2] === b[2]
+      const onX = Math.abs(Math.abs(a[0]) - 5) < 0.05 && Math.abs(a[0]) < 5 && a[0] === b[0], onZ = Math.abs(Math.abs(a[2]) - 1) < 0.05 && Math.abs(a[2]) < 1 && a[2] === b[2]
       expect(onX || onZ).toBe(true)
     }
     const [plane] = named(c, 'rule-plane')
@@ -125,7 +126,9 @@ describe('chart rules', () => {
     const { c } = make({ rules: [{ y: 14 }] })
     const camera = new PerspectiveCamera({ position: [0, 2.2, 13], target: [0, 2, 0], aspect: 1.5 }).updateWorld()
     const shown = named(c, 'rule-line').filter((l) => l.shownTo(camera)).map((l) => points(l)[0][2])
-    expect(shown).toEqual([-1])
+    expect(shown).toHaveLength(1)
+    expect(shown[0]).toBeCloseTo(-1, 1)
+    expect(shown[0]).toBeGreaterThan(-1)
     expect(named(c, 'rule-plane')[0].shownTo(camera)).toBe(false)
     const above = new PerspectiveCamera({ position: [6, 9, 9], target: [0, 2, 0], aspect: 1.5 }).updateWorld()
     expect(named(c, 'rule-plane')[0].shownTo(above)).toBe(true)

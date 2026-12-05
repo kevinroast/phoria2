@@ -329,6 +329,10 @@ function ruleSpan(s, r) {
 function ruleParts(frame, { rules, axes, box, ends, prev, prevK, was, theme, overlap, dir, eps }) {
   const base = theme === 'light' ? '#2b2f37' : '#c8ccd4'
   const margin = Math.max(...box) * 0.02
+  // a rule on a wall sits this far inside it - towards the camera, the wall being a far one - so where
+  // it meets the wall's border or a gridline (an SLA at the top of the axis) it is drawn in front of
+  // them, not fighting them for the same depth
+  const inset = Math.max(...box) * 0.002
   const before = new Map((prev?.rules ?? []).map((r) => [r.key, r]))
   const sign = (/** @type {number} */ n) => (n >= -LEAN ? 1 : -1)
   /** @param {number} A @param {number} a @param {number} N @param {number} n @param {number} T @param {number} t */
@@ -377,7 +381,7 @@ function ruleParts(frame, { rules, axes, box, ends, prev, prevK, was, theme, ove
         const fill = r.band
           ? frame.add(new Mesh({ name: 'rule-fill', geometry: new Geometry({ positions: new Float32Array(12), indices: [0, 1, 2, 0, 2, 3] }), material: { color, opacity: BAND, doubleSided: true, unlit: true }, pickable: false, showFrom }))
           : null
-        walls.push({ N, T, n: ends[N][side < 0 ? 0 : 1], lines, fill })
+        walls.push({ N, T, n: side < 0 ? ends[N][0] + inset : ends[N][1] - inset, lines, fill })
       }
     }
     const plane = r.band
