@@ -9,7 +9,7 @@ import { registerType } from '../registry.js'
 import { describe, fail } from '../validate.js'
 import { chartFrame, curvedGuides, frameAt, frameKey, frameSettled, originFrame } from './axes.js'
 import { legend } from './legend.js'
-import { barMark, candleMark, curveMark, lineMark, pointMark, stackKey, surfaceMark, vectorMark } from './marks.js'
+import { barMark, boxMark, candleMark, curveMark, lineMark, pointMark, stackKey, surfaceMark, vectorMark } from './marks.js'
 import { networkMark } from './network.js'
 import { SCHEMES, distinct, scaleBand, scaleColor, scaleLinear, scaleLog, scaleTime, toDate } from './scales.js'
 import { normalise } from './spec.js'
@@ -638,6 +638,7 @@ function makeMark(mark, ctx) {
   if (mark === 'curve') return curveMark(ctx)
   if (mark === 'vector') return vectorMark(ctx)
   if (mark === 'candle') return candleMark(ctx)
+  if (mark === 'box') return boxMark(ctx)
   return networkMark(ctx)
 }
 
@@ -748,9 +749,9 @@ function scalesFor(spec, box, domains, live = null) {
     const o = { range: ranges[name], format: (c.axis ? c.axis.format : undefined) ?? c.format }
     // bars are in bands along x and z - unless they span x to x2, along a number axis
     const banded = c.type === 'nominal' || c.type === 'ordinal' || (spec.mark === 'bar' && name !== 'y' && !(name === 'x' && ch.x2))
-    // candles along a number or time axis have half a candle's room at each end, so the first and
+    // candles and boxes along a number or time axis have half a step's room at each end, so the first and
     // last aren't cut by the walls
-    const half = spec.mark === 'candle' && name === 'x' && !banded && !c.scale.domain ? halfStep(values) : 0
+    const half = (spec.mark === 'candle' || spec.mark === 'box') && name === 'x' && !banded && !c.scale.domain ? halfStep(values) : 0
     const padded = (/** @type {number[]} */ [a, b]) => /** @type {[number, number]} */ (half ? [a - half, b + half] : [a, b])
     if (banded) {
       out[name] = scaleBand({ domain: c.scale.domain ?? distinct(values), padding: 0.2, ...o })

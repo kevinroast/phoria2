@@ -150,7 +150,7 @@ view.scene.add(chart({
 }))
 ```
 
-Marks: `bar`, `point`, `line`, `area`, `surface`, `curve`, `vector`, `network` and `candle`, with axes, legends,
+Marks: `bar`, `point`, `line`, `area`, `surface`, `curve`, `vector`, `network`, `candle` and `box`, with axes, legends,
 labels, tooltips and animated updates (`chart.update(newRows)`). A JSON schema for specs ships as
 `phoria2/charts/schema.json`.
 

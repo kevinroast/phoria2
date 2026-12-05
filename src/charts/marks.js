@@ -187,13 +187,8 @@ export function candleMark(ctx) {
       const { x, y, z } = ctx.scales, ch = ctx.spec.channels
       const colors = ctx.spec.options.candle ?? {}
       const up = Color.fromInput(colors.up ?? UP, 'chart()').toSRGB(), down = Color.fromInput(colors.down ?? DOWN, 'chart()').toSRGB()
-      // as wide as the usual gap between neighbours allows
       const xs = rows.map((row) => pos(x, ch.x, row))
-      const sorted = [...new Set(xs)].sort((a, b) => a - b)
-      const gaps = sorted.slice(1).map((v, i) => v - sorted[i]).sort((a, b) => a - b)
-      const gap = x.bandwidth !== undefined ? x.bandwidth / (1 - 0.2) : gaps.length ? gaps[gaps.length >> 1] : ctx.box[0] / 20
-      const w = gap * (ctx.spec.options.width ?? 0.7)
-      const d = z?.bandwidth !== undefined ? z.bandwidth * 0.7 / (1 - 0.2) : Math.min(w, ctx.box[2] * 0.8)
+      const { w, d } = spread(ctx, xs)
       const state = new Float32Array(rows.length * stride)
       rows.forEach((row, i) => {
         const open = Number(ch.open.get(row)), close = Number(ch.close.get(row))
@@ -208,7 +203,7 @@ export function candleMark(ctx) {
         state[o + 7] = d
         state.set(close >= open ? up : down, o + 8)
       })
-      return { rows, keys: candleKeys(ctx, rows), state, stride }
+      return { rows, keys: placeKeys(ctx, rows), state, stride }
     },
     apply(state, target) {
       const n = state.length / stride
@@ -236,12 +231,109 @@ export function candleMark(ctx) {
   }
 }
 
+// --- box plots ----------------------------------------------------------------------------
+
 /**
- * A candle stands for its period, so unless a key or id says otherwise it is keyed by its x (and
- * its z) - a window sliding on keeps each candle where it is rather than sliding it into the next.
+ * Box plots: for each row a box from its q1 to its q3, a darker slab across it at the median, and a
+ * whisker from its min to its max with a small plate at each end - all boxes, instanced and keyed as
+ * candles are (by x and z), so they grow in from the median, move and stream the same way. Coloured
+ * by color, as bars are; as wide as width (0.5) of the band, or of the gap to the next on a number or
+ * time axis.
+ * @param {MarkContext} ctx @returns {Mark}
+ */
+export function boxMark(ctx) {
+  const box = () => new InstancedMesh({ geometry: boxGeometry(1), material: { roughness: 0.6 }, count: 64 })
+  const whiskers = box(), lows = box(), highs = box(), medians = box()
+  const boxes = new InstancedMesh({ geometry: boxGeometry(1), material: { roughness: 0.55 }, count: 64, labels: labelsOf(ctx, 'above') })
+  const parts = [whiskers, lows, highs, boxes, medians]
+  for (const p of parts) p.count = 0
+  const stride = 12
+  const color = [0, 0, 0], dark = [0, 0, 0]
+  return {
+    nodes: parts,
+    layout(rows) {
+      const { x, y, z } = ctx.scales, ch = ctx.spec.channels
+      const xs = rows.map((row) => pos(x, ch.x, row))
+      // half the band: a box plot is read by its height, and wider ones crowd
+      const { w, d } = spread(ctx, xs, 0.5)
+      const state = new Float32Array(rows.length * stride)
+      rows.forEach((row, i) => {
+        const o = i * stride
+        state[o] = xs[i]
+        state[o + 1] = pos(z, ch.z, row)
+        for (let k = 0; k < 5; k++) state[o + 2 + k] = y(Number(ch[FIVE[k]].get(row)))
+        state[o + 7] = w
+        state[o + 8] = d
+        state.set(ctx.rgb(row), o + 9)
+      })
+      return { rows, keys: placeKeys(ctx, rows), state, stride }
+    },
+    apply(state, target) {
+      const n = state.length / stride
+      for (const p of parts) {
+        grow(p, n)
+        p.count = n
+        p.data = target.rows
+      }
+      // a box with its quartiles level still shows, as a slab
+      const thin = ctx.box[1] * 0.004
+      for (let i = 0; i < n; i++) {
+        const o = i * stride
+        const x = state[o], z = state[o + 1], min = state[o + 2], q1 = state[o + 3], median = state[o + 4], q3 = state[o + 5], max = state[o + 6]
+        const w = state[o + 7], d = state[o + 8]
+        color[0] = state[o + 9]
+        color[1] = state[o + 10]
+        color[2] = state[o + 11]
+        // the median a shade of the box's own colour, so it reads on either theme
+        dark[0] = color[0] * 0.35
+        dark[1] = color[1] * 0.35
+        dark[2] = color[2] * 0.35
+        // the whisker a sixteenth of the box's narrower side, square in section; its end plates half
+        // the box's size, and as thick as the whisker is wide
+        const s = Math.max(1e-3, Math.min(w, d) / 16)
+        whiskers.setInstance(i, { position: [x, (min + max) / 2, z], scale: [s, Math.max(1e-3, Math.abs(max - min)), s], color })
+        lows.setInstance(i, { position: [x, min, z], scale: [w * 0.5, s, d * 0.5], color })
+        highs.setInstance(i, { position: [x, max, z], scale: [w * 0.5, s, d * 0.5], color })
+        boxes.setInstance(i, { position: [x, (q1 + q3) / 2, z], scale: [w, Math.max(thin, Math.abs(q3 - q1)), d], color })
+        // a little proud of the box all round, so it shows on every side
+        medians.setInstance(i, { position: [x, median, z], scale: [w * 1.03, Math.max(thin, s * 0.6), d * 1.03], color: dark })
+      }
+    },
+    enter(item) {
+      // a new box grows out from its median
+      item[2] = item[3] = item[5] = item[6] = item[4]
+    },
+  }
+}
+
+const FIVE = ['min', 'q1', 'median', 'q3', 'max']
+
+/**
+ * How wide and deep a candle or a box is: width (by default share) of its band - or, on a number or time axis, of
+ * the usual gap between neighbours - and as deep as it is wide, or 0.7 of a z band.
+ * @param {MarkContext} ctx @param {number[]} xs the rows' x positions @param {number} [share]
+ */
+function spread(ctx, xs, share = 0.7) {
+  const { x, z } = ctx.scales
+  let gap = ctx.box[0] / 20
+  if (x.bandwidth !== undefined) gap = x.bandwidth / (1 - 0.2)
+  else {
+    const sorted = [...new Set(xs)].sort((a, b) => a - b)
+    const gaps = sorted.slice(1).map((v, i) => v - sorted[i]).sort((a, b) => a - b)
+    if (gaps.length) gap = gaps[gaps.length >> 1]
+  }
+  const w = gap * (ctx.spec.options.width ?? share)
+  const d = z?.bandwidth !== undefined ? z.bandwidth * share / (1 - 0.2) : Math.min(w, ctx.box[2] * 0.8)
+  return { w, d }
+}
+
+/**
+ * A candle or a box stands for its place on x (and z) - a period, a category - so unless a key or id
+ * says otherwise it is keyed by that: a window sliding on keeps each where it is rather than sliding
+ * it into the next.
  * @param {MarkContext} ctx @param {any[]} rows
  */
-function candleKeys(ctx, rows) {
+function placeKeys(ctx, rows) {
   const ch = ctx.spec.channels
   if (ch.key || (rows.length && rows[0] && 'id' in rows[0])) return keysOf(ctx, rows)
   const at = (/** @type {any} */ v) => (v instanceof Date ? v.getTime() : v)

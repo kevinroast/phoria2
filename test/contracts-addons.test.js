@@ -23,6 +23,8 @@ const bins = [{ from: 0, to: 2, n: 3, wide: 1 }, { from: 2, to: 4, n: 5, wide: 3
 const band = [{ day: 1, high: 5, low: 2 }, { day: 2, high: 6, low: 3 }]
 const prices = [{ day: 1, o: 4, h: 6, l: 3, c: 5, c2: 3.5 }, { day: 2, o: 5, h: 7, l: 2, c: 3, c2: 6 }]
 const OHLC = { open: 'o', high: 'h', low: 'l', close: 'c' }
+const spreads = [{ s: 'a', lo: 1, a: 2, m: 3, b: 4, hi: 6, m2: 3.5 }, { s: 'b', lo: 2, a: 3, m: 4, b: 6, hi: 9, m2: 5 }]
+const FIVE = { min: 'lo', q1: 'a', median: 'm', q3: 'b', max: 'hi' }
 const NETWORK_ONLY = ['layout', 'flat', 'steps', 'seed', 'source', 'target', 'link']
 // a chart of a function for the options only those take: a surface over x and z, a parametric one
 // over u and v, a curve over t
@@ -33,6 +35,8 @@ const makeChart = (o) => {
   // ranges: bars from x to x2 (a histogram's bins), an area between y and y2, rectangles from fn
   // a candle's prices: a candle chart, the rest of its prices given
   if (keys.some((k) => k in OHLC)) return chart({ mark: 'candle', data: prices, x: 'day', ...OHLC, transition: false, ...o })
+  // a box plot's five numbers: a box chart, the rest of them given
+  if (keys.some((k) => k in FIVE)) return chart({ mark: 'box', data: spreads, x: 's', ...FIVE, transition: false, ...o })
   if (keys.includes('x2')) return chart({ mark: 'bar', data: bins, x: 'from', y: 'n', transition: false, ...o })
   if (keys.includes('y2')) return chart({ mark: 'area', data: band, x: 'day', y: 'high', transition: false, ...o })
   if (keys.includes('rule')) return chart({ mark: 'bar', fn: (x) => x, x: [0, 1], samples: 4, transition: false, ...o })
@@ -112,6 +116,11 @@ contract('chart()', {
     high: { value: 'h', read: channel('high'), bad: 'day2', error: "isn't in the data" },
     low: { value: 'l', read: (c) => [c.spec.channels.low.field, c.spec.channels.y.field], expect: ['l', 'l'], bad: { value: 2 }, error: 'a field of numbers' },
     // c2 closes the first day below its open: the candle goes from up (green) to down (red)
+    min: { value: 'lo', read: (c) => [c.spec.channels.min.field, c.spec.channels.y.field], expect: ['lo', 'lo'], bad: 'nofield', error: "isn't in the data" },
+    q1: { value: 'a', read: channel('q1'), bad: { value: 2 }, error: 'a field of numbers' },
+    median: { value: 'm2', read: (c) => Math.abs(c.marks[4].instanceMatrices[13] - c.scales.y(3.5)) < 1e-4, expect: true, bad: 's', error: 'a field of numbers' },
+    q3: { value: 'b', read: channel('q3'), bad: 'nofield', error: "isn't in the data" },
+    max: { value: 'hi', read: (c) => [c.spec.channels.max.field, c.spec.channels.y2.field], expect: ['hi', 'hi'], bad: 'nofield', error: "isn't in the data" },
     close: { value: 'c2', read: (c) => c.marks[1].instanceColors[0] < c.marks[1].instanceColors[1], expect: false, bad: 'nofield', error: "isn't in the data" },
   },
 })

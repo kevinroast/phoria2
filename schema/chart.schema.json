@@ -46,11 +46,12 @@
         "color": { "$ref": "#/$defs/channel" }, "size": { "$ref": "#/$defs/channel" }, "opacity": { "$ref": "#/$defs/channel" },
         "label": { "$ref": "#/$defs/channel" }, "key": { "$ref": "#/$defs/channel" }, "detail": { "$ref": "#/$defs/channel" },
         "open": { "$ref": "#/$defs/channel" }, "high": { "$ref": "#/$defs/channel" }, "low": { "$ref": "#/$defs/channel" }, "close": { "$ref": "#/$defs/channel" },
+        "min": { "$ref": "#/$defs/channel" }, "q1": { "$ref": "#/$defs/channel" }, "median": { "$ref": "#/$defs/channel" }, "q3": { "$ref": "#/$defs/channel" }, "max": { "$ref": "#/$defs/channel" },
         "tooltip": { "$ref": "#/$defs/tooltip" }
       }
     },
     "x": { "$ref": "#/$defs/channel", "description": "Position across the floor: categories (bands), numbers or dates." },
-    "y": { "$ref": "#/$defs/channel", "description": "Position up: the value axis for bars, lines, areas and surfaces. On a candle chart, a y without a field styles the price axis: { title, format, scale, axis }." },
+    "y": { "$ref": "#/$defs/channel", "description": "Position up: the value axis for bars, lines, areas and surfaces. On a candle or box chart, a y without a field styles the value axis: { title, format, scale, axis }." },
     "z": { "$ref": "#/$defs/channel", "description": "Position into the depth; leave out for a 2.5D chart in one row." },
     "x2": { "$ref": "#/$defs/channel", "description": "Where a bar ends along x, x where it starts - bars span x to x2 on a number axis: a histogram's bins." },
     "y2": { "$ref": "#/$defs/channel", "description": "The other edge of an area (a band between y and y2 - a confidence interval), or where a bar starts (a bar floating from y2 to y)." },
@@ -64,12 +65,17 @@
     "size": { "$ref": "#/$defs/channel", "description": "Point or network node size: a field, or a number in world units." },
     "opacity": { "$ref": "#/$defs/channel", "description": "A constant 0-1." },
     "label": { "$ref": "#/$defs/channel", "description": "Text drawn on each mark, such as the value on a bar." },
-    "key": { "$ref": "#/$defs/channel", "description": "What identifies a row across updates (default: an 'id' field, else the index - for candles, the x and z)." },
+    "key": { "$ref": "#/$defs/channel", "description": "What identifies a row across updates (default: an 'id' field, else the index - for candles and boxes, the x and z)." },
     "detail": { "$ref": "#/$defs/channel", "description": "Groups rows into series (lines, areas) without colouring them." },
     "open": { "$ref": "#/$defs/channel", "description": "A candle's opening price: a field of numbers. A candle's body runs from open to close." },
     "high": { "$ref": "#/$defs/channel", "description": "A candle's highest price: a field of numbers. Its wick runs from low to high." },
     "low": { "$ref": "#/$defs/channel", "description": "A candle's lowest price: a field of numbers." },
     "close": { "$ref": "#/$defs/channel", "description": "A candle's closing price: a field of numbers." },
+    "min": { "$ref": "#/$defs/channel", "description": "A box plot's lowest value: a field of numbers. Its whisker runs from min to max." },
+    "q1": { "$ref": "#/$defs/channel", "description": "A box plot's first quartile: a field of numbers. Its box runs from q1 to q3." },
+    "median": { "$ref": "#/$defs/channel", "description": "A box plot's median: a field of numbers, drawn as a darker slab across the box." },
+    "q3": { "$ref": "#/$defs/channel", "description": "A box plot's third quartile: a field of numbers." },
+    "max": { "$ref": "#/$defs/channel", "description": "A box plot's highest value: a field of numbers." },
     "tooltip": { "$ref": "#/$defs/tooltip" },
     "box": {
       "description": "The chart's size in the scene, [x, y, z] world units.",
@@ -90,7 +96,7 @@
       }
     },
     "decimate": { "type": "boolean", "description": "Draw a line or area series of more than 3,000 points as the lowest and highest point in each bucket of x, a pixel or two wide (default true). false draws every point." },
-    "width": { "type": "number", "minimum": 0, "maximum": 1, "description": "A bar's share of its band, or a candle's of the gap to the next (default 0.7)." },
+    "width": { "type": "number", "minimum": 0, "maximum": 1, "description": "A bar's or a candle's share of its band, or of the gap to the next on a number or time axis (default 0.7; a box plot's 0.5)." },
     "layout": {
       "description": "How a network is laid out.",
       "oneOf": [
@@ -177,7 +183,7 @@
     "pickable": { "type": "boolean" }
   },
   "$defs": {
-    "markName": { "enum": ["bar", "point", "line", "area", "surface", "curve", "vector", "network", "candle"] },
+    "markName": { "enum": ["bar", "point", "line", "area", "surface", "curve", "vector", "network", "candle", "box"] },
     "vec3": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
     "ruleValue": {
       "description": "A value on the axis - a number, a date (ISO string or timestamp) or a category - or [from, to] for a band.",
