@@ -55,8 +55,66 @@ const COMPRESSED = {
  * @property {string} [layout] the data's shape when made; while it holds, changes refill in place
  * @property {Record<string, number>} [filled] vertices of each attribute sent so far - all of them when
  *   made; of a geometry drawn without an index, refills send only those drawn
- * @property {number} [filledTo] the fewest of those: drawing more needs a refill
+ * @property {number} [filledTo] the fewest of those: drawing more needs a refill (of Lines, the segments sent)
+ * @property {LineSegments} [segments] Lines: the arrays its buffers were filled from, kept to be filled again
  */
+
+/**
+ * A Lines' segments as its buffers hold them, an instance each: both ends, both ends' colours, and
+ * its place in its chain - how far along it starts, whether it starts one, whether it ends one.
+ * `sent`: the segments whose colours the buffer holds as the array has them.
+ * @typedef {{ ends: Float32Array, colors: Float32Array, info: Float32Array, colored: boolean, sent: number }} LineSegments
+ */
+
+/**
+ * Write a Lines geometry's first n segments into their arrays. Chains are runs of segments each
+ * starting where the one before ended - a polyline: dashes run on along a chain, and arrowheads go
+ * at its ends.
+ * @param {Geometry} geometry @param {LineSegments} into @param {number} n
+ * @returns {number} of the colours: 0 when none changed (a line that only moves keeps them), 1 when
+ *   some of the first n did, 2 when all of them did
+ */
+function writeSegments(geometry, into, n) {
+  const p = geometry.positions, c = geometry.colors, idx = geometry.indices
+  const { ends, colors, info } = into
+  let changed = false
+  for (let s = 0, o = 0, i = 0; s < n; s++, o += 6, i += 3) {
+    const a = (idx ? idx[s * 2] : s * 2) * 3, b = (idx ? idx[s * 2 + 1] : s * 2 + 1) * 3
+    ends[o] = p[a]
+    ends[o + 1] = p[a + 1]
+    ends[o + 2] = p[a + 2]
+    ends[o + 3] = p[b]
+    ends[o + 4] = p[b + 1]
+    ends[o + 5] = p[b + 2]
+    if (c) {
+      const r0 = c[a], g0 = c[a + 1], b0 = c[a + 2], r1 = c[b], g1 = c[b + 1], b1 = c[b + 2]
+      if (colors[o] !== r0 || colors[o + 1] !== g0 || colors[o + 2] !== b0 || colors[o + 3] !== r1 || colors[o + 4] !== g1 || colors[o + 5] !== b1) {
+        changed = true
+        colors[o] = r0
+        colors[o + 1] = g0
+        colors[o + 2] = b0
+        colors[o + 3] = r1
+        colors[o + 4] = g1
+        colors[o + 5] = b1
+      }
+    }
+    // every value is written: the arrays may hold another frame's
+    if (s > 0 && ends[o - 3] === ends[o] && ends[o - 2] === ends[o + 1] && ends[o - 1] === ends[o + 2]) {
+      const dx = ends[o - 3] - ends[o - 6], dy = ends[o - 2] - ends[o - 5], dz = ends[o - 1] - ends[o - 4]
+      info[i] = info[i - 3] + Math.sqrt(dx * dx + dy * dy + dz * dz)
+      info[i + 1] = 0
+      info[i - 1] = 0
+    } else {
+      info[i] = 0
+      info[i + 1] = 1
+    }
+    info[i + 2] = 1
+  }
+  const all = !c && into.colored
+  if (all) colors.fill(1)
+  into.colored = !!c
+  return all ? 2 : changed ? 1 : 0
+}
 
 /**
  * Whether a geometry's buffers hold every vertex it draws now - one drawn without an index (a
@@ -431,39 +489,43 @@ export class Resources {
     const entry = this.#lines.get(geometry)
     // as they were, nearly every call: kept apart from the making, whose closure would cost this a
     // context object each time
-    return entry && entry.version === geometry.version ? entry : this.#makeLines(geometry, entry)
+    return entry && entry.version === geometry.version && (entry.filledTo ?? Infinity) >= (geometry.drawnCount >> 1) ? entry : this.#makeLines(geometry, entry)
   }
 
   /** lines(), when the segments are new or changed. @param {Geometry} geometry @param {MeshBuffers | undefined} entry @returns {MeshBuffers} */
   #makeLines(geometry, entry) {
+    const gl = this.gl
+    const segments = geometry.elementCount / 2
+    const kept = entry?.segments
+    if (entry && kept && entry.count === segments) {
+      // as many segments as before - a line written in place, as a chart's is each frame of a tween:
+      // the same buffers and arrays, filled again with the segments drawn, and one more (whether the
+      // last of them runs on into it)
+      const n = Math.min(segments, (geometry.drawnCount >> 1) + 1)
+      const colors = writeSegments(geometry, kept, n)
+      this.#refill(entry.buffers[0], kept.ends, n * 6)
+      // colours as the buffer has them - a line that only moves, each frame of a tween: not sent
+      if (colors === 2) {
+        this.#refill(entry.buffers[1], kept.colors)
+        kept.sent = segments
+      } else if (colors === 1 || n > kept.sent) {
+        this.#refill(entry.buffers[1], kept.colors, n * 6)
+        kept.sent = Math.max(kept.sent, n)
+      }
+      this.#refill(entry.buffers[2], kept.info, n * 3)
+      entry.version = geometry.version
+      entry.filledTo = n
+      return entry
+    }
     if (entry) this.#free(entry)
     else this.#watch(geometry, geometry, this.#lines)
 
-    const gl = this.gl
-    const p = geometry.positions, c = geometry.colors, idx = geometry.indices
-    const segments = geometry.elementCount / 2
     const ends = new Float32Array(segments * 6)
-    const colors = new Float32Array(segments * 6).fill(1)
-    // chains: runs of segments each starting where the one before ended - a polyline. Dashes run
-    // on along a chain, and arrowheads go at its ends
+    const colors = new Float32Array(segments * 6)
     const info = new Float32Array(segments * 3)
-    for (let s = 0; s < segments; s++) {
-      const i0 = idx ? idx[s * 2] : s * 2, i1 = idx ? idx[s * 2 + 1] : s * 2 + 1
-      for (let k = 0; k < 3; k++) {
-        ends[s * 6 + k] = p[i0 * 3 + k]
-        ends[s * 6 + 3 + k] = p[i1 * 3 + k]
-        if (c) {
-          colors[s * 6 + k] = c[i0 * 3 + k]
-          colors[s * 6 + 3 + k] = c[i1 * 3 + k]
-        }
-      }
-      const o = s * 6, joined = s > 0 && ends[o - 3] === ends[o] && ends[o - 2] === ends[o + 1] && ends[o - 1] === ends[o + 2]
-      if (joined) {
-        info[s * 3] = info[s * 3 - 3] + Math.hypot(ends[o - 3] - ends[o - 6], ends[o - 2] - ends[o - 5], ends[o - 1] - ends[o - 4])
-        info[s * 3 - 1] = 0
-      } else info[s * 3 + 1] = 1
-      info[s * 3 + 2] = 1
-    }
+    /** @type {LineSegments} */
+    const made = { ends, colors, info, colored: true, sent: segments }
+    writeSegments(geometry, made, segments)
 
     const vao = /** @type {WebGLVertexArrayObject} */ (gl.createVertexArray())
     this.bound.bindVertexArray(vao)
@@ -494,7 +556,7 @@ export class Resources {
     gl.vertexAttribPointer(ATTRIBUTES.corner, 2, gl.FLOAT, false, 0, 0)
     this.bound.bindVertexArray(null)
 
-    entry = { vao, buffers, count: segments, indexType: 0, geometry, version: geometry.version, instanceVersion: 0 }
+    entry = { vao, buffers, count: segments, indexType: 0, geometry, version: geometry.version, instanceVersion: 0, filledTo: segments, segments: made }
     this.#lines.set(geometry, entry)
     return entry
   }

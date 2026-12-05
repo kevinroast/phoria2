@@ -67,6 +67,28 @@ describe('chart.append', () => {
     expect(c.scales.x.domain.map(Number)).toEqual([t0 + 20_400, t0 + 30_400])
   })
 
+  it('keeps a span of x whatever order rows come in, and reads the rows afresh after an update', () => {
+    const t0 = Date.UTC(2026, 11, 4)
+    const at = (s) => ({ t: t0 + s * 1000, s: 'a', v: s % 7 })
+    const kept = (c) => c.data.map((r) => (r.t - t0) / 1000).sort((a, b) => a - b)
+    const { c } = make({ x: { field: 't', type: 'temporal' }, y: 'v' }, [at(0)])
+    const window = { time: 10_000 }
+    for (let s = 1; s <= 20; s++) c.append(at(s), { window })
+    expect(kept(c)).toEqual([10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20])
+    // a late row, older than the newest: it stays while it is within the span, and no row after it is
+    // dropped for being behind it
+    c.append([at(25), at(12.5)], { window })
+    expect(kept(c)).toEqual([15, 16, 17, 18, 19, 20, 25])
+    c.append([at(24), at(26)], { window })
+    expect(kept(c)).toEqual([16, 17, 18, 19, 20, 24, 25, 26])
+    expect(c.scales.x.domain.map(Number)).toEqual([t0 + 16_000, t0 + 26_000])
+    // new data altogether: the newest x is theirs, not the old rows'
+    c.update([at(1), at(2), at(3)])
+    c.append(at(12), { window })
+    expect(kept(c)).toEqual([2, 3, 12])
+    expect(c.scales.x.domain.map(Number)).toEqual([t0 + 2_000, t0 + 12_000])
+  })
+
   it("doesn't round a number x axis out to nice ends - unless asked to", () => {
     const { c } = make({ x: 'x' }, [row(0), row(1)])
     expect(c.scales.x.domain).toEqual([0, 1])

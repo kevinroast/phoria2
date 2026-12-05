@@ -68,7 +68,7 @@ export class Chart extends Group {
   // what is drawn now: its state, and the layout that state is in
   /** @type {Float32Array | null} */ #current = null
   /** @type {Target | null} */ #shown = null
-  /** @type {{ from: Float32Array, to: Float32Array, t: number, frame: Target, final: Target, pace?: { duration: number, ease: string } | null } | null} */ #tween = null
+  /** @type {{ from: Float32Array, to: Float32Array, t: number, frame: Target, final: Target, pace?: { duration: number, ease: string } | null, state?: Float32Array } | null} */ #tween = null
   /** @type {Record<string, any>} the scales before the latest update */ #was = {}
   // a chart with time: true - its clock, in seconds, handed to fn as t
   #time = 0
@@ -87,6 +87,9 @@ export class Chart extends Group {
     low: /** @type {number | null} */ (null),
     /** @type {{ duration: number, ease: string } | null} the next tween's pace: until the next append is due */
     pace: /** @type {{ duration: number, ease: string } | null} */ (null),
+    /** @type {{ field: string, newest: number, ordered: boolean } | null} a time window's rows, as last read: the
+     *  newest x, and whether they are in x order - so an append reads the rows it adds, not all of them */
+    edge: /** @type {{ field: string, newest: number, ordered: boolean } | null} */ (null),
   }
 
   /** @param {Record<string, any>} spec mark, data, channels and options - and node options such as position */
@@ -134,7 +137,7 @@ export class Chart extends Group {
     const data = Array.isArray(change) || (change && 'nodes' in change && 'links' in change)
     this.#input = data ? { ...this.#input, data: change } : { ...this.#input, ...change }
     // new data is a new start: no longer the rows appended so far
-    if (data || (change && typeof change === 'object' && 'data' in change)) this.#live = { on: false, window: null, times: [], y: null, low: null, pace: null }
+    if (data || (change && typeof change === 'object' && 'data' in change)) this.#live = { on: false, window: null, times: [], y: null, low: null, pace: null, edge: null }
     this.#rebuild(true)
     return this
   }
@@ -176,14 +179,18 @@ export class Chart extends Group {
     const o = this.#input.transition
     live.pace = gap > 1 / 120 && gap <= 2 && !(o && typeof o === 'object' && o.duration !== undefined)
       ? { duration: gap, ease: (o && typeof o === 'object' && o.ease) || 'linear' } : null
-    this.#input = { ...this.#input, data: this.#windowed([...data, ...added]) }
+    this.#input = { ...this.#input, data: this.#windowed(data, added) }
     this.#rebuild(true)
     return this
   }
 
-  /** The rows within the window (append()). @param {any[]} rows */
-  #windowed(rows) {
-    const win = this.#live.window
+  /**
+   * The rows with more added, within the window (append()). A new array: the rows given are left be.
+   * @param {any[]} data the rows so far @param {any[]} added
+   */
+  #windowed(data, added) {
+    const live = this.#live, win = live.window
+    const rows = data.concat(added)
     if (win === null) return rows
     const ch = /** @type {ReturnType<typeof normalise>} */ (this.#spec).channels
     if (typeof win === 'number') {
@@ -202,10 +209,21 @@ export class Chart extends Group {
     }
     const x = ch.x
     if (!x?.field) fail('Chart', "append()'s window: { time } keeps rows by x - this chart has no x field")
-    const at = (/** @type {any} */ r) => +toDate(x.get(r))
-    let newest = -Infinity
-    for (const r of rows) newest = Math.max(newest, at(r))
-    return rows.filter((r) => at(r) >= newest - win.time)
+    const field = x.field
+    // the rows so far are read once - their newest x, and whether they are in x order - and after
+    // that only the rows each append adds: rows that come in order, as a stream's do, leave from the
+    // front, so finding the window's edge takes as long as there are rows to drop
+    let edge = live.edge
+    if (!edge || edge.field !== field) {
+      edge = live.edge = { field, newest: -Infinity, ordered: true }
+      for (let i = 0; i < data.length; i++) see(edge, stamp(x.get(data[i])))
+    }
+    for (let i = 0; i < added.length; i++) see(edge, stamp(x.get(added[i])))
+    const from = edge.newest - win.time
+    if (!edge.ordered) return rows.filter((r) => stamp(x.get(r)) >= from)
+    let first = 0
+    while (first < rows.length && stamp(x.get(rows[first])) < from) first++
+    return first ? rows.slice(first) : rows
   }
 
   /**
@@ -219,8 +237,11 @@ export class Chart extends Group {
     const opts = { stream: true }
     const win = live.window
     if (win !== null && typeof win === 'object' && ch.x?.field && !ch.x.scale.domain && spec.rows.length) {
+      // the newest x, as the window found it - or read from the rows, where it hasn't (no append since
+      // the rows or their x changed)
       let newest = -Infinity
-      for (const r of spec.rows) newest = Math.max(newest, +toDate(ch.x.get(r)))
+      if (live.edge?.field === ch.x.field && spec.rows === this.#input.data) newest = live.edge.newest
+      else for (const r of spec.rows) newest = Math.max(newest, stamp(ch.x.get(r)))
       opts.x = [newest - win.time, newest]
     }
     let scales = scalesFor(spec, box, null, opts)
@@ -249,7 +270,8 @@ export class Chart extends Group {
       }
     }
     live.y = next
-    if (next[0] !== a || next[1] !== b) scales = scalesFor(spec, box, null, { ...opts, y: next })
+    // only y is made again: the others, read from every row, are as they were
+    if (next[0] !== a || next[1] !== b) scales = scalesFor(spec, box, null, { ...opts, y: next, kept: scales })
     return scales
   }
 
@@ -421,6 +443,8 @@ export class Chart extends Group {
   /** The rows shown: passing the filter, and not switched off in the legend. @param {any[]} rows */
   #visible(rows) {
     const ch = /** @type {ReturnType<typeof normalise>} */ (this.#spec).channels
+    // nothing filtered and nothing switched off: the rows as they are (marks only read them)
+    if (!this.#filter && !(ch.color?.field && this.#hidden.size)) return rows
     return rows.filter((r) => (!this.#filter || this.#filter(r)) && (!ch.color?.field || !this.#hidden.has(String(ch.color.get(r)))))
   }
 
@@ -525,20 +549,19 @@ export class Chart extends Group {
     }
     if (target.keys && mark.enter) {
       // keyed: match items by key; new ones enter from nothing, missing ones leave to nothing
-      const before = new Map(now?.keys?.map((k, i) => [k, i]) ?? [])
-      const keep = new Set(target.keys)
+      // (a list of keys: only a line's, which makes its own tween, are a typed array)
+      const keys = /** @type {any[]} */ (target.keys), had = /** @type {any[] | null | undefined} */ (now?.keys)
+      const before = new Map(had?.map((k, i) => [k, i]) ?? [])
+      const keep = new Set(keys)
       // rows the interrupted animation was already taking away go now, rather than leaving all
       // over again - or under a steady stream of changes they would never be gone
-      const going = new Set(this.#tween?.final.keys ?? now?.keys)
-      const leaving = now?.keys ? now.keys.map((_, i) => i).filter((i) => {
-        const key = /** @type {any[]} */ (now.keys)[i]
-        return !keep.has(key) && going.has(key)
-      }) : []
-      const n = target.keys.length + leaving.length
+      const going = new Set(/** @type {any[] | null | undefined} */ (this.#tween?.final.keys) ?? had)
+      const leaving = had ? had.map((_, i) => i).filter((i) => !keep.has(had[i]) && going.has(had[i])) : []
+      const n = keys.length + leaving.length
       from = new Float32Array(n * stride)
       to = new Float32Array(n * stride)
       to.set(target.state)
-      target.keys.forEach((key, i) => {
+      keys.forEach((key, i) => {
         const j = before.get(key)
         const slot = from.subarray(i * stride, (i + 1) * stride)
         if (j !== undefined && cur && now?.stride === stride) slot.set(cur.subarray(j * stride, (j + 1) * stride))
@@ -548,14 +571,14 @@ export class Chart extends Group {
         }
       })
       leaving.forEach((j, e) => {
-        const i = target.keys.length + e
+        const i = keys.length + e
         from.set(/** @type {Float32Array} */ (cur).subarray(j * stride, (j + 1) * stride), i * stride)
         to.set(/** @type {Float32Array} */ (cur).subarray(j * stride, (j + 1) * stride), i * stride)
         mark.enter(to.subarray(i * stride, (i + 1) * stride))
       })
       frame = { ...target, rows: [...target.rows, ...leaving.map((j) => /** @type {Target} */ (now).rows[j])],
         // leaving is empty unless there were keys before
-        keys: [...target.keys, ...leaving.map((j) => /** @type {any[]} */ (/** @type {Target} */ (now).keys)[j])], state: to }
+        keys: [...keys, ...leaving.map((j) => /** @type {any[]} */ (had)[j])], state: to }
     } else if (now && cur && cur.length === target.state.length && now.stride === stride && sameShape(now.shape, target.shape)) {
       from = cur.slice()
       to = target.state
@@ -573,10 +596,13 @@ export class Chart extends Group {
     return pace
   }
 
-  /** @param {Float32Array} state @param {Target} frame @param {Target} shown */
-  #draw(state, frame, shown) {
+  /**
+   * @param {Float32Array} state @param {Target} frame @param {Target} shown
+   * @param {boolean} [mine] the state is the chart's own to keep (a tween's frame): no copy is made
+   */
+  #draw(state, frame, shown, mine = false) {
     /** @type {Mark} */ (this.#mark).apply(state, frame)
-    this.#current = state.slice()
+    this.#current = mine ? state : state.slice()
     this.#shown = shown
   }
 
@@ -609,9 +635,10 @@ export class Chart extends Group {
     tw.t = still ? 1 : Math.min(1, tw.t + dt / duration)
     const k = ease(tw.t)
     if (this.#frame) frameAt(this.#frame, tw.t < 1 ? k : 1)
-    const state = new Float32Array(tw.from.length)
-    for (let i = 0; i < state.length; i++) state[i] = tw.from[i] + (tw.to[i] - tw.from[i]) * k
-    if (tw.t < 1) return this.#draw(state, tw.frame, tw.frame)
+    // one array a tween, written again each frame - and what is drawn now, as the next tween reads it
+    const state = tw.state ??= new Float32Array(tw.from.length), from = tw.from, to = tw.to
+    for (let i = 0; i < state.length; i++) state[i] = from[i] + (to[i] - from[i]) * k
+    if (tw.t < 1) return this.#draw(state, tw.frame, tw.frame, true)
     this.#tween = null
     this.#draw(tw.final.state, tw.final, tw.final)
   }
@@ -675,6 +702,48 @@ function extent(values) {
   return lo === Infinity ? [0, 1] : [lo, hi]
 }
 
+/**
+ * The lowest and highest of a channel's values over the rows - with those of another channel (the
+ * other end of a range) and any more values - read straight from the rows: no list of them is made.
+ * @param {any[]} rows @param {Channel} c @param {Channel | null | undefined} end @param {any[]} more
+ * @param {(v: any) => number} number a value as a number
+ * @returns {[number, number]}
+ */
+function span(rows, c, end, more, number) {
+  let lo = Infinity, hi = -Infinity
+  for (let i = 0; i < rows.length; i++) {
+    const n = number(c.get(rows[i]))
+    if (n < lo) lo = n
+    if (n > hi) hi = n
+    if (end) {
+      const m = number(end.get(rows[i]))
+      if (m < lo) lo = m
+      if (m > hi) hi = m
+    }
+  }
+  for (const v of more) {
+    const n = number(v)
+    if (n < lo) lo = n
+    if (n > hi) hi = n
+  }
+  return lo === Infinity || hi === -Infinity ? [0, 1] : [lo, hi]
+}
+
+/** A value as a number, or NaN - which no comparison takes for a low or a high. @param {any} v */
+const finite = (v) => {
+  const n = +v
+  return Number.isFinite(n) ? n : NaN
+}
+
+/** A date - a Date, a timestamp or an ISO string - as its timestamp; a number is its own. @param {any} v */
+const stamp = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : (v instanceof Date ? v : toDate(v)).getTime())
+
+/** Take one more x into a time window's edge. @param {{ newest: number, ordered: boolean }} edge @param {number} t */
+function see(edge, t) {
+  if (t < edge.newest) edge.ordered = false
+  else edge.newest = t
+}
+
 /** @param {Channel} c */
 function colorOptions(c) {
   return { scheme: c.scale.scheme, range: c.scale.range }
@@ -735,34 +804,44 @@ function scalesFor(spec, box, domains, live = null) {
   const [w, h, d] = box
   const ch = spec.channels, rows = spec.rows, out = {}
   const ranges = { x: [-w / 2, w / 2], y: [0, h], z: [d / 2, -d / 2] }
+  // live data's second pass, for y alone: the rest as the first pass made them
+  const kept = live?.kept
   for (const name of ['x', 'y', 'z']) {
     const c = ch[name]
     if (!c?.field) continue
+    if (kept && name !== 'y') {
+      if (kept[name]) out[name] = kept[name]
+      continue
+    }
     // the values listed as ticks are always on the axis
     const listed = c.axis && c.axis.ticks
     // the other end of a range is on the axis too
     const end = name === 'x' ? ch.x2 : name === 'y' ? ch.y2 : null
     // a rule on y or z is kept in view; one on x - a deploy, say - scrolls out with the data
     const ruled = name === 'x' ? [] : (spec.options.rules ?? []).filter((r) => r.axis === name).flatMap((r) => [r.from, r.to])
-    const values = [...rows.map((r) => c.get(r)), ...(end?.field ? rows.map((r) => end.get(r)) : []), ...(Array.isArray(listed) ? listed : []), ...ruled]
+    const other = end?.field ? end : null
+    const more = [...(Array.isArray(listed) ? listed : []), ...ruled]
+    // every value, listed - for bands, and a candle's step; an axis of numbers or dates reads the
+    // rows for its ends without one
+    const values = () => [...rows.map((r) => c.get(r)), ...(other ? rows.map((r) => other.get(r)) : []), ...more]
     // axis: false has no format of its own, so the scale takes the channel's - the one tooltips use
     const o = { range: ranges[name], format: (c.axis ? c.axis.format : undefined) ?? c.format }
     // bars are in bands along x and z - unless they span x to x2, along a number axis
     const banded = c.type === 'nominal' || c.type === 'ordinal' || (spec.mark === 'bar' && name !== 'y' && !(name === 'x' && ch.x2))
     // candles and boxes along a number or time axis have half a step's room at each end, so the first and
     // last aren't cut by the walls
-    const half = (spec.mark === 'candle' || spec.mark === 'box') && name === 'x' && !banded && !c.scale.domain ? halfStep(values) : 0
+    const half = (spec.mark === 'candle' || spec.mark === 'box') && name === 'x' && !banded && !c.scale.domain ? halfStep(values()) : 0
     const padded = (/** @type {number[]} */ [a, b]) => /** @type {[number, number]} */ (half ? [a - half, b + half] : [a, b])
     if (banded) {
-      out[name] = scaleBand({ domain: c.scale.domain ?? distinct(values), padding: 0.2, ...o })
+      out[name] = scaleBand({ domain: c.scale.domain ?? distinct(values()), padding: 0.2, ...o })
     } else if (c.type === 'temporal') {
-      const [a, b] = padded(live?.[name] ?? extent(values.map((v) => toDate(v).getTime())))
+      const [a, b] = padded(live?.[name] ?? (c.scale.domain ? [0, 1] : span(rows, c, other, more, stamp)))
       out[name] = scaleTime({ domain: /** @type {any} */ (c.scale.domain ?? [a, b]), ...o })
     } else if (live?.[name] && !c.scale.domain) {
       // live data's own domain (append()): a time window's span on x, y as shown
       out[name] = c.scale.type === 'log' ? scaleLog({ domain: live[name], ...o }) : scaleLinear({ domain: padded(live[name]), ...o })
     } else {
-      let domain = domains?.[name] ?? c.scale.domain ?? padded(extent(values))
+      let domain = domains?.[name] ?? c.scale.domain ?? padded(span(rows, c, other, more, finite))
       // stacked bars and areas reach the totals, not the single values
       if (name === 'y' && spec.options.stack) domain = extent([0, ...stackTotals(spec)])
       if (c.scale.type === 'log') out[name] = scaleLog({ domain, ...o })
@@ -772,11 +851,17 @@ function scalesFor(spec, box, domains, live = null) {
     }
   }
   const color = ch.color
+  if (kept) {
+    if (kept.color) out.color = kept.color
+    if (kept.size) out.size = kept.size
+    return out
+  }
   if (color?.field || spec.mark === 'surface') {
     const c = color?.field ? color : ch.y
     const ticks = spec.options.legend?.ticks
-    // as an axis does, a legend for numbers takes in the values listed as its ticks
-    const values = [...rows.map((r) => c.get(r)), ...(c.type === 'quantitative' && Array.isArray(ticks) ? ticks : [])]
+    // as an axis does, a legend for numbers takes in the values listed as its ticks - and a scale
+    // whose domain is given needs no values at all
+    const values = c.scale.domain ? [] : [...rows.map((r) => c.get(r)), ...(c.type === 'quantitative' && Array.isArray(ticks) ? ticks : [])]
     out.color = colorScale(c, values, spec.mark === 'surface' && !color?.field ? 'viridis' : undefined)
   }
   const size = ch.size

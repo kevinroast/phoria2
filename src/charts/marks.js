@@ -52,7 +52,7 @@ export function grow(mesh, n) {
  * Keyed items can enter, move and leave one by one; unkeyed states only tween when their shapes match.
  * @typedef {object} Target
  * @property {any[]} rows
- * @property {any[] | null} keys
+ * @property {any[] | Float64Array | null} keys a key an item; a line's, when all numbers, as a typed array
  * @property {Float32Array} state
  * @property {number} stride
  * @property {any} [shape] mark-specific layout that stays fixed through a tween (series lengths, grid size)
@@ -448,6 +448,17 @@ function emptyPoints(n) {
 
 // --- lines and areas ----------------------------------------------------------------------
 
+/**
+ * A vertex's place and colour into a geometry's arrays.
+ * @param {Float32Array} p @param {Float32Array} c @param {number} v @param {number} x @param {number} y @param {number} z
+ * @param {number} r @param {number} g @param {number} b
+ */
+function put(p, c, v, x, y, z, r, g, b) {
+  const o = v * 3
+  p[o] = x; p[o + 1] = y; p[o + 2] = z
+  c[o] = r; c[o + 1] = g; c[o + 2] = b
+}
+
 /** @param {MarkContext} ctx @param {boolean} area @returns {Mark} */
 export function lineMark(ctx, area) {
   const lines = new Lines({ geometry: new Geometry({ positions: [0, 0, 0, 0, 0, 0] }), material: { width: 2.5, vertexColors: true }, pickable: false })
@@ -455,6 +466,8 @@ export function lineMark(ctx, area) {
   const fill = area ? new Mesh({ geometry: new Geometry({ positions: [0, 0, 0, 0, 0, 0, 0, 0, 0] }), material: { vertexColors: true, opacity: 0.55, doubleSided: true, unlit: true }, pickable: false }) : null
   // a long series' buckets of x (decimate.js): their width kept from one layout to the next
   let bucket = { kind: '', width: 0 }
+  /** @type {any[]} the rows behind the dots drawn, in their order: one list, written again each frame */
+  const dotRows = []
   return {
     nodes: fill ? [fill, lines, dots] : [lines, dots],
     layout(rows) {
@@ -466,32 +479,67 @@ export function lineMark(ctx, area) {
       const xvs = new Array(n), xws = new Float64Array(n)
       /** @type {Map<string, number[]>} */
       const groups = new Map()
-      for (let r = 0; r < n; r++) {
-        const row = rows[r]
-        const xv = ch.x.get(row)
-        xvs[r] = xv
-        xws[r] = x(xv)
-        const k = by ? String(by.get(row)) : ''
-        let g = groups.get(k)
-        if (!g) groups.set(k, (g = []))
-        g.push(r)
+      if (by) {
+        for (let r = 0; r < n; r++) {
+          const row = rows[r]
+          const xv = ch.x.get(row)
+          xvs[r] = xv
+          xws[r] = x(xv)
+          const k = String(by.get(row))
+          let g = groups.get(k)
+          if (!g) groups.set(k, (g = []))
+          g.push(r)
+        }
+      } else if (n) {
+        // one series: every row, as they come
+        const all = new Array(n)
+        for (let r = 0; r < n; r++) {
+          const xv = ch.x.get(rows[r])
+          xvs[r] = xv
+          xws[r] = x(xv)
+          all[r] = r
+        }
+        groups.set('', all)
       }
-      // in order along the x axis, whatever its type (numbers, dates or categories)
+      // in order along the x axis, whatever its type (numbers, dates or categories) - as a stream's
+      // rows already are, which a walk along them finds for less than a sort would
       const names = [...groups.keys()]
-      const order = [...groups.values()].map((g) => g.sort((a, b) => xws[a] - xws[b]))
+      const order = [...groups.values()].map((g) => {
+        for (let i = 1; i < g.length; i++) if (!(xws[g[i - 1]] <= xws[g[i]])) return g.sort((a, b) => xws[a] - xws[b])
+        return g
+      })
       const lengths = order.map((g) => g.length)
       // each point keyed by its x within its series, so a window that slides tweens as a scroll
-      // (scrollTween); the same x twice in a series is told apart by its order
-      const keys = []
-      for (const g of order) {
-        let last = null, repeat = 0
-        for (const r of g) {
-          const xv = xvs[r]
+      // (scrollTween); the same x twice in a series is told apart by its order. Numbers and dates
+      // with no x twice go in a typed array (no object a key), and scrollTween walks them in order
+      /** @type {any[] | Float64Array} */
+      let keys = new Float64Array(n)
+      let typed = true
+      for (let s = 0, w = 0; s < order.length && typed; s++) {
+        const g = order[s]
+        let last = NaN
+        for (let e = 0; e < g.length; e++) {
+          const xv = xvs[g[e]]
           const key = xv instanceof Date ? xv.getTime() : xv
-          // a repeat follows its twin, the series being in x order
-          repeat = key === last ? repeat + 1 : 0
-          keys.push(repeat ? `${key}\u0001${repeat}` : key)
-          last = key
+          if (typeof key !== 'number' || key === last) {
+            typed = false
+            break
+          }
+          keys[w++] = last = key
+        }
+      }
+      if (!typed) {
+        keys = []
+        for (const g of order) {
+          let last = null, repeat = 0
+          for (const r of g) {
+            const xv = xvs[r]
+            const key = xv instanceof Date ? xv.getTime() : xv
+            // a repeat follows its twin, the series being in x order
+            repeat = key === last ? repeat + 1 : 0
+            keys.push(repeat ? `${key}\u0001${repeat}` : key)
+            last = key
+          }
         }
       }
       // stacked areas: each series sits on the running total at its x
@@ -500,8 +548,10 @@ export function lineMark(ctx, area) {
       const ordered = new Array(n), from = new Uint32Array(n)
       const state = new Float32Array(n * 4)
       let i = 0
-      for (const g of order) {
-        for (const r of g) {
+      for (let s = 0; s < order.length; s++) {
+        const g = order[s]
+        for (let e = 0; e < g.length; e++) {
+          const r = g[e]
           const row = rows[r], v = Number(ch.y.get(row)) || 0
           let below = 0
           if (stack) {
@@ -549,26 +599,21 @@ export function lineMark(ctx, area) {
       const F = fill ? (fill.geometry = room(fill.geometry, 4 * n, { indices: Math.max(6, 6 * n) })) : null
       const lp = L.positions, lc = /** @type {Float32Array} */ (L.colors), dp = D.positions, dc = /** @type {Float32Array} */ (D.colors)
       const fp = F ? F.positions : lp, fc = F ? /** @type {Float32Array} */ (F.colors) : lc, fi = F ? /** @type {Uint32Array} */ (F.indices) : null
-      /** @type {any[]} */
-      const dotRows = []
+      const all = target.rows
       let lv = 0, dv = 0, fv = 0, fx = 0
       // what is drawn is cut at the ends of the x axis: a scrolling line slides out of the box at one
       // end and in at the other, rather than through its walls
-      const [lo, hi] = clip ?? [-Infinity, Infinity]
-      /** @param {Float32Array} p @param {Float32Array} c @param {number} v @param {number} x @param {number} y @param {number} z @param {number[]} rgb */
-      const put = (p, c, v, x, y, z, rgb) => {
-        p[v * 3] = x; p[v * 3 + 1] = y; p[v * 3 + 2] = z
-        c[v * 3] = rgb[0]; c[v * 3 + 1] = rgb[1]; c[v * 3 + 2] = rgb[2]
-      }
+      const lo = clip ? clip[0] : -Infinity, hi = clip ? clip[1] : Infinity
       let i = 0
-      lengths.forEach((/** @type {number} */ len, /** @type {number} */ s) => {
-        const c = colors[s]
+      for (let s = 0; s < lengths.length; s++) {
+        // (the series' colour read once, not a vertex)
+        const len = lengths[s], cr = colors[s][0], cg = colors[s][1], cb = colors[s][2]
         for (let k = 0; k < len; k++, i++) {
           const o = i * 4
           const px = state[o], py = state[o + 1], pz = state[o + 2], base = state[o + 3]
           if (px >= lo && px <= hi) {
-            put(dp, dc, dv++, px, py, pz, c)
-            dotRows.push(target.rows[i])
+            put(dp, dc, dv, px, py, pz, cr, cg, cb)
+            dotRows[dv++] = all[i]
           }
           if (k === 0) continue
           let ax = state[o - 4], ay = state[o - 3], az = state[o - 2], ab = state[o - 1]
@@ -582,24 +627,25 @@ export function lineMark(ctx, area) {
             ax = x0 + dx * t0; ay = y0 + dy * t0; az = z0 + dz * t0; ab = b0 + db * t0
             bx = x0 + dx * t1; by = y0 + dy * t1; bz = z0 + dz * t1; bb = b0 + db * t1
           }
-          put(lp, lc, lv++, ax, ay, az, c)
-          put(lp, lc, lv++, bx, by, bz, c)
+          put(lp, lc, lv++, ax, ay, az, cr, cg, cb)
+          put(lp, lc, lv++, bx, by, bz, cr, cg, cb)
           if (fi) {
             // a quad from the line down to its base
-            put(fp, fc, fv, ax, ay, az, c)
-            put(fp, fc, fv + 1, ax, ab, az, c)
-            put(fp, fc, fv + 2, bx, by, bz, c)
-            put(fp, fc, fv + 3, bx, bb, bz, c)
+            put(fp, fc, fv, ax, ay, az, cr, cg, cb)
+            put(fp, fc, fv + 1, ax, ab, az, cr, cg, cb)
+            put(fp, fc, fv + 2, bx, by, bz, cr, cg, cb)
+            put(fp, fc, fv + 3, bx, bb, bz, cr, cg, cb)
             fi[fx] = fv; fi[fx + 1] = fv + 1; fi[fx + 2] = fv + 2; fi[fx + 3] = fv + 1; fi[fx + 4] = fv + 3; fi[fx + 5] = fv + 2
             fv += 4
             fx += 6
           }
         }
-      })
+      }
       written(L, lv)
       written(D, dv)
       if (F) written(F, fv, fx)
       dots.material.size = target.shape.dense ? 4 : 7
+      if (dotRows.length > dv) dotRows.length = dv
       dots.data = dotRows
     },
   }
@@ -607,11 +653,11 @@ export function lineMark(ctx, area) {
 
 /**
  * The points decimate() kept of a line's layout.
- * @param {{ rows: any[], keys: any[], state: Float32Array }} all
+ * @param {{ rows: any[], keys: any[] | Float64Array, state: Float32Array }} all
  * @param {{ keep: Uint32Array, lengths: number[] }} cut
  */
 function picked(all, { keep, lengths }) {
-  const m = keep.length, rows = new Array(m), keys = new Array(m), state = new Float32Array(m * 4)
+  const m = keep.length, rows = new Array(m), keys = all.keys instanceof Float64Array ? new Float64Array(m) : new Array(m), state = new Float32Array(m * 4)
   for (let p = 0; p < m; p++) {
     const j = keep[p]
     rows[p] = all.rows[j]
@@ -626,10 +672,11 @@ function byKey(t) {
   /** @type {Map<string, Map<any, number>>} */
   const out = new Map()
   let i = 0
+  const keys = /** @type {any[] | Float64Array} */ (t.keys)
   t.shape.lengths.forEach((/** @type {number} */ n, /** @type {number} */ k) => {
     const m = new Map()
     out.set(t.shape.series[k], m)
-    for (let e = i + n; i < e; i++) m.set(/** @type {any[]} */ (t.keys)[i], i)
+    for (let e = i + n; i < e; i++) m.set(keys[i], i)
   })
   return out
 }
@@ -639,6 +686,98 @@ function xClip(x) {
   if (!x?.invert || !x.range) return null
   const [a, b] = x.range
   return [Math.min(a, b), Math.max(a, b)]
+}
+
+/**
+ * Whether a line target's keys can be walked in order: numbers in a typed array, each series' rising.
+ * @param {Target} t
+ */
+function rising(t) {
+  const keys = t.keys, lengths = t.shape.lengths
+  if (!(keys instanceof Float64Array)) return false
+  let i = 0
+  for (let k = 0; k < lengths.length; k++) {
+    for (let first = i, e = i + lengths[k]; i < e; i++) {
+      // (a NaN - no date - equals nothing, itself included: such keys are looked up instead)
+      if (keys[i] !== keys[i] || (i > first && !(keys[i] > keys[i - 1]))) return false
+    }
+  }
+  return true
+}
+
+/** A line target's series by name: where each one's points start and end. @param {Target} t */
+function spans(t) {
+  /** @type {Map<string, [number, number]>} */
+  const out = new Map()
+  let i = 0
+  for (let k = 0; k < t.shape.lengths.length; k++) out.set(t.shape.series[k], [i, (i += t.shape.lengths[k])])
+  return out
+}
+
+/**
+ * scrollTween's matching, for keys that rise along each series (rising()): the three walked together,
+ * with no table of keys made.
+ * @param {Target} shown @param {Target} final @param {Target} target
+ * @param {Int32Array} onScreen @param {number[]} leaving @param {number[]} leavingSeries
+ */
+function matchWalked(shown, final, target, onScreen, leaving, leavingSeries) {
+  const sk = /** @type {Float64Array} */ (shown.keys), fk = /** @type {Float64Array} */ (final.keys), tk = /** @type {Float64Array} */ (target.keys)
+  const heading = spans(final), now = spans(target)
+  let i = 0
+  for (let k = 0; k < shown.shape.lengths.length; k++) {
+    const name = shown.shape.series[k], e = i + shown.shape.lengths[k]
+    const f = heading.get(name), t = now.get(name)
+    if (!f) {
+      i = e
+      continue
+    }
+    let fp = f[0], tp = t ? t[0] : 0
+    const fe = f[1], te = t ? t[1] : 0
+    for (; i < e; i++) {
+      const key = sk[i]
+      while (fp < fe && fk[fp] < key) fp++
+      // already on its way out: gone
+      if (fp >= fe || fk[fp] !== key) continue
+      while (tp < te && tk[tp] < key) tp++
+      if (tp < te && tk[tp] === key) onScreen[tp] = i
+      else {
+        leaving.push(i)
+        leavingSeries.push(k)
+      }
+    }
+  }
+}
+
+/**
+ * scrollTween's matching, by tables of keys - any keys, in any order.
+ * @param {Target} shown @param {Target} final @param {Target} target
+ * @param {Int32Array} onScreen @param {number[]} leaving @param {number[]} leavingSeries
+ */
+function matchLookedUp(shown, final, target, onScreen, leaving, leavingSeries) {
+  const heading = byKey(final), now = byKey(target)
+  const sk = /** @type {any[] | Float64Array} */ (shown.keys), tk = /** @type {any[] | Float64Array} */ (target.keys)
+  /** @type {Map<string, Map<any, number>>} what is on screen and not already going, by series and key */
+  const before = new Map()
+  let i = 0
+  for (let k = 0; k < shown.shape.lengths.length; k++) {
+    const name = shown.shape.series[k], going = heading.get(name), kept = now.get(name)
+    const here = new Map()
+    before.set(name, here)
+    for (let e = i + shown.shape.lengths[k]; i < e; i++) {
+      const key = sk[i]
+      if (!going?.has(key)) continue
+      here.set(key, i)
+      if (!kept?.has(key)) {
+        leaving.push(i)
+        leavingSeries.push(k)
+      }
+    }
+  }
+  i = 0
+  for (let k = 0; k < target.shape.lengths.length; k++) {
+    const here = before.get(target.shape.series[k])
+    for (let e = i + target.shape.lengths[k]; i < e; i++) onScreen[i] = here?.get(tk[i]) ?? -1
+  }
 }
 
 /**
@@ -656,79 +795,57 @@ export function scrollTween(was, target, scales) {
   const ox = was.scales.x, oy = was.scales.y, nx = scales.x, ny = scales.y
   if (!shown.keys || !final.keys || shown.stride !== 4 || !ox?.invert || !oy?.invert || !nx?.invert || !ny?.invert || !shown.shape?.series) return null
   const oxi = ox.invert, oyi = oy.invert, nxi = nx.invert, nyi = ny.invert
-  // what is on screen now, by series and key - but not a point that was already on its way out: it
-  // has gone
-  const heading = byKey(final)
-  /** @type {Map<string, Map<any, number>>} */
-  const before = new Map()
-  /** @type {number[]} each point on screen's series */
-  const seriesOf = []
-  let i = 0
-  shown.shape.lengths.forEach((/** @type {number} */ n, /** @type {number} */ k) => {
-    const name = shown.shape.series[k], going = heading.get(name)
-    const here = new Map()
-    before.set(name, here)
-    for (let e = i + n; i < e; i++) {
-      seriesOf.push(k)
-      const key = /** @type {any[]} */ (shown.keys)[i]
-      if (going?.has(key)) here.set(key, i)
-    }
-  })
-  const keys = /** @type {any[]} */ (target.keys), n = keys.length
-  // the target's points first, then any leaving, each as an index into from and to
-  const now = byKey(target)
+  const keys = /** @type {any[] | Float64Array} */ (target.keys), n = keys.length
+  // what is on screen now, matched by series and key - but not a point that was already on its way
+  // out (not in what was being headed for): it has gone. Where each of the target's points is on
+  // screen (-1: it is new), and the points on screen that leave, each with its series there
+  const onScreen = new Int32Array(n).fill(-1)
   /** @type {number[]} */
   const leaving = []
-  for (const [name, here] of before) {
-    const kept = now.get(name)
-    for (const [key, j] of here) if (!kept?.has(key)) leaving.push(j)
-  }
-  /** @type {(number | undefined)[]} where each target point is on screen */
-  const onScreen = new Array(n)
-  i = 0
-  target.shape.lengths.forEach((/** @type {number} */ len, /** @type {number} */ k) => {
-    const here = before.get(target.shape.series[k])
-    for (let e = i + len; i < e; i++) onScreen[i] = here?.get(keys[i])
-  })
+  /** @type {number[]} */
+  const leavingSeries = []
+  if (rising(shown) && rising(final) && rising(target)) matchWalked(shown, final, target, onScreen, leaving, leavingSeries)
+  else matchLookedUp(shown, final, target, onScreen, leaving, leavingSeries)
+  // the target's points first, then any leaving, each as an index into from and to
   const count = n + leaving.length
   const from = new Float32Array(count * 4), to = new Float32Array(count * 4)
   to.set(target.state)
   for (let p = 0; p < n; p++) {
     const j = onScreen[p]
     const o = p * 4
-    if (j !== undefined) {
+    if (j >= 0) {
       from[o] = cur[j * 4]; from[o + 1] = cur[j * 4 + 1]; from[o + 2] = cur[j * 4 + 2]; from[o + 3] = cur[j * 4 + 3]
     } else {
       // new: where the old axes put it
       from[o] = ox(nxi(to[o])); from[o + 1] = oy(nyi(to[o + 1])); from[o + 2] = to[o + 2]; from[o + 3] = oy(nyi(to[o + 3]))
     }
   }
+  if (!leaving.length) return { from, to, frame: { ...target, state: to } }
   // leaving: from where it is drawn to where the new axes put what it was heading for
   const names = [...target.shape.series], colors = [...target.shape.colors]
   const slot = new Map(names.map((name, k) => [name, k]))
   /** @type {number[][]} leaving points' indices, by the frame's series */
   const out = names.map(() => [])
-  leaving.forEach((j, e) => {
-    const o = (n + e) * 4
+  for (let e = 0; e < leaving.length; e++) {
+    const j = leaving[e], o = (n + e) * 4
     from[o] = cur[j * 4]; from[o + 1] = cur[j * 4 + 1]; from[o + 2] = cur[j * 4 + 2]; from[o + 3] = cur[j * 4 + 3]
     to[o] = nx(oxi(goal[j * 4])); to[o + 1] = ny(oyi(goal[j * 4 + 1])); to[o + 2] = goal[j * 4 + 2]; to[o + 3] = ny(oyi(goal[j * 4 + 3]))
-    const name = shown.shape.series[seriesOf[j]]
+    const name = shown.shape.series[leavingSeries[e]]
     let k = slot.get(name)
     if (k === undefined) {
       slot.set(name, (k = names.length))
       names.push(name)
-      colors.push(shown.shape.colors[seriesOf[j]])
+      colors.push(shown.shape.colors[leavingSeries[e]])
       out.push([])
     }
     out[k].push(n + e)
-  })
-  if (!leaving.length) return { from, to, frame: { ...target, state: to } }
+  }
   // each series' points in x order: the target's are already; the leaving merged in among them
   const order = new Uint32Array(count), lengths = []
   let w = 0, start = 0
-  names.forEach((_, k) => {
+  for (let k = 0; k < names.length; k++) {
     const len = k < target.shape.lengths.length ? target.shape.lengths[k] : 0
-    const going = out[k].sort((p, q) => to[p * 4] - to[q * 4])
+    const going = out[k].length > 1 ? out[k].sort((p, q) => to[p * 4] - to[q * 4]) : out[k]
     let t = start, g = 0
     const end = start + len
     while (t < end || g < going.length) {
@@ -737,15 +854,16 @@ export function scrollTween(was, target, scales) {
     }
     start = end
     lengths.push(len + going.length)
-  })
+  }
+  const sk = /** @type {any[] | Float64Array} */ (shown.keys)
   const f = new Float32Array(count * 4), tt = new Float32Array(count * 4)
-  const rows = new Array(count), frameKeys = new Array(count)
+  const rows = new Array(count), frameKeys = keys instanceof Float64Array && sk instanceof Float64Array ? new Float64Array(count) : new Array(count)
   for (let p = 0; p < count; p++) {
-    const q = order[p]
-    f.set(from.subarray(q * 4, q * 4 + 4), p * 4)
-    tt.set(to.subarray(q * 4, q * 4 + 4), p * 4)
+    const q = order[p], a = q * 4, b = p * 4
+    f[b] = from[a]; f[b + 1] = from[a + 1]; f[b + 2] = from[a + 2]; f[b + 3] = from[a + 3]
+    tt[b] = to[a]; tt[b + 1] = to[a + 1]; tt[b + 2] = to[a + 2]; tt[b + 3] = to[a + 3]
     rows[p] = q < n ? target.rows[q] : shown.rows[leaving[q - n]]
-    frameKeys[p] = q < n ? keys[q] : /** @type {any[]} */ (shown.keys)[leaving[q - n]]
+    frameKeys[p] = q < n ? keys[q] : sk[leaving[q - n]]
   }
   return { from: f, to: tt, frame: { ...target, rows, keys: frameKeys, state: tt, shape: { ...target.shape, lengths, colors, series: names } } }
 }

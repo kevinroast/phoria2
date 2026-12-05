@@ -72,6 +72,102 @@ describe('dashed lines and arrowheads', () => {
   })
 })
 
+describe('lines written in place', () => {
+  /** A renderer over a fake GL listing the buffers made and what each refill sent. */
+  function watching() {
+    const { gl } = fakeGL()
+    /** @type {{ call: string, sent?: number[] }[]} */
+    const calls = []
+    const proxy = new Proxy(gl, {
+      get(target, key) {
+        if (key === 'createBuffer' || key === 'createVertexArray' || key === 'bufferSubData') {
+          return (...args) => {
+            calls.push(key === 'bufferSubData' ? { call: key, sent: Array.from(args[2].subarray(args[3] ?? 0, (args[3] ?? 0) + (args[4] ?? args[2].length))) } : { call: key })
+            return target[key](...args)
+          }
+        }
+        return target[key]
+      },
+    })
+    const renderer = new WebGLRenderer({ canvas: fakeCanvas(proxy) })
+    renderer.setSize(10, 10)
+    const scene = new Scene()
+    const camera = new PerspectiveCamera({ position: [0, 0, 5], target: [0, 0, 0], aspect: 1 })
+    return { scene, draw: () => { calls.length = 0; renderer.render(scene, camera); return calls } }
+  }
+  // room for four segments, two of them drawn: a polyline
+  const kept = () => {
+    const geometry = new Geometry({ positions: new Float32Array([0, 0, 0, 3, 0, 0, 3, 0, 0, 3, 4, 0, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9]) })
+    geometry.drawCount = 4
+    return geometry
+  }
+
+  it('keeps its buffers when its segments change, and sends those it draws - and one more', () => {
+    const { scene, draw } = watching()
+    const geometry = kept()
+    scene.add(new Lines({ geometry }))
+    expect(draw().filter((c) => c.call === 'createVertexArray')).toHaveLength(1)
+    // nothing changed: nothing sent
+    expect(draw()).toEqual([])
+    geometry.positions[10] = 8
+    geometry.needsUpdate()
+    const calls = draw()
+    expect(calls.filter((c) => c.call !== 'bufferSubData')).toEqual([])
+    // both ends of three segments, then their chains - no colours, which are all of one as before
+    expect(calls.map((c) => c.sent)).toEqual([
+      [0, 0, 0, 3, 0, 0, 3, 0, 0, 3, 8, 0, 9, 9, 9, 9, 9, 9],
+      [0, 1, 0, 3, 0, 1, 0, 1, 1],
+    ])
+  })
+
+  it('sends more when more of it is drawn, though nothing else changed', () => {
+    const { scene, draw } = watching()
+    const geometry = kept()
+    scene.add(new Lines({ geometry }))
+    draw()
+    geometry.positions.set([3, 4, 0, 3, 4, 5], 12)
+    geometry.needsUpdate()
+    // two drawn and one more sent - the third, which runs on from the second
+    const first = draw()
+    expect(first.map((c) => c.sent?.length)).toEqual([18, 9])
+    expect(first[1].sent).toEqual([0, 1, 0, 3, 0, 0, 7, 0, 1])
+    // so drawing it needs nothing sent; drawing the fourth does
+    geometry.drawCount = 6
+    expect(draw()).toEqual([])
+    geometry.drawCount = 8
+    const calls = draw()
+    expect(calls.map((c) => c.sent?.length)).toEqual([24, 12])
+    expect(calls[1].sent).toEqual([0, 1, 0, 3, 0, 0, 7, 0, 1, 0, 1, 1])
+    expect(draw()).toEqual([])
+  })
+
+  it('makes its buffers again only when it has room for more segments, and takes colours on and off', () => {
+    const { scene, draw } = watching()
+    const lines = scene.add(new Lines({ geometry: kept() }))
+    draw()
+    const colored = new Geometry({ positions: new Float32Array(24), colors: new Float32Array(24).fill(0.5) })
+    colored.drawCount = 2
+    lines.geometry = colored
+    // another geometry: its own buffers
+    expect(draw().filter((c) => c.call === 'createBuffer').length).toBeGreaterThan(0)
+    colored.colors.fill(0.25, 0, 6)
+    colored.needsUpdate()
+    expect(draw().map((c) => c.sent)).toEqual([Array(12).fill(0), [0.25, 0.25, 0.25, 0.25, 0.25, 0.25, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5], [0, 1, 0, 0, 0, 1]])
+    // moved, its colours as they were: both ends and the chains sent, no colours
+    colored.positions[3] = 2
+    colored.needsUpdate()
+    expect(draw().map((c) => c.sent?.length)).toEqual([12, 6])
+    // more of it drawn: its colours went up when the buffers were made, and are as they were
+    colored.drawCount = 6
+    colored.needsUpdate()
+    expect(draw().map((c) => c.sent?.length)).toEqual([24, 12])
+    // no colours now: every segment's sent as white
+    colored.colors = null
+    colored.needsUpdate()
+    expect(draw().map((c) => c.sent?.length)).toEqual([24, 24, 12])
+  })
+})
+
 describe('view.pickArea()', () => {
   // the canvas is 300 x 150, looking down -z at the origin from 10 away: x and y of 0 are its middle
   const viewOf = () => {

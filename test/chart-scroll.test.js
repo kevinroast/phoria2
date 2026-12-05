@@ -4,6 +4,8 @@
 import { afterAll, describe, expect, it } from 'vitest'
 import { Scene } from '../src/index.js'
 import { chart } from '../src/charts/index.js'
+import { scrollTween } from '../src/charts/marks.js'
+import { scaleLinear } from '../src/charts/scales.js'
 import { fakePage } from './fakes.js'
 
 const page = fakePage()
@@ -113,5 +115,53 @@ describe('a line keyed by x', () => {
     expect(Math.min(...fx)).toBeGreaterThanOrEqual(lo - 1e-5)
     // the fill reaches the box's left end while the oldest point leaves through it
     expect(Math.min(...fx)).toBeCloseTo(lo, 4)
+  })
+})
+
+describe('scrollTween, keys walked in order', () => {
+  // numbers that rise along each series are matched by a walk; any others by tables of keys. The two
+  // must agree: the same layouts, their keys in a typed array and in a plain one
+  let seed = 7
+  const random = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648
+  /** A layout: some of the series, each with some of the keys 0..29, rising. */
+  const layout = (keep) => {
+    const series = ['a', 'b', 'c'].filter(() => random() < 0.8)
+    const keys = [], lengths = []
+    for (let k = 0; k < series.length; k++) {
+      let n = 0
+      for (let key = 0; key < 30; key++) if (random() < keep) { keys.push(key * 1.5); n++ }
+      lengths.push(n)
+    }
+    const state = Float32Array.from({ length: keys.length * 4 }, () => random())
+    return { rows: keys.map((key, i) => ({ key, i })), keys, state, stride: 4, shape: { lengths, series, colors: series.map((_, k) => [k, 0, 0]), clip: null, dense: false } }
+  }
+  const typed = (t) => ({ ...t, keys: Float64Array.from(t.keys) })
+
+  it('matches as the tables of keys do', () => {
+    const scales = { x: scaleLinear({ domain: [2, 40], range: [0, 3] }), y: scaleLinear({ domain: [0, 2], range: [0, 1] }) }
+    const old = { x: scaleLinear({ domain: [0, 36], range: [0, 3] }), y: scaleLinear({ domain: [0, 1], range: [0, 1] }) }
+    let walked = 0
+    for (let round = 0; round < 200; round++) {
+      const shown = layout(0.7), final = layout(0.7), target = layout(0.7)
+      const state = Float32Array.from({ length: shown.state.length }, () => random()), goal = Float32Array.from(state, (v) => v + 0.1)
+      const plain = scrollTween({ shown, state, goal, final, scales: old }, target, scales)
+      const fast = scrollTween({ shown: typed(shown), state, goal, final: typed(final), scales: old }, typed(target), scales)
+      expect(fast.frame.keys).toBeInstanceOf(Float64Array)
+      expect([...fast.frame.keys]).toEqual(plain.frame.keys)
+      expect(fast.from).toEqual(plain.from)
+      expect(fast.to).toEqual(plain.to)
+      expect(fast.frame.rows).toEqual(plain.frame.rows)
+      expect(fast.frame.shape).toEqual(plain.frame.shape)
+      if (fast.frame.keys.length > target.keys.length) walked++
+    }
+    // most rounds have points leaving, merged in among the target's
+    expect(walked).toBeGreaterThan(150)
+  })
+
+  it('looks keys up when they do not rise: the same x twice, or an axis that runs backwards', () => {
+    const { scene, c } = make('line', [...rows(0, 6, ['a']), { x: 2, s: 'a', y: 20 }])
+    c.update([...rows(1, 6, ['a']), { x: 3, s: 'a', y: 20 }])
+    run(scene, 1)
+    expect(dotsOf(c).data.map((r) => r.x)).toEqual([1, 2, 3, 3, 4, 5, 6])
   })
 })
