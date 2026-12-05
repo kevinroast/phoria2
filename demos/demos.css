@@ -3440,3 +3440,12 @@ button.demo-legend-item {
     display: inline;
   }
 }
+
+/* the live ops demo: four wider tiles, each with room for its key */
+.demo-ops {
+  grid-template-columns: repeat(auto-fill, minmax(440px, 1fr));
+}
+
+.demo-ops .demo-tile {
+  position: relative;
+}
