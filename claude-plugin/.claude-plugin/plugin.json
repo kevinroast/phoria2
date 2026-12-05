@@ -1,6 +1,6 @@
 {
   "name": "phoria2",
-  "version": "1.13.0",
+  "version": "1.14.0",
   "displayName": "phoria2",
   "description": "Build 3D for the web with phoria2: 3D charts from a data spec, labelled diagrams and floor plans, cutaway explainers, animated infographics, dashboards, editors and glTF product viewers. Includes the API reference, the chart spec JSON Schema and a page check that runs in Chrome.",
   "author": {
