@@ -155,3 +155,28 @@ describe('chart.append', () => {
     expect(() => net.append({ id: 'c' })).toThrow(/append\(\) adds rows to a chart of rows/)
   })
 })
+
+describe('a chart that starts empty', () => {
+  it('draws its axes with nothing in them, then the rows appended - types read from them', () => {
+    for (const mark of ['line', 'area', 'bar', 'point']) {
+      const { c, run } = make({ mark, x: 'time', rules: [{ y: 30, label: 'SLA' }] }, [])
+      // the rule is all there is to go by: the axis takes it in
+      expect(c.scales.y.domain[0], mark).toBeLessThanOrEqual(30)
+      expect(c.scales.y.domain[1], mark).toBeGreaterThanOrEqual(30)
+      expect(c.spec.channels.x.type).toBe('quantitative')
+      c.append([0, 1, 2].map((i) => ({ time: new Date(i * 1000), s: 'a', y: 5 + i })), { window: { time: 60_000 } })
+      run(1)
+      expect(c.data, mark).toHaveLength(3)
+      expect(c.spec.channels.x.type).toBe('temporal')
+      expect(c.scales.x.kind).toBe(mark === 'bar' ? 'band' : 'time')
+      for (const m of c.marks) expect([...m.geometry.positions].every(Number.isFinite), `${mark} finite`).toBe(true)
+    }
+  })
+
+  it('takes a colour name as a colour, and checks the fields once rows come', () => {
+    const { c } = make({ color: 'orange' }, [])
+    expect(c.spec.channels.color.value).toBe('orange')
+    const typo = make({ x: 'tme' }, []).c
+    expect(() => typo.append({ time: 1, s: 'a', y: 2 })).toThrow("did you mean 'time'")
+  })
+})

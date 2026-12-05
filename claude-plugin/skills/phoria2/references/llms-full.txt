@@ -1128,7 +1128,7 @@ A chart is a node with axes, ticks, grid walls, a legend and tooltips built in. 
 
   ```js
   const latency = view.scene.add(chart({
-    mark: 'line', data: firstRows, x: 'time', y: 'ms', color: 'percentile',
+    mark: 'line', data: [], x: 'time', y: 'ms', color: 'percentile',   // empty until rows come
     rules: [{ y: 300, label: 'SLA', color: '#e15759' }],
   }))
   socket.onmessage = (e) => latency.append(JSON.parse(e.data), { window: { time: 5 * 60_000 } })
@@ -1141,7 +1141,8 @@ A chart is a node with axes, ticks, grid walls, a legend and tooltips built in. 
   unless `transition` sets a duration. The y axis grows at once and shrinks only after the data has
   used under half of it for 5 s, unless its `scale.domain` is set; a live number x isn't rounded to
   nice ends. `chart.data` is then the rows in the window; `update()` with new data starts afresh.
-  A chart needs a row to start from - its fields are read from the data. For bars, `update(rows)` with
+  A chart can start with `data: []`: it draws its axes empty, takes the fields named on trust and
+  reads their types from the first rows (a misspelt field throws then, naming the fields). For bars, `update(rows)` with
   the same keys moves each bar to its new height. Long series are decimated (`decimate`, above), so
   hours of seconds stream at the cost of a few thousand points.
 - **Rules** - reference lines and bands across the box, placed by the scales:

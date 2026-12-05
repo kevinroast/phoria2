@@ -96,9 +96,10 @@ describe('llms-full.txt examples', () => {
     const row = (s, percentile, ms) => ({ time: new Date(t0 + s * 1000), percentile, ms })
     const firstRows = [row(0, 'p50', 80), row(0, 'p99', 240)]
     const latency = scene.add(chart({
-      mark: 'line', data: firstRows, x: 'time', y: 'ms', color: 'percentile',
+      mark: 'line', data: [], x: 'time', y: 'ms', color: 'percentile',
       rules: [{ y: 300, label: 'SLA', color: '#e15759' }],
     }))
+    latency.append(firstRows)
     for (let s = 1; s <= 400; s++) latency.append([row(s, 'p50', 80), row(s, 'p99', 240)], { window: { time: 5 * 60_000 } })
     scene.update(1 / 60, 1)
     expect(latency.data.length).toBe(2 * 301)

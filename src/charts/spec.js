@@ -274,6 +274,9 @@ function dataOf(data, mark) {
   return { rows, links: [] }
 }
 
+// channels that are numbers unless the rows say otherwise
+const MEASURED = ['x', 'y', 'z', 'x2', 'y2', 'size', 'opacity', 'theta', 'phi', 'r']
+
 /** Field names from the first rows. @param {any[]} rows @returns {string[]} */
 function fieldsOf(rows) {
   const names = new Set()
@@ -295,11 +298,15 @@ function inferType(rows, field) {
  */
 function channel(name, spec, rows, fields) {
   const owner = 'chart()'
+  // no rows yet - a stream's chart, waiting for append(): any name is taken as a field, and its type
+  // read once rows come
+  const open = rows.length === 0
   /** @type {Record<string, any>} */
   let o
   if (typeof spec === 'string') {
     if (fields.includes(spec)) o = { field: spec }
     else if (/color|colour/.test(name) && isColor(spec)) o = { value: spec }
+    else if (open) o = { field: spec }
     else fail(owner, `${name}: field '${spec}' isn't in the data - fields are ${fields.join(', ') || '(none)'}${didYouMean(spec, fields)}`)
   } else if (typeof spec === 'number' && ['size', 'opacity', 'link.width', 'link.opacity', 'link.flow'].includes(name)) {
     o = { value: spec }
@@ -308,7 +315,7 @@ function channel(name, spec, rows, fields) {
     for (const key of Object.keys(o)) {
       if (!CHANNEL_OPTIONS.includes(key)) fail(owner, `${name}: '${key}' - ${CHANNEL_HINTS[key] ?? `unknown; a channel takes ${CHANNEL_OPTIONS.join(', ')}`}`)
     }
-    if (o.field !== undefined && !fields.includes(o.field)) {
+    if (o.field !== undefined && !open && !fields.includes(o.field)) {
       fail(owner, `${name}: field '${o.field}' isn't in the data - fields are ${fields.join(', ') || '(none)'}${didYouMean(String(o.field), fields)}`)
     }
     if (o.field === undefined && o.value === undefined) fail(owner, `${name} needs a field (or a constant value)`)
@@ -319,7 +326,8 @@ function channel(name, spec, rows, fields) {
   }
   if (o.axis?.ticks !== undefined) checkTicks(`${name}: axis`, o.axis.ticks)
   const field = o.field ?? null
-  const type = o.type ?? (field ? inferType(rows, field) : 'nominal')
+  // with no rows to read it from, a position or a size is a number until they come
+  const type = o.type ?? (!field ? 'nominal' : open ? (MEASURED.includes(name) ? 'quantitative' : 'nominal') : inferType(rows, field))
   if (!['quantitative', 'nominal', 'ordinal', 'temporal'].includes(type)) {
     fail(owner, `${name}: type '${type}' - expected 'quantitative', 'nominal', 'ordinal' or 'temporal'${didYouMean(String(type), ['quantitative', 'nominal', 'ordinal', 'temporal'])}`)
   }

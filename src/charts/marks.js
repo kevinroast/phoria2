@@ -368,7 +368,8 @@ export function lineMark(ctx, area) {
       // for an area four vertices and six indices a segment
       const L = lines.geometry = room(lines.geometry, 2 * n)
       const D = dots.geometry = room(dots.geometry, n)
-      const F = fill ? (fill.geometry = room(fill.geometry, 4 * n, { indices: 6 * n })) : null
+      // (indexed even with no points yet: room for one quad's indices at least)
+      const F = fill ? (fill.geometry = room(fill.geometry, 4 * n, { indices: Math.max(6, 6 * n) })) : null
       const lp = L.positions, lc = /** @type {Float32Array} */ (L.colors), dp = D.positions, dc = /** @type {Float32Array} */ (D.colors)
       const fp = F ? F.positions : lp, fc = F ? /** @type {Float32Array} */ (F.colors) : lc, fi = F ? /** @type {Uint32Array} */ (F.indices) : null
       /** @type {any[]} */

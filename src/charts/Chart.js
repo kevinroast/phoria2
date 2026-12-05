@@ -153,7 +153,8 @@ export class Chart extends Group {
    * next append is due, at an even speed, unless `transition` sets a duration. On appended data, an x
    * axis of numbers isn't rounded out to nice ends (`scale: { nice: true }` rounds it), and the y axis
    * grows at once but shrinks only once the data has used under half of it for 5 s - unless its
-   * domain is set. `update()` with new data starts afresh.
+   * domain is set. `update()` with new data starts afresh. A chart can start with no rows (data: []):
+   * its fields are taken on trust and their types read from the first rows appended.
    * @param {any | any[]} rows a row or an array of them
    * @param {{ window?: number | { time: number } }} [options]
    * @returns {this}
