@@ -77,6 +77,7 @@ contract('chart()', {
     description: { value: 'Monthly sales', read: opt('description') },
     equal: { value: true, read: opt('equal'), bad: 'yes', error: "'equal' is true or false" },
     decimate: { value: false, read: opt('decimate'), bad: 'yes', error: "'decimate' is true or false" },
+    rules: { value: [{ y: 100, label: 'goal' }], read: (c) => c.spec.options.rules.map((r) => [r.axis, r.from, r.label]), expect: [['y', 100, 'goal']], bad: [{ q: 1 }], error: "has no 'q'" },
     frame: { value: false, read: (c) => c.children.some((n) => n.name === 'axes'), expect: false, bad: 'none', error: "'frame' is true (walls), false (none) or 'origin'" },
     time: { value: true, read: opt('time'), bad: 'yes', error: "'time' is true or false" },
     contours: { value: 6, read: (c) => c.spec.options.contours.count, expect: 6, bad: 'lots', error: "'contours' is true, a count" },

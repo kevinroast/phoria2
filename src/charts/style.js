@@ -10,6 +10,8 @@ const CSS = `
   font: 11px/1.3 system-ui, sans-serif; font-variant-numeric: tabular-nums; }
 :where(.phoria-light.phoria-axis-tick) { color: #5d6370; }
 :where(.phoria-light.phoria-axis-title) { color: #2b2f37; }
+:where(.phoria-rule) { padding: 0 4px; color: #c8ccd4; font: 600 11px/1.2 system-ui, sans-serif; }
+:where(.phoria-light.phoria-rule) { color: #2b2f37; }
 :where(.phoria-light.phoria-value) { background: rgba(255, 255, 255, 0.85); color: #222; }
 :where(.phoria-legend) { position: absolute; display: flex; flex-direction: column; gap: 3px; padding: 8px 10px;
   border-radius: 8px; background: rgba(20, 20, 24, 0.78); color: #e6e6e6; font: 12px/1.3 system-ui, sans-serif;

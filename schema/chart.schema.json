@@ -65,6 +65,19 @@
       "type": "array", "items": { "type": "number", "exclusiveMinimum": 0 }, "minItems": 3, "maxItems": 3
     },
     "stack": { "type": "boolean", "description": "Stack bars (by colour, when there is no z) or areas." },
+    "rules": {
+      "type": "array",
+      "description": "Reference lines and bands across the chart's box, placed by its scales: { y: 250, label: 'SLA' }, { x: when, label: 'deploy' }, { y: [200, 300] } for a band. A y or z rule is kept in view; an x rule scrolls out with the data. Needs the chart's frame.",
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "properties": {
+          "x": { "$ref": "#/$defs/ruleValue" }, "y": { "$ref": "#/$defs/ruleValue" }, "z": { "$ref": "#/$defs/ruleValue" },
+          "label": { "type": "string" },
+          "color": { "type": "string", "description": "A CSS colour (default the theme's text colour)." }
+        },
+        "oneOf": [{ "required": ["x"] }, { "required": ["y"] }, { "required": ["z"] }]
+      }
+    },
     "decimate": { "type": "boolean", "description": "Draw a line or area series of more than 3,000 points as the lowest and highest point in each bucket of x, a pixel or two wide (default true). false draws every point." },
     "width": { "type": "number", "minimum": 0, "maximum": 1, "description": "A bar's share of its band (default 0.7)." },
     "layout": {
@@ -155,6 +168,10 @@
   "$defs": {
     "markName": { "enum": ["bar", "point", "line", "area", "surface", "curve", "vector", "network"] },
     "vec3": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+    "ruleValue": {
+      "description": "A value on the axis - a number, a date (ISO string or timestamp) or a category - or [from, to] for a band.",
+      "oneOf": [{ "type": ["number", "string"] }, { "type": "array", "items": { "type": ["number", "string"] }, "minItems": 2, "maxItems": 2 }]
+    },
     "format": {
       "description": "Intl.NumberFormat or Intl.DateTimeFormat options, e.g. { \"style\": \"currency\", \"currency\": \"GBP\", \"notation\": \"compact\" }.",
       "type": "object"

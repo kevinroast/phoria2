@@ -379,7 +379,8 @@ export class Chart extends Group {
     // curved coordinates on axes through the origin: rings around it, as polar graph paper - drawn
     // from the rows, so a frame with them is made again each update
     const guided = frameKind === 'origin' && !!spec.coords
-    const frameNow = frameKind && axes && !guided ? frameKey(frameKind, { box, theme, overlap, axes }) : null
+    const rules = frameKind === 'chart' ? o.rules ?? [] : []
+    const frameNow = frameKind && axes && !guided ? frameKey(frameKind, { box, theme, overlap, axes, rules }) : null
     // a chart that tweens moves its ticks with its data: the new frame is made from the one drawn
     const moves = animate && o.transition !== false && !o.time
     // (one still moving is made again too, from where it is, as the data's tween starts again)
@@ -387,7 +388,7 @@ export class Chart extends Group {
       const from = this.#frame
       const made = !frameKind || !axes ? null
         : frameKind === 'origin' ? originFrame({ box, theme, overlap, axes })
-        : chartFrame({ box, theme, overlap, axes, from: moves ? from : null, was: moves ? was : null })
+        : chartFrame({ box, theme, overlap, axes, rules, from: moves ? from : null, was: moves ? was : null })
       // after the new frame is made: it takes the labels it keeps from the old one
       if (from) dropNode(this, from)
       this.#frame = made ? this.add(made) : null
@@ -738,7 +739,9 @@ function scalesFor(spec, box, domains, live = null) {
     const listed = c.axis && c.axis.ticks
     // the other end of a range is on the axis too
     const end = name === 'x' ? ch.x2 : name === 'y' ? ch.y2 : null
-    const values = [...rows.map((r) => c.get(r)), ...(end?.field ? rows.map((r) => end.get(r)) : []), ...(Array.isArray(listed) ? listed : [])]
+    // a rule on y or z is kept in view; one on x - a deploy, say - scrolls out with the data
+    const ruled = name === 'x' ? [] : (spec.options.rules ?? []).filter((r) => r.axis === name).flatMap((r) => [r.from, r.to])
+    const values = [...rows.map((r) => c.get(r)), ...(end?.field ? rows.map((r) => end.get(r)) : []), ...(Array.isArray(listed) ? listed : []), ...ruled]
     // axis: false has no format of its own, so the scale takes the channel's - the one tooltips use
     const o = { range: ranges[name], format: (c.axis ? c.axis.format : undefined) ?? c.format }
     // bars are in bands along x and z - unless they span x to x2, along a number axis

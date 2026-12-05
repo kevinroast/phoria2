@@ -26,7 +26,7 @@ import { CURVED_OPTIONS, FUNCTION_OPTIONS, placeData, sampleFunction } from './f
 export const MARKS = /** @type {Mark[]} */ (['bar', 'point', 'line', 'area', 'surface', 'curve', 'vector', 'network'])
 export const CHANNELS = ['x', 'y', 'z', 'x2', 'y2', 'color', 'size', 'opacity', 'label', 'key', 'detail']
 export const OPTIONS = ['mark', 'data', 'encoding', 'tooltip', 'box', 'stack', 'width', 'layout', 'flat', 'steps', 'seed',
-  'source', 'target', 'link', 'highlight', 'legend', 'theme', 'overlap', 'transition', 'title', '$schema', 'description', 'equal', 'frame', 'time', 'contours', 'decimate',
+  'source', 'target', 'link', 'highlight', 'legend', 'theme', 'overlap', 'transition', 'title', '$schema', 'description', 'equal', 'frame', 'time', 'contours', 'decimate', 'rules',
   ...FUNCTION_OPTIONS, ...CHANNELS]
 export const CHANNEL_OPTIONS = ['field', 'type', 'title', 'format', 'scale', 'axis', 'value', 'priority', 'legend']
 
@@ -177,7 +177,44 @@ export function normalise(input) {
   if (options.equal === undefined) options.equal = sampled ? sampled.equal : mark === 'curve'
   // curved coordinates are drawn on axes through the origin, with rings around it
   if (options.frame === undefined && sampled?.coords) options.frame = 'origin'
+  if (options.rules !== undefined) options.rules = rulesOf(options.rules, { mark, channels, frame: options.frame, layout: options.layout })
   return { mark, rows, links, fields, channels, tooltip, link, options, grid: sampled?.grid ?? null, normals: sampled?.normals ?? null, coords: sampled?.coords ?? null, rings: sampled?.rings ?? null, about: sampled?.about ?? null }
+}
+
+/**
+ * @typedef {{ axis: 'x' | 'y' | 'z', from: any, to: any, band: boolean, label: string | null, color: any }} Rule
+ * A reference line (from = to) or band across a chart's box, at a value on one of its axes.
+ */
+
+/**
+ * A chart's rules - reference lines and bands - checked.
+ * @param {unknown} rules @param {{ mark: string, channels: Record<string, Channel>, frame: any, layout: any }} chart
+ * @returns {Rule[]}
+ */
+function rulesOf(rules, { mark, channels, frame, layout }) {
+  if (!Array.isArray(rules)) fail('chart()', `'rules' is a list of reference lines and bands - [{ y: 250, label: 'SLA' }, { x: when, label: 'deploy' }, { y: [200, 300] }] - got ${describe(rules)}`)
+  if (frame === false || frame === 'origin' || (mark === 'network' && layout !== 'given')) {
+    fail('chart()', "'rules' are drawn across the chart's box, on its walls - they need its frame (frame: true, the default; a network's only with layout: 'given')")
+  }
+  return rules.map((r, i) => {
+    const at = `rules[${i}]`
+    if (!r || typeof r !== 'object' || Array.isArray(r)) fail('chart()', `${at} is { y: value } - or x or z, a value or [from, to] for a band - with label and color if wanted, got ${describe(r)}`)
+    for (const key of Object.keys(r)) if (!['x', 'y', 'z', 'label', 'color'].includes(key)) fail('chart()', `${at} has no '${key}' - a rule takes x, y or z, label and color`)
+    const on = /** @type {('x' | 'y' | 'z')[]} */ (['x', 'y', 'z']).filter((a) => r[a] !== undefined)
+    if (on.length !== 1) fail('chart()', `${at} needs one of x, y or z - the value it marks on that axis${on.length ? `, not both ${on.join(' and ')}` : ''}`)
+    const axis = on[0]
+    if (!channels[axis]?.field) fail('chart()', `${at} is on ${axis}, and the chart has no ${axis} field`)
+    const v = r[axis], band = Array.isArray(v)
+    if (band && v.length !== 2) fail('chart()', `${at}.${axis} is a value, or [from, to] for a band, got ${describe(v)}`)
+    const values = band ? v : [v]
+    for (const value of values) {
+      const ok = (typeof value === 'number' && Number.isFinite(value)) || typeof value === 'string' || (value instanceof Date && !Number.isNaN(value.getTime()))
+      if (!ok) fail('chart()', `${at}.${axis} is a number, a date or a category${band ? ' at each end' : ''}, got ${describe(value)}`)
+    }
+    if (r.label !== undefined && typeof r.label !== 'string') fail('chart()', `${at}.label is text, got ${describe(r.label)}`)
+    if (r.color !== undefined) Color.fromInput(r.color, `chart() ${at}.color`)
+    return { axis, from: values[0], to: values[values.length - 1], band, label: r.label ?? null, color: r.color ?? null }
+  })
 }
 
 /**

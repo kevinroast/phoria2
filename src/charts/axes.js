@@ -3,13 +3,13 @@
 // ones a frame draws - so orbiting never moves anything, and two views of one chart are each right.
 import { Geometry } from '../geometry/Geometry.js'
 import { Group } from '../scene/Node.js'
-import { Label, Lines } from '../scene/drawables.js'
+import { Label, Lines, Mesh } from '../scene/drawables.js'
 import * as mat4 from '../math/mat4.js'
 import { scaleLinear } from './scales.js'
 
 /** @import { Camera } from '../scene/cameras.js' */
 /** @import { Scale } from './scales.js' */
-/** @import { Channel } from './spec.js' */
+/** @import { Channel, Rule } from './spec.js' */
 
 // a direction this close to an axis counts as looking along it (that axis collapses on screen)
 const ALONG = 0.97
@@ -50,7 +50,7 @@ function look(box, camera, cy) {
 /**
  * A frame's ticks, and how far through its move it is - for the frame made after it, which starts
  * each tick from where it is drawn.
- * @typedef {{ ticks: Record<string, Tick[]>, kinds: Record<string, string | null>, titles: Record<string, Label[]>, k: number, moving: boolean, set: (k: number) => void }} Motion
+ * @typedef {{ ticks: Record<string, Tick[]>, kinds: Record<string, string | null>, titles: Record<string, Label[]>, rules: RuleMove[], k: number, moving: boolean, set: (k: number) => void }} Motion
  */
 /** @type {WeakMap<Group, Motion>} */
 const motion = new WeakMap()
@@ -82,12 +82,13 @@ export function frameSettled(frame) {
  * its value and fades in, and one the axis drops goes where the new axis puts its value and fades
  * out - so a window that slides carries its ticks and gridlines with the data, and a domain that
  * grows squeezes them, rather than the frame jumping. frameAt() moves it; a tick outside the box is
- * not drawn. Without from, the frame is drawn where it ends.
+ * not drawn. Without from, the frame is drawn where it ends. Rules - reference lines and bands - are
+ * placed by the scales too, and move the same way (ruleParts).
  * @param {{ box: [number, number, number], axes: { x?: AxisSpec, y?: AxisSpec, z?: AxisSpec }, theme: 'dark' | 'light', overlap: 'dim' | 'hide' | 'show',
- *   from?: Group | null, was?: Record<string, any> | null }} options
+ *   rules?: Rule[], from?: Group | null, was?: Record<string, any> | null }} options
  * @returns {Group}
  */
-export function chartFrame({ box, axes, theme, overlap, from = null, was = null }) {
+export function chartFrame({ box, axes, theme, overlap, rules = [], from = null, was = null }) {
   const [w, h, d] = box
   const frame = new Group({ name: 'axes', pickable: false })
   const dir = (camera) => look(frame, camera, h / 2)
@@ -246,6 +247,7 @@ export function chartFrame({ box, axes, theme, overlap, from = null, was = null 
   // everything placed k of the way through the move. A tick outside the box isn't drawn: its
   // gridline folds to a point and its labels fade out
   const eps = Math.max(w, h, d) * 1e-6
+  const ruled = ruleParts(frame, { rules, axes, box, ends: [ends.x, ends.y, ends.z], prev, prevK, was, theme, overlap, dir, eps })
   const inside = (/** @type {string} */ name, /** @type {number} */ p) => p >= ends[name][0] - eps && p <= ends[name][1] + eps
   const set = (/** @type {number} */ k) => {
     m.k = k
@@ -280,12 +282,183 @@ export function chartFrame({ box, axes, theme, overlap, from = null, was = null 
       if (part !== 'stay') lines.material.opacity = Math.min(1, shown / segs.length)
       lines.geometry.needsUpdate()
     }
+    ruled.set(k)
   }
   /** @type {Motion} */
-  const m = { ticks, kinds, titles, k: 1, moving, set }
+  const m = { ticks, kinds, titles, rules: ruled.moves, k: 1, moving: moving || ruled.moving, set }
   motion.set(frame, m)
-  set(moving ? 0 : 1)
+  set(m.moving ? 0 : 1)
   return frame
+}
+
+// how much a rule's plane and a band's fill show
+const PLANE = 0.1
+const BAND = 0.14
+// a rule's plane is left out when seen closer to edge-on than this: a front-on chart would show it as
+// a line poking out of the box
+const PLANE_EDGE = 0.25
+
+/**
+ * A rule as it moves: its ends along its axis at the start of its frame's move and at its end, and how
+ * far shown at the start - kept from frame to frame by its place in the list, so a rule whose value
+ * changes slides to it. Its labels are kept with it, one a candidate edge.
+ * @typedef {{ key: string, lo0: number, lo1: number, hi0: number, hi1: number, f0: number, labels: Label[] }} RuleMove
+ */
+
+/**
+ * Where a rule's ends fall on an axis, low then high: a band of categories covers theirs whole.
+ * @param {Scale} s @param {Rule} r @returns {[number, number]}
+ */
+function ruleSpan(s, r) {
+  const a = s(r.from), b = s(r.to)
+  const half = s.kind === 'band' && r.band ? Math.abs(s.step ?? 0) / 2 : 0
+  return [Math.min(a, b) - half, Math.max(a, b) + half]
+}
+
+/**
+ * A chart frame's rules, added to it: a line is a faint plane across the box at its value (when not seen
+ * edge-on), with a line on each wall it crosses; a band is a fill on each wall it crosses, edged with lines. A wall's part
+ * shows when the wall does - on the far side of the box - so the rule is drawn behind the data. Its
+ * label is at its end: a y rule's at the right, an x or z rule's at the top, on the far side.
+ * @param {Group} frame
+ * @param {{ rules: Rule[], axes: Record<string, AxisSpec | undefined>, box: [number, number, number], ends: [number, number][],
+ *   prev: Motion | null, prevK: number, was: Record<string, any> | null, theme: string, overlap: 'dim' | 'hide' | 'show',
+ *   dir: (camera: Camera) => number[], eps: number }} options
+ * @returns {{ moves: RuleMove[], moving: boolean, set: (k: number) => void }}
+ */
+function ruleParts(frame, { rules, axes, box, ends, prev, prevK, was, theme, overlap, dir, eps }) {
+  const base = theme === 'light' ? '#2b2f37' : '#c8ccd4'
+  const margin = Math.max(...box) * 0.02
+  const before = new Map((prev?.rules ?? []).map((r) => [r.key, r]))
+  const sign = (/** @type {number} */ n) => (n >= -LEAN ? 1 : -1)
+  /** @param {number} A @param {number} a @param {number} N @param {number} n @param {number} T @param {number} t */
+  const point = (A, a, N, n, T, t) => {
+    const p = [0, 0, 0]
+    p[A] = a; p[N] = n; p[T] = t
+    return p
+  }
+  /** @type {RuleMove[]} */
+  const moves = []
+  /** @type {{ move: RuleMove, A: number, band: boolean, walls: { N: number, T: number, n: number, lines: Lines, fill: Mesh | null }[], plane: Mesh | null, labels: { label: Label, at: (p: number) => number[] }[] }[]} */
+  const parts = []
+  rules.forEach((r, i) => {
+    const a = axes[r.axis]
+    if (!a) return
+    const A = 'xyz'.indexOf(r.axis)
+    const [lo1, hi1] = ruleSpan(a.scale, r)
+    if (!Number.isFinite(lo1) || !Number.isFinite(hi1)) return
+    const key = `${r.axis}\u0001${i}\u0001${r.band}`
+    const o = before.get(key)
+    let lo0 = lo1, hi0 = hi1, f0 = 1
+    if (o) {
+      lo0 = o.lo0 + (o.lo1 - o.lo0) * prevK
+      hi0 = o.hi0 + (o.hi1 - o.hi0) * prevK
+      f0 = o.f0 + (1 - o.f0) * prevK
+    } else if (prev) {
+      // new: from where the old axis put it, fading in
+      f0 = 0
+      const s = was?.[r.axis]
+      if (s && s.kind === a.scale.kind && typeof s.invert === 'function') {
+        const [p, q] = ruleSpan(s, r)
+        if (Number.isFinite(p) && Number.isFinite(q)) [lo0, hi0] = [p, q]
+      }
+    }
+    /** @type {RuleMove} */
+    const move = { key, lo0, lo1, hi0, hi1, f0, labels: o ? o.labels : [] }
+    moves.push(move)
+    const color = r.color ?? base
+    const others = [0, 1, 2].filter((k) => k !== A)
+    const walls = []
+    for (const N of others) {
+      for (const side of [-1, 1]) {
+        const T = /** @type {number} */ (others.find((k) => k !== N))
+        const showFrom = (/** @type {Camera} */ camera) => -side * dir(camera)[N] > EDGE_ON
+        const lines = frame.add(new Lines({ name: 'rule-line', geometry: new Geometry({ positions: new Float32Array(r.band ? 12 : 6) }), material: { color, width: r.band ? 1 : 2 }, pickable: false, showFrom }))
+        const fill = r.band
+          ? frame.add(new Mesh({ name: 'rule-fill', geometry: new Geometry({ positions: new Float32Array(12), indices: [0, 1, 2, 0, 2, 3] }), material: { color, opacity: BAND, doubleSided: true, unlit: true }, pickable: false, showFrom }))
+          : null
+        walls.push({ N, T, n: ends[N][side < 0 ? 0 : 1], lines, fill })
+      }
+    }
+    const plane = r.band
+      ? null
+      : frame.add(new Mesh({ name: 'rule-plane', geometry: new Geometry({ positions: new Float32Array(12), indices: [0, 1, 2, 0, 2, 3] }), material: { color, opacity: PLANE, doubleSided: true, unlit: true }, pickable: false, showFrom: (camera) => Math.abs(dir(camera)[A]) > PLANE_EDGE }))
+    // its label at its end, on the far side: one set a side, shown from the other
+    const labels = []
+    if (r.label) {
+      const [E, e, F, place] = A === 1 ? [0, ends[0][1], 2, 'right'] : [1, ends[1][1], A === 0 ? 2 : 0, 'above']
+      ;[-1, 1].forEach((fs, c) => {
+        const set = frame.add(new Group({ name: 'rule-labels', showFrom: (camera) => sign(dir(camera)[F]) === -fs }))
+        const style = { text: /** @type {string} */ (r.label), place: /** @type {any} */ (place), className: `phoria-rule phoria-${theme}`, priority: 2, overlap }
+        let label = move.labels[c]
+        if (label) Object.assign(label, style)
+        else label = move.labels[c] = new Label(style)
+        set.add(label)
+        const f = ends[F][fs < 0 ? 0 : 1]
+        labels.push({ label, at: (/** @type {number} */ p) => point(A, p, E, e + (place === 'right' ? 0 : margin), F, f) })
+      })
+    }
+    parts.push({ move, A, band: r.band, walls, plane, labels })
+  })
+
+  /** @param {number} k */
+  const set = (k) => {
+    for (const { move: m, A, band, walls, plane, labels } of parts) {
+      const [e0, e1] = ends[A]
+      let lo = m.lo0 + (m.lo1 - m.lo0) * k, hi = m.hi0 + (m.hi1 - m.hi0) * k
+      const f = m.f0 + (1 - m.f0) * k
+      // a line outside the box isn't drawn; a band is cut at its ends
+      const shown = band ? hi >= e0 - eps && lo <= e1 + eps : lo >= e0 - eps && lo <= e1 + eps
+      if (band) {
+        lo = Math.max(lo, e0)
+        hi = Math.min(hi, e1)
+      }
+      for (const { N, T, n, lines, fill } of walls) {
+        lines.visible = shown
+        if (fill) fill.visible = shown
+        if (!shown) continue
+        const [t0, t1] = ends[T]
+        const p = lines.geometry.positions
+        p.set(point(A, lo, N, n, T, t0), 0)
+        p.set(point(A, lo, N, n, T, t1), 3)
+        if (band) {
+          p.set(point(A, hi, N, n, T, t0), 6)
+          p.set(point(A, hi, N, n, T, t1), 9)
+        }
+        lines.material.opacity = f
+        lines.geometry.needsUpdate()
+        if (fill) {
+          const q = fill.geometry.positions
+          q.set(point(A, lo, N, n, T, t0), 0)
+          q.set(point(A, hi, N, n, T, t0), 3)
+          q.set(point(A, hi, N, n, T, t1), 6)
+          q.set(point(A, lo, N, n, T, t1), 9)
+          fill.material.opacity = BAND * f
+          fill.geometry.needsUpdate()
+        }
+      }
+      if (plane) {
+        plane.visible = shown
+        if (shown) {
+          const [B, C] = [0, 1, 2].filter((j) => j !== A)
+          const [b0, b1] = ends[B], [c0, c1] = ends[C]
+          const q = plane.geometry.positions
+          q.set(point(A, lo, B, b0, C, c0), 0)
+          q.set(point(A, lo, B, b1, C, c0), 3)
+          q.set(point(A, lo, B, b1, C, c1), 6)
+          q.set(point(A, lo, B, b0, C, c1), 9)
+          plane.material.opacity = PLANE * f
+          plane.geometry.needsUpdate()
+        }
+      }
+      for (const { label, at } of labels) {
+        label.position = at((lo + hi) / 2)
+        label.fade = shown ? f : 0
+      }
+    }
+  }
+  const moving = moves.some((m) => m.lo0 !== m.lo1 || m.hi0 !== m.hi1 || m.f0 !== 1)
+  return { moves, moving, set }
 }
 
 /**
@@ -294,13 +467,17 @@ export function chartFrame({ box, axes, theme, overlap, from = null, was = null 
  * frames with the same key look the same - so an update that leaves the axes alone keeps its frame
  * rather than making its walls, lines and labels again.
  * @param {'chart' | 'origin'} kind
- * @param {{ box: [number, number, number], axes: { x?: AxisSpec, y?: AxisSpec, z?: AxisSpec }, theme: string, overlap: string }} options
+ * @param {{ box: [number, number, number], axes: { x?: AxisSpec, y?: AxisSpec, z?: AxisSpec }, theme: string, overlap: string, rules?: Rule[] }} options
  * @returns {string}
  */
-export function frameKey(kind, { box, axes, theme, overlap }) {
+export function frameKey(kind, { box, axes, theme, overlap, rules = [] }) {
   const axis = (/** @type {AxisSpec | undefined} */ a) => a && [a.scale.kind, a.scale.range, a.scale.domain, a.title, a.channel?.axis === false,
     tickValues(a).map((t) => [a.scale(t), a.scale.format(t)])]
-  return JSON.stringify([kind, box, theme, overlap, axis(axes.x), axis(axes.y), axis(axes.z)])
+  const ruled = rules.map((r) => {
+    const a = axes[r.axis]
+    return a ? [r.axis, r.band, ruleSpan(a.scale, r), r.label, r.color] : null
+  })
+  return JSON.stringify([kind, box, theme, overlap, axis(axes.x), axis(axes.y), axis(axes.z), ruled])
 }
 
 /**
