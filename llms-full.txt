@@ -958,12 +958,12 @@ A chart is a node with axes, ticks, grid walls, a legend and tooltips built in. 
   y2 - a band), `'surface'` (x, z grid
   with y heights), `'curve'` (a path through x, y and z in the order of its rows - an orbit, a GPS
   track; a path per `detail` value; `size` a number is its width in pixels), `'vector'` (arrows, from a
-  function - below), `'network'`. There are no pie, donut or gauge marks - build those from
+  function - below), `'network'`, `'candle'` (candlesticks - below). There are no pie, donut or gauge marks - build those from
   `extrude` and `outline.arc`.
 - **Channels**: `x`, `y`, `z`, `x2` (where a bar ends along x: bars span x to x2 on a number axis - a
   histogram's bins), `y2` (an area's other edge - a band such as a confidence interval - or where a bar
   starts, floating from y2 to y), `color`, `size`, `opacity`, `label` (text on each mark), `key` (row
-  identity for animated updates; default `id`), `detail`. Each is a field name or
+  identity for animated updates; default `id`), `detail`, and a candle's `open`, `high`, `low` and `close`. Each is a field name or
   `{ field, type, title, format, scale, axis, priority, legend }`, or a constant: `color: '#4e79a7'`
   (or `{ value: '#4e79a7' }`), `size: 0.2`.
   `scale`: `{ domain, range, scheme, zero, nice, type: 'linear' | 'log' }`; a colour field's `type` picks a ramp
@@ -990,7 +990,7 @@ A chart is a node with axes, ticks, grid walls, a legend and tooltips built in. 
   |---|---|
   | `box` | `[x, y, z]`, the chart's size in world units - about [10, 6, 6] |
   | `stack` | `true`: bars with no `z` stack by `color`; areas stack |
-  | `width` | a bar's share of its band, 0-1 |
+  | `width` | a bar's share of its band, or a candle's of the gap to the next, 0-1 (default 0.7) |
   | `legend` | `false` or `{ position, container, ticks }`: `position` `'top-right'` (or `-left`, `'bottom-...'`) inside the canvas; `container` an element or selector to put its HTML in, as a wrapping row (no fixed height). Category swatches click to hide and show; a number colour gets a ramp key |
   | `theme` | `'dark'` \| `'light'` |
   | `title`, `description` | `description` is what a screen reader hears; else `chart.summary()` makes one |
@@ -1122,6 +1122,27 @@ A chart is a node with axes, ticks, grid walls, a legend and tooltips built in. 
   instead, the same each time: `seed` (1) gives another arrangement, `steps` how long it settles (300),
   `flat: true` lays it on the floor. A hit on a node gives the node's row as `hit.datum`, on a link the link's row (it has
   `source` and `target`).
+- **Candlesticks** - `mark: 'candle'`, one row a period: a body from `open` to `close` and a wick
+  from `low` to `high`, green when the close is at or above the open and red below it.
+
+  ```js
+  const prices = view.scene.add(chart({
+    mark: 'candle',
+    data: days,                         // [{ day: new Date(...), open: 101.2, high: 104, low: 99.8, close: 103.5 }, ...]
+    x: 'day', open: 'open', high: 'high', low: 'low', close: 'close',
+    y: { title: 'GBP', format: { style: 'currency', currency: 'GBP' } },   // styles the price axis
+    color: { up: '#4e79a7', down: '#f28e2b' },                             // optional
+  }))
+  prices.append(today, { window: 60 })  // streams like any chart
+  ```
+
+  All four prices are needed, as fields of numbers. `y` has no field here: it titles, formats and
+  scales the price axis, which takes in every low and high; `y2` isn't used. x is a time, a number or a
+  category, with half a period's room at each end; `z` (a ticker, say) puts series side by side in
+  depth. `color` is `{ up, down }`. Candles are keyed by x (and z), so a window sliding on keeps each
+  where it is, and a new one grows from its body. The tooltip shows the time and the four prices
+  unless `tooltip` says otherwise. `width` is a candle's share of the gap to the next (0.7); `stack`
+  doesn't apply. `mark: 'candlestick'` or `'ohlc'` throws, naming `'candle'`.
 - **Live data** - `append(rows, { window })` adds a row or an array of them as they arrive and keeps a
   window: the oldest go as the newest come in, lines and areas scroll, and the axes' ticks and grid
   move with the data.

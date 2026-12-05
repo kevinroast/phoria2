@@ -9,7 +9,7 @@ import { registerType } from '../registry.js'
 import { describe, fail } from '../validate.js'
 import { chartFrame, curvedGuides, frameAt, frameKey, frameSettled, originFrame } from './axes.js'
 import { legend } from './legend.js'
-import { barMark, curveMark, lineMark, pointMark, stackKey, surfaceMark, vectorMark } from './marks.js'
+import { barMark, candleMark, curveMark, lineMark, pointMark, stackKey, surfaceMark, vectorMark } from './marks.js'
 import { networkMark } from './network.js'
 import { SCHEMES, distinct, scaleBand, scaleColor, scaleLinear, scaleLog, scaleTime, toDate } from './scales.js'
 import { normalise } from './spec.js'
@@ -637,6 +637,7 @@ function makeMark(mark, ctx) {
   if (mark === 'surface') return surfaceMark(ctx)
   if (mark === 'curve') return curveMark(ctx)
   if (mark === 'vector') return vectorMark(ctx)
+  if (mark === 'candle') return candleMark(ctx)
   return networkMark(ctx)
 }
 
@@ -747,16 +748,20 @@ function scalesFor(spec, box, domains, live = null) {
     const o = { range: ranges[name], format: (c.axis ? c.axis.format : undefined) ?? c.format }
     // bars are in bands along x and z - unless they span x to x2, along a number axis
     const banded = c.type === 'nominal' || c.type === 'ordinal' || (spec.mark === 'bar' && name !== 'y' && !(name === 'x' && ch.x2))
+    // candles along a number or time axis have half a candle's room at each end, so the first and
+    // last aren't cut by the walls
+    const half = spec.mark === 'candle' && name === 'x' && !banded && !c.scale.domain ? halfStep(values) : 0
+    const padded = (/** @type {number[]} */ [a, b]) => /** @type {[number, number]} */ (half ? [a - half, b + half] : [a, b])
     if (banded) {
       out[name] = scaleBand({ domain: c.scale.domain ?? distinct(values), padding: 0.2, ...o })
     } else if (c.type === 'temporal') {
-      const [a, b] = live?.[name] ?? extent(values.map((v) => toDate(v).getTime()))
+      const [a, b] = padded(live?.[name] ?? extent(values.map((v) => toDate(v).getTime())))
       out[name] = scaleTime({ domain: /** @type {any} */ (c.scale.domain ?? [a, b]), ...o })
     } else if (live?.[name] && !c.scale.domain) {
       // live data's own domain (append()): a time window's span on x, y as shown
-      out[name] = c.scale.type === 'log' ? scaleLog({ domain: live[name], ...o }) : scaleLinear({ domain: live[name], ...o })
+      out[name] = c.scale.type === 'log' ? scaleLog({ domain: live[name], ...o }) : scaleLinear({ domain: padded(live[name]), ...o })
     } else {
-      let domain = domains?.[name] ?? c.scale.domain ?? extent(values)
+      let domain = domains?.[name] ?? c.scale.domain ?? padded(extent(values))
       // stacked bars and areas reach the totals, not the single values
       if (name === 'y' && spec.options.stack) domain = extent([0, ...stackTotals(spec)])
       if (c.scale.type === 'log') out[name] = scaleLog({ domain, ...o })
@@ -781,6 +786,18 @@ function scalesFor(spec, box, domains, live = null) {
     out.size = scaleLinear({ domain: extent(rows.map((r) => size.get(r))), range: /** @type {[number, number]} */ (size.scale.range ?? range) })
   }
   return out
+}
+
+/**
+ * Half the usual gap between neighbouring x values - the room a candle needs beside it - as a number
+ * (milliseconds, for dates). 0 for fewer than two values.
+ * @param {any[]} values
+ */
+function halfStep(values) {
+  const xs = [...new Set(values.map((v) => (v instanceof Date ? v.getTime() : typeof v === 'string' ? toDate(v).getTime() : Number(v))))].filter(Number.isFinite).sort((a, b) => a - b)
+  if (xs.length < 2) return 0
+  const gaps = xs.slice(1).map((x, i) => x - xs[i]).sort((a, b) => a - b)
+  return gaps[gaps.length >> 1] / 2
 }
 
 /** Running totals per x (and z) for stacked charts. */

@@ -7,7 +7,7 @@ import { toDate } from './scales.js'
 import { CURVED_OPTIONS, FUNCTION_OPTIONS, placeData, sampleFunction } from './functions.js'
 
 /** @typedef {'quantitative' | 'nominal' | 'ordinal' | 'temporal'} FieldType */
-/** @typedef {'bar' | 'point' | 'line' | 'area' | 'surface' | 'curve' | 'vector' | 'network'} Mark */
+/** @typedef {'bar' | 'point' | 'line' | 'area' | 'surface' | 'curve' | 'vector' | 'network' | 'candle'} Mark */
 
 /**
  * A channel after normalising: a field (with a type and a getter) or a constant value.
@@ -23,8 +23,10 @@ import { CURVED_OPTIONS, FUNCTION_OPTIONS, placeData, sampleFunction } from './f
  * @property {any} [priority] labels: a number, a field name or a function
  */
 
-export const MARKS = /** @type {Mark[]} */ (['bar', 'point', 'line', 'area', 'surface', 'curve', 'vector', 'network'])
-export const CHANNELS = ['x', 'y', 'z', 'x2', 'y2', 'color', 'size', 'opacity', 'label', 'key', 'detail']
+export const MARKS = /** @type {Mark[]} */ (['bar', 'point', 'line', 'area', 'surface', 'curve', 'vector', 'network', 'candle'])
+export const CHANNELS = ['x', 'y', 'z', 'x2', 'y2', 'color', 'size', 'opacity', 'label', 'key', 'detail', 'open', 'high', 'low', 'close']
+// a candle's prices
+const OHLC = ['open', 'high', 'low', 'close']
 export const OPTIONS = ['mark', 'data', 'encoding', 'tooltip', 'box', 'stack', 'width', 'layout', 'flat', 'steps', 'seed',
   'source', 'target', 'link', 'highlight', 'legend', 'theme', 'overlap', 'transition', 'title', '$schema', 'description', 'equal', 'frame', 'time', 'contours', 'decimate', 'rules',
   ...FUNCTION_OPTIONS, ...CHANNELS]
@@ -36,7 +38,7 @@ export const OPTION_HINTS = {
   xAxis: "axes come from the channels - use x: { field, axis: { title } }",
   yAxis: "axes come from the channels - use y: { field, axis: { title } }",
   zAxis: "axes come from the channels - use z: { field, axis: { title } }",
-  type: "use mark: 'bar' | 'point' | 'line' | 'area' | 'surface' | 'curve' | 'vector' | 'network'",
+  type: "use mark: 'bar' | 'point' | 'line' | 'area' | 'surface' | 'curve' | 'vector' | 'network' | 'candle'",
   transform: "transforms aren't supported - filter, sum or sort the rows before charting them",
   selection: "use view.on('click', (hit) => ...) or a chart's onClick; hit.datum is the row",
   facet: 'small multiples aren\'t supported - make one chart (or one View) per panel',
@@ -50,6 +52,7 @@ export const OPTION_HINTS = {
 const MARK_HINTS = {
   scatter: 'point', scatter3d: 'point', circle: 'point', dots: 'point', column: 'bar', bars: 'bar', histogram: 'bar',
   heatmap: 'surface', mesh3d: 'surface', graph: 'network', tree: 'network', ribbon: 'area', lines: 'line', rect: 'bar',
+  candlestick: 'candle', ohlc: 'candle', candles: 'candle',
 }
 export const CHANNEL_HINTS = {
   overlap: "set overlap on the chart - { overlap: 'dim' | 'hide' | 'show' } - it applies to all the chart's labels",
@@ -101,11 +104,18 @@ export function normalise(input) {
   for (const key of Object.keys(encoding)) {
     if (!CHANNELS.includes(key) && key !== 'tooltip') fail('chart()', `encoding '${key}' isn't a channel we have - channels are ${CHANNELS.join(', ')}, tooltip`)
   }
+  // a candle's value axis is made from its lows and highs, and its colours are up and down
+  const candle = mark === 'candle' ? candleOf(input, encoding) : null
   /** @type {Record<string, Channel>} */
   const channels = {}
   for (const name of CHANNELS) {
-    const spec = input[name] ?? encoding[name]
-    if (spec !== undefined && spec !== null) channels[name] = channel(name, spec, rows, fields)
+    const spec = candle && name in candle.channels ? candle.channels[name] : input[name] ?? encoding[name]
+    if (spec === undefined || spec === null) continue
+    if (!candle && OHLC.includes(name)) fail('chart()', `${name} is one of a candle's prices - open, high, low and close are for mark: 'candle', not '${mark}'`)
+    channels[name] = channel(name, spec, rows, fields)
+    if (candle && OHLC.includes(name) && (channels[name].field === null || channels[name].type !== 'quantitative')) {
+      fail('chart()', `${name} on a 'candle' chart is a field of numbers - a price - such as ${name}: '${name}'`)
+    }
   }
   if (mark === 'network') {
     for (const name of ['x', 'y', 'z']) {
@@ -129,7 +139,7 @@ export function normalise(input) {
       fail('chart()', "x2 spans a bar along a number axis - x and x2 are fields of numbers, such as x: 'from', x2: 'to'")
     }
   }
-  if (channels.y2) {
+  if (channels.y2 && !candle) {
     if (mark !== 'area' && mark !== 'bar') fail('chart()', `y2 is the other edge of an area, or the other end of a bar - for mark: 'area' or 'bar', not '${mark}'`)
     if (channels.y2.field === null || channels.y2.type !== 'quantitative') fail('chart()', "y2 is a field of numbers, the other edge from y - such as y: 'high', y2: 'low'")
     if (input.stack) fail('chart()', 'stack or y2, not both - stacked marks sit on the ones below them, y2 says where each starts')
@@ -137,7 +147,10 @@ export function normalise(input) {
 
   const tooltipSpec = input.tooltip ?? encoding.tooltip
   const markTooltip = typeof input.mark === 'object' ? input.mark.tooltip : undefined
-  const tooltip = tooltipOf(tooltipSpec ?? (markTooltip === false ? false : undefined), channels, rows, fields)
+  // a candle's tooltip, unless told otherwise: its time and its four prices
+  const tooltip = candle && (tooltipSpec === undefined || tooltipSpec === true) && markTooltip !== false
+    ? ['x', ...OHLC].map((n) => channels[n])
+    : tooltipOf(tooltipSpec ?? (markTooltip === false ? false : undefined), channels, rows, fields)
 
   /** @type {Record<string, Channel>} */
   const link = {}
@@ -178,6 +191,8 @@ export function normalise(input) {
   // curved coordinates are drawn on axes through the origin, with rings around it
   if (options.frame === undefined && sampled?.coords) options.frame = 'origin'
   if (options.rules !== undefined) options.rules = rulesOf(options.rules, { mark, channels, frame: options.frame, layout: options.layout })
+  if (candle) options.candle = candle.colors
+  if (options.stack && candle) fail('chart()', "candles don't stack - each is drawn from its own open, high, low and close")
   return { mark, rows, links, fields, channels, tooltip, link, options, grid: sampled?.grid ?? null, normals: sampled?.normals ?? null, coords: sampled?.coords ?? null, rings: sampled?.rings ?? null, about: sampled?.about ?? null }
 }
 
@@ -215,6 +230,37 @@ function rulesOf(rules, { mark, channels, frame, layout }) {
     if (r.color !== undefined) Color.fromInput(r.color, `chart() ${at}.color`)
     return { axis, from: values[0], to: values[values.length - 1], band, label: r.label ?? null, color: r.color ?? null }
   })
+}
+
+/**
+ * A candle chart's own channels: the value axis made from the lows (y) and highs (y2), styled by a
+ * y without a field ({ title, format, scale, axis }); and its colours, { up, down }.
+ * @param {Record<string, any>} input @param {Record<string, any>} encoding
+ * @returns {{ channels: Record<string, any>, colors: { up: any, down: any } }}
+ */
+function candleOf(input, encoding) {
+  const given = (/** @type {string} */ n) => input[n] ?? encoding[n]
+  const missing = OHLC.filter((n) => given(n) === undefined || given(n) === null)
+  if (missing.length) fail('chart()', `a 'candle' chart needs open, high, low and close - fields of numbers, such as open: 'open' - missing ${missing.join(', ')}`)
+  const fieldOf = (/** @type {any} */ c) => (typeof c === 'string' ? c : c?.field)
+  for (const n of OHLC) {
+    if (typeof fieldOf(given(n)) !== 'string') fail('chart()', `${n} on a 'candle' chart is a field of numbers - a price - such as ${n}: '${n}', got ${describe(given(n))}`)
+  }
+  const y = given('y')
+  if (y !== undefined && (typeof y !== 'object' || y === null || Array.isArray(y) || y.field !== undefined || y.value !== undefined)) {
+    fail('chart()', `a candle's prices come from open, high, low and close - y styles their axis: y: { title, format, scale }, got ${describe(y)}`)
+  }
+  if (given('y2') !== undefined) fail('chart()', "y2 isn't for candles - their wicks run from low to high")
+  const color = given('color')
+  if (color !== undefined && (typeof color !== 'object' || color === null || Array.isArray(color) || Object.keys(color).some((k) => k !== 'up' && k !== 'down'))) {
+    fail('chart()', `a candle's colours are color: { up, down } - for the close above the open and below it - got ${describe(color)}`)
+  }
+  for (const side of ['up', 'down']) if (color?.[side] !== undefined) Color.fromInput(color[side], `chart() color.${side}`)
+  return {
+    // the axis takes in the lows and the highs; the title is the y's, or none - prices speak for themselves
+    channels: { y: { title: '', ...(y ?? {}), field: fieldOf(given('low')) }, y2: { field: fieldOf(given('high')) }, color: undefined },
+    colors: { up: color?.up ?? null, down: color?.down ?? null },
+  }
 }
 
 /**
@@ -275,7 +321,7 @@ function dataOf(data, mark) {
 }
 
 // channels that are numbers unless the rows say otherwise
-const MEASURED = ['x', 'y', 'z', 'x2', 'y2', 'size', 'opacity', 'theta', 'phi', 'r']
+const MEASURED = ['x', 'y', 'z', 'x2', 'y2', 'size', 'opacity', 'theta', 'phi', 'r', 'open', 'high', 'low', 'close']
 
 /** Field names from the first rows. @param {any[]} rows @returns {string[]} */
 function fieldsOf(rows) {

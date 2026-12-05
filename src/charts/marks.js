@@ -4,6 +4,7 @@
 import { Geometry } from '../geometry/Geometry.js'
 import { box as boxGeometry, cylinder, icosphere } from '../geometry/generators.js'
 import { Texture } from '../material/Texture.js'
+import { Color } from '../value/Color.js'
 import { InstancedMesh, Lines, Mesh, Points } from '../scene/drawables.js'
 import { fail } from '../validate.js'
 import { distinct, scaleColor } from './scales.js'
@@ -161,6 +162,90 @@ export function barMark(ctx) {
     },
   }
   return mark
+}
+
+// --- candles ------------------------------------------------------------------------------
+
+// a close at or above the open, and below it: Tableau's green and red, as the scheme's
+const UP = '#59a14f', DOWN = '#e15759'
+
+/**
+ * Candlesticks: for each row a body from its open to its close and a wick from its low to its high,
+ * coloured up (close at or above open) or down. Both are boxes, instanced and keyed as bars are, so
+ * candles grow in, move and stream the same way. A candle is as wide as most of the gap to its
+ * neighbours (width, 0.7 by default).
+ * @param {MarkContext} ctx @returns {Mark}
+ */
+export function candleMark(ctx) {
+  const bodies = new InstancedMesh({ geometry: boxGeometry(1), material: { roughness: 0.55 }, count: 64, labels: labelsOf(ctx, 'above') })
+  const wicks = new InstancedMesh({ geometry: boxGeometry(1), material: { roughness: 0.7 }, count: 64 })
+  bodies.count = wicks.count = 0
+  const stride = 11
+  return {
+    nodes: [wicks, bodies],
+    layout(rows) {
+      const { x, y, z } = ctx.scales, ch = ctx.spec.channels
+      const colors = ctx.spec.options.candle ?? {}
+      const up = Color.fromInput(colors.up ?? UP, 'chart()').toSRGB(), down = Color.fromInput(colors.down ?? DOWN, 'chart()').toSRGB()
+      // as wide as the usual gap between neighbours allows
+      const xs = rows.map((row) => pos(x, ch.x, row))
+      const sorted = [...new Set(xs)].sort((a, b) => a - b)
+      const gaps = sorted.slice(1).map((v, i) => v - sorted[i]).sort((a, b) => a - b)
+      const gap = x.bandwidth !== undefined ? x.bandwidth / (1 - 0.2) : gaps.length ? gaps[gaps.length >> 1] : ctx.box[0] / 20
+      const w = gap * (ctx.spec.options.width ?? 0.7)
+      const d = z?.bandwidth !== undefined ? z.bandwidth * 0.7 / (1 - 0.2) : Math.min(w, ctx.box[2] * 0.8)
+      const state = new Float32Array(rows.length * stride)
+      rows.forEach((row, i) => {
+        const open = Number(ch.open.get(row)), close = Number(ch.close.get(row))
+        const o = i * stride
+        state[o] = xs[i]
+        state[o + 1] = pos(z, ch.z, row)
+        state[o + 2] = y(open)
+        state[o + 3] = y(close)
+        state[o + 4] = y(Number(ch.low.get(row)))
+        state[o + 5] = y(Number(ch.high.get(row)))
+        state[o + 6] = w
+        state[o + 7] = d
+        state.set(close >= open ? up : down, o + 8)
+      })
+      return { rows, keys: candleKeys(ctx, rows), state, stride }
+    },
+    apply(state, target) {
+      const n = state.length / stride
+      grow(bodies, n)
+      grow(wicks, n)
+      bodies.count = wicks.count = n
+      bodies.data = wicks.data = target.rows
+      // a candle that opens and closes level (a doji) still shows its body, as a line
+      const thin = ctx.box[1] * 0.004
+      for (let i = 0; i < n; i++) {
+        const o = i * stride
+        const x = state[o], z = state[o + 1], open = state[o + 2], close = state[o + 3], low = state[o + 4], high = state[o + 5]
+        const w = state[o + 6], d = state[o + 7], color = [state[o + 8], state[o + 9], state[o + 10]]
+        bodies.setInstance(i, { position: [x, (open + close) / 2, z], scale: [w, Math.max(thin, Math.abs(close - open)), d], color })
+        // the wick a seventh of the body's narrower side, square in section
+        const s = Math.max(1e-3, Math.min(w, d) / 7)
+        wicks.setInstance(i, { position: [x, (low + high) / 2, z], scale: [s, Math.max(1e-3, Math.abs(high - low)), s], color })
+      }
+    },
+    enter(item) {
+      // a new candle grows out of the middle of its body
+      const mid = (item[2] + item[3]) / 2
+      item[2] = item[3] = item[4] = item[5] = mid
+    },
+  }
+}
+
+/**
+ * A candle stands for its period, so unless a key or id says otherwise it is keyed by its x (and
+ * its z) - a window sliding on keeps each candle where it is rather than sliding it into the next.
+ * @param {MarkContext} ctx @param {any[]} rows
+ */
+function candleKeys(ctx, rows) {
+  const ch = ctx.spec.channels
+  if (ch.key || (rows.length && rows[0] && 'id' in rows[0])) return keysOf(ctx, rows)
+  const at = (/** @type {any} */ v) => (v instanceof Date ? v.getTime() : v)
+  return rows.map((r) => (ch.z ? `${at(ch.x.get(r))}|${at(ch.z.get(r))}` : at(ch.x.get(r))))
 }
 
 /** Keys for transitions: the key channel, an id field, or nothing (match by order). @param {MarkContext} ctx @param {any[]} rows */
