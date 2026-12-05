@@ -154,6 +154,15 @@ Marks: `bar`, `point`, `line`, `area`, `surface`, `curve`, `vector` and `network
 labels, tooltips and animated updates (`chart.update(newRows)`). A JSON schema for specs ships as
 `phoria2/charts/schema.json`.
 
+Live data streams in with `chart.append(rows, { window: { time: 60_000 } })`: lines scroll and
+their axes move with them, long series are decimated so hours of points stay smooth, and `rules`
+mark an SLA, a target band or a deploy:
+
+```js
+const latency = view.scene.add(chart({ mark: 'line', data: rows, x: 'time', y: 'ms', color: 'percentile', rules: [{ y: 300, label: 'SLA' }] }))
+latency.append(newRows, { window: 120 })   // keeps the last 120 rows of each series
+```
+
 Or plot a function - surfaces, parametric shapes, curves, vector fields, areas and Riemann sums, in
 cartesian, polar, cylindrical or spherical coordinates - with parameters that tween as they change:
 

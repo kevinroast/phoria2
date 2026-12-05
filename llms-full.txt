@@ -57,10 +57,15 @@ warning names what to write instead: do that.
 ## Conventions
 
 - **Coordinates**: right-handed, **+Y up**, +Z towards the viewer, units are metres.
-- **Angles** are radians, except a perspective camera's `fov`, which is degrees.
+- **Angles** are radians, except a perspective camera's `fov` and the `angle` of `edges()`, which are degrees.
 - **Vectors in**: `[x, y, z]` arrays (objects `{ x, y, z }` also work). On objects, `position`,
   `rotation`, `scale` are small vector classes: `node.position.set(1, 2, 3)`, `node.rotation.y += 0.1`,
-  `node.scale.x = 2` and `node.position = [1, 2, 3]` (copied in) all work.
+  `node.scale.x = 2` and `node.position = [1, 2, 3]` (copied in) all work. They are exported as
+  `Vec3` (`set`, `copy`, `clone`, `add`, `sub`, `multiplyScalar`, `normalize`, `negate`, `lerp`, `cross`,
+  `dot`, `len` - not `length`, which a typed array already has - `distanceTo`, `applyQuaternion`,
+  `equals`, `toArray`; the in-place ones return it, to chain), `Euler` (`rotation`, XYZ order) and
+  `Quat` (`node.quaternion`, in place of `rotation`: `setFromAxisAngle`, `setFromEuler`, `multiply`,
+  `slerp`, `invert`); `Mat4` for matrices. `Vec3`, `Quat` and `Mat4` are `Float32Array`s.
 - **Colours**: `'#ff8800'`, `'#f80'`, `0xff8800`, CSS names (`'orange'`), `'rgb(255 136 0)'`, or
   `[r, g, b]` 0-1. Inputs are sRGB.
 - **Time** is seconds. Handlers get what they act on as an argument (arrow functions are fine).
@@ -69,7 +74,8 @@ warning names what to write instead: do that.
   moves the camera, within the limits. Move the camera or its target yourself at any time - the orbit
   turns about wherever they are; `camera.target = [x, y, z]` copies the point in.
 - **One options object per constructor.** Unknown option names throw an error that says what to use
-  instead - read it, it usually names the fix.
+  instead - read it, it usually names the fix. Bad input throws a `PhoriaError` (exported; its `name`
+  is `'PhoriaError'`), so `e instanceof PhoriaError` tells it from your own errors.
 
 **Common mistakes**:
 
@@ -110,7 +116,7 @@ const view = new View({ canvas: '#c', orbit: true })
 |---|---|---|
 | `canvas` | a new full-window canvas | element or CSS selector |
 | `camera` | `'perspective'`: a three-quarter view from the front right and above | a preset - `'perspective'`, `'isometric'`, `'top'`, `'front'`, `'side'` (fitted to the scene on the first frame, unless you place or frame the camera first) - camera options (`{ position, target, fov }`), or a camera |
-| `orbit` | `false` | `true`, or options: `{ autoRotate, inertia, smoothing, minDistance, maxDistance, minPitch, maxPitch, pan, zoom, mode }` - `pan` and `zoom` on (`true`), pitch limits just short of straight down and up (about ±PI/2). `autoRotate`: `true` (a slow turn) or radians per second; it pauses while the user drags. `inertia`: how much of a fling's speed is kept each 1/60 s - 0.85 by default, 0 stops dead, 0.95 glides a long way (`true` and `false` are the default and 0). `smoothing`: seconds the camera takes to catch up with a drag (0.05 by default) - it turns a little each frame, so it moves evenly whatever the mouse's rate; 0 follows each move as it comes. `mode`: `'orbit'` (the default; `'map'` with `camera: 'top'`) or `'map'` - drags pan and the view never turns, for plans. `minDistance`/`maxDistance` limit zooming: the distance to the target, or for an orthographic camera the height of the view. Left-drag orbits, right-drag pans, wheel zooms |
+| `orbit` | `false` | `true`, or options: `{ autoRotate, inertia, smoothing, minDistance, maxDistance, minPitch, maxPitch, pan, zoom, mode }` - `pan` and `zoom` on (`true`), pitch limits just short of straight down and up (about ±PI/2). `autoRotate`: `true` (a slow turn) or radians per second; it pauses while the user drags. `inertia`: how much of a fling's speed is kept each 1/60 s - 0.85 by default, 0 stops dead, 0.95 glides a long way (`true` and `false` are the default and 0). `smoothing`: seconds the camera takes to catch up with a drag (0.05 by default) - it turns a little each frame, so it moves evenly whatever the mouse's rate; 0 follows each move as it comes. `mode`: `'orbit'` (the default; `'map'` with `camera: 'top'`) or `'map'` - drags pan and the view never turns, for plans. `minDistance`/`maxDistance` limit zooming: the distance to the target, or for an orthographic camera the height of the view. `rotateSpeed` (radians a pixel of drag, 0.005), `zoomSpeed` (the share of the distance a wheel step moves, 0.1), `zoomToCursor` (true: the wheel zooms towards the point under the pointer). Left-drag orbits, right-drag pans, wheel zooms |
 | `background` | transparent | a colour |
 | `highlight` | none | a colour mixed into whatever is under the pointer |
 | `tooltip` | none | `(hit) => content` - see Interaction |
@@ -129,11 +135,14 @@ const view = new View({ canvas: '#c', orbit: true })
 | `debug` | off | helpers drawn over the scene - see `view.debug` below |
 | `keyboard` | `false` | `true` or `{ label: (hit) => text }`: use without a pointer, with a screen reader - see Interaction |
 | `description` | none | what the view shows, for screen readers (the canvas's label); made from the scene when `keyboard` is on |
+| `maxDelta` | `0.1` | the longest step a frame takes, in seconds, so a tab coming back from the background doesn't jump |
 | `reducedMotion` | `'auto'` | as the system's reduced-motion setting: `frame()` jumps rather than glides, auto-rotation holds, charts change at once. `true` or `false` to choose |
 
 Members: `view.scene`, `view.camera` (assign a camera or a preset name to switch), `view.controls`
-(the orbit control), `view.renderer`, `view.width`, `view.height`, `view.description`, `view.reducedMotion`
+(the `OrbitControl`, with `orbit` on), `view.renderer` (a `WebGLRenderer`), `view.width`, `view.height`, `view.description`, `view.reducedMotion`
 (true or false as it stands - check it for motion of your own, such as a timeline; set `'auto'`, true or false).
+`CAMERA_PRESETS` lists the preset names; `cameraPreset(name, { target, distance })` makes a preset's
+camera of your own (orthographic for every preset but `'perspective'`).
 
 Methods:
 
@@ -197,7 +206,9 @@ something changes):
 Everything in a scene is a node. Node options (all optional): `name`, `position`, `rotation`
 (Euler XYZ radians, `[x, y, z]`), `quaternion` (`[x, y, z, w]` or `{ x, y, z, w }`), `scale` (number or `[x, y, z]`), `visible`,
 `pickable` (default true), `userData`, `children`, `onUpdate`, `clip` (a section plane - see
-Cutaways), plus the interaction options below.
+Cutaways), `showFrom` (`(camera) => boolean`: draw the subtree only for the cameras it returns true
+for - a wall seen from behind, a label on the near side), `matrixAutoUpdate` (default true; false
+keeps a still node's matrix as it is, until `updateMatrix()`), plus the interaction options below.
 
 ```js
 const group = view.scene.add(new Group({ position: [0, 1, 0] }))   // add() returns what it added
@@ -220,7 +231,7 @@ node.updateWorldTree()   // the same for the node and everything under it, when 
 lying on the plane - parts that touch join cleanly, and what is inside them stays hidden; without it
 they show their hollow insides. Caps need closed solids: keep open surfaces (planes, open tubes) out
 of a capped clip. The nearest clip above a mesh is the one that cuts it. Move the cut
-by changing it in place: `engine.clip.offset = 0.5`. Cut-away parts cast no shadow and can't be
+by changing it in place - `node.clip` is a `Clip` - `engine.clip.offset = 0.5`. Cut-away parts cast no shadow and can't be
 picked; points and lines aren't cut. A clip is one plane: there is no cutting out an octant or a
 wedge - build the cut-open shape itself for that.
 
@@ -240,7 +251,7 @@ backdrop) ignores it.
 
 ## Drawables
 
-All drawables take `geometry`, `material`, `castShadow`, `receiveShadow`, `renderOrder`, `data` and
+All drawables - `Mesh`, `InstancedMesh`, `Points`, `Lines`, each a `Drawable` - take `geometry`, `material`, `castShadow`, `receiveShadow`, `renderOrder`, `data` and
 `frustumCulled` (true; `false` for things a vertex hook moves out of their bounds).
 
 ```js
@@ -347,6 +358,7 @@ Generators return a `Geometry`; each takes one options object (a number is the m
 | `lathe({ points, segments, axis })` | a profile of `[radius, y]` pairs, bottom up, turned about Y - pistons, bottles, bolts (listed top down, it faces inward) |
 | `extrude({ shape, holes, depth, axis })` | an outline of `[x, y]` pairs (and hole outlines) pushed along Z, centred - plates, brackets, logos |
 | `grid({ size, divisions })`, `axes({ size })` | a floor grid, and x, y, z lines from the origin (red, green, blue: `vertexColors: true`) - for `Lines` |
+| `fromPolygons({ points, polygons, smooth })` | a mesh from faces: `points` as `[x, y, z]`, each polygon `{ vertices, uvs }` - indices into `points`, 3 or more, counter-clockwise seen from the front; `smooth` shares normals so curved surfaces look round. A phoria (v1) model can be passed whole |
 | `edges(geometry, { angle })` | the edges of any geometry, for `Lines`: where faces turn more than `angle` degrees (default 1) - 30 keeps round surfaces clean, outlining a part as a drawing does |
 
 `axis: 'x' | 'y' | 'z'` lays `cylinder`, `lathe` and `extrude` along another axis - no rotating the mesh
@@ -715,7 +727,7 @@ Mistakes to avoid:
 Intensity 1 on a directional light lights a white surface facing it to white.
 
 **Light limits**: a scene draws at most 2 directional lights, 4 point and spot lights together and 4
-rect-area lights - the first found in scene order; hidden ones don't count. Any more are ignored, with a console warning,
+rect-area lights (`LIGHT_LIMITS`, exported, has the numbers) - the first found in scene order; hidden ones don't count. Any more are ignored, with a console warning,
 so a fifth lamp simply doesn't light anything. For a room of lamps, light it broadly with
 `scene.environment` or a `HemisphereLight` (no limit), use real lights for the few that matter most -
 near the camera, or casting shadows - and give the rest emissive materials so they still glow.
@@ -988,6 +1000,8 @@ A chart is a node with axes, ticks, grid walls, a legend and tooltips built in. 
   | `equal` | the same units on x, y and z, so a shape keeps its proportions; on for curves, parametric surfaces and vector fields |
   | `frame` | `false`: no axes, walls or tick labels; `'origin'`: axes through zero with arrowheads, as on a blackboard |
   | `contours` | surfaces' lines of equal height: `true` (about ten, at the y ticks), a count, or `{ count, values, place: 'surface' \| 'floor' \| 'both', color }` |
+  | `rules` | reference lines and bands - below |
+  | `decimate` | `false` draws every point of a long line or area series (default `true`: past 3,000 points a series, the lowest and highest in each bucket of x a pixel or two wide - spikes kept) |
 - **Surfaces**: one row per grid point - `x` and `z` are the grid (numbers or categories), `y` the
   height; colour follows `y` unless `color` says otherwise:
   `chart({ mark: 'surface', data: rows, x: 'hour', z: 'day', y: 'load', color: { field: 'load', scale: { scheme: 'heat' } } })`.
@@ -1108,8 +1122,49 @@ A chart is a node with axes, ticks, grid walls, a legend and tooltips built in. 
   instead, the same each time: `seed` (1) gives another arrangement, `steps` how long it settles (300),
   `flat: true` lays it on the floor. A hit on a node gives the node's row as `hit.datum`, on a link the link's row (it has
   `source` and `target`).
-- **Chart object**: `update(rowsOrSpec)`, `filter(fn | null)`, `scales` (e.g. `chart.scales.y(50)`),
-  `marks` (the nodes drawing it). Picking a mark gives the original row as `hit.datum`.
+- **Live data** - `append(rows, { window })` adds a row or an array of them as they arrive and keeps a
+  window: the oldest go as the newest come in, lines and areas scroll, and the axes' ticks and grid
+  move with the data.
+
+  ```js
+  const latency = view.scene.add(chart({
+    mark: 'line', data: firstRows, x: 'time', y: 'ms', color: 'percentile',
+    rules: [{ y: 300, label: 'SLA', color: '#e15759' }],
+  }))
+  socket.onmessage = (e) => latency.append(JSON.parse(e.data), { window: { time: 5 * 60_000 } })
+  ```
+
+  `window: 120` keeps the last 120 rows of each series (by `color`, else `detail`, else `z`);
+  `{ time: ms }` keeps the rows within that much of the newest x and holds the x axis to exactly that
+  span (x units for a number axis). The window holds for later appends until another is given. Rows
+  that arrive at a steady pace (up to 2 s apart) glide - each tween lasts until the next is due -
+  unless `transition` sets a duration. The y axis grows at once and shrinks only after the data has
+  used under half of it for 5 s, unless its `scale.domain` is set; a live number x isn't rounded to
+  nice ends. `chart.data` is then the rows in the window; `update()` with new data starts afresh.
+  A chart needs a row to start from - its fields are read from the data. For bars, `update(rows)` with
+  the same keys moves each bar to its new height. Long series are decimated (`decimate`, above), so
+  hours of seconds stream at the cost of a few thousand points.
+- **Rules** - reference lines and bands across the box, placed by the scales:
+  `rules: [{ y: 300, label: 'SLA', color: '#e15759' }, { x: deployTime, label: 'deploy' }, { y: [100, 160], label: 'target' }]`.
+  Each takes one of `x`, `y` or `z` - a value (number, date or category) or `[from, to]` for a band -
+  and optionally `label` and `color` (default the theme's text colour). A line is drawn on the walls
+  it crosses (behind the data) and, seen at an angle, as a faint plane across the box; a band fills
+  those walls. The label sits at its end. A y or z rule is always in view - the axis takes it in; an x
+  rule isn't, so a deploy marker scrolls out with the data. They move with the axes, and
+  `update({ rules })` with a changed value slides each rule there. Needs the walls: not with
+  `frame: false` or `'origin'`. Their nodes are named `'rule-line'`, `'rule-fill'`, `'rule-plane'`.
+- **Chart object**: `update(rowsOrSpec)`, `append(rows, { window })`, `filter(fn | null)`, `data` (the
+  rows as given, or in the window), `scales` (e.g. `chart.scales.y(50)`), `spec` (the normalised spec:
+  `mark`, `channels`, `options`), `marks` (the nodes drawing it - their geometry has spare room past
+  what is drawn: read `geometry.drawnVertices` or `drawCount`, not the arrays' length), `summary()`
+  (a sentence about it), `toJSON()`, `clone()`, `dispose()`. Picking a mark gives the original row as
+  `hit.datum`.
+- **Scales on their own**, for marks or keys of your own: `scaleLinear({ domain, range, nice, zero, clamp, format })`,
+  `scaleLog`, `scaleTime` (dates, ticks on calendar boundaries), `scaleBand({ domain, range, padding })`
+  (a category's band centre; `.bandwidth`, `.step`) - each a function with `ticks(count)`, `format(v)`,
+  and `invert(p)` except bands; `scaleColor({ domain, scheme, range, kind })`, `SCHEMES` (the colour
+  stops by name), `tickStep(span, count)` (a round step), and `formatValue(chart.spec.channels.y, v)`
+  (a value as that channel shows it).
 - **JSON Schema** for the spec ships with the package: `phoria2/charts/schema.json` - validate a
   spec before rendering it, or hand it to a model generating specs. It covers what JSON can hold: in
   code, `format` can also be a function and `legend.container` an element.
@@ -1156,6 +1211,10 @@ history.push({ label: 'Delete desk', undo: () => room.add(desk), redo: () => des
 ```
 
 ## Models: `phoria2/gltf`
+
+`loadGLTF(url)` resolves to a `Model` - a `Group` with the file's `animations` (each an `Animation`),
+cameras and material variants; `parseGLTF(data)` makes one from a .glb's bytes, a .gltf's text or its
+parsed JSON, for files you have already fetched or read.
 
 ```js
 import { loadGLTF } from 'phoria2/gltf'
@@ -1222,7 +1281,8 @@ view.scene.backgroundBlur = 0.5
 For pages that want a model, chart or scene without writing a render loop. Importing the module
 defines `<phoria-view>` (from a CDN: `<script type="module" src="https://cdn.jsdelivr.net/npm/phoria2@VERSION/dist/element.js">`).
 The canvas goes inside the tag (no shadow root), so page CSS styles labels, tooltips and legends;
-the tag is a block, 300px high until the page sizes it.
+the tag is a block, 300px high until the page sizes it. Its class is `PhoriaView` (exported, for
+`instanceof`); `viewOptions(el)` gives the View options a tag's attributes ask for.
 
 ```html
 <phoria-view src="models/chair.glb" environment="studio" orbit auto-rotate ground-shadow autoplay></phoria-view>
@@ -1268,7 +1328,7 @@ el.view.frame(el.model)                   // anything else, on the View
 Curves are in the core: `curve(points, { closed, tension })` is a smooth path through points
 (`tension` 0 round to 1 straight), `ellipse({ plane, radius, radiusX, radiusY, radiusZ, center, tilt })`
 an orbit (flat in x-z unless `plane` is `'xy'` or `'yz'`). Positions go by distance, so `t = 0.5`
-is half way along. A curve has `length`, `at(t)`, `tangentAt(t)`, `points(count)`,
+is half way along. A curve (a `Curve`) has `length`, `at(t)`, `tangentAt(t)`, `points(count)`,
 `line({ segments, dash: [on, off] })` (geometry for `Lines`) and `tube({ radius, segments, sides })`
 (geometry for a `Mesh`).
 
@@ -1290,7 +1350,7 @@ view.start((dt) => story.update(dt))
 ```
 
 - `new Timeline({ loop, speed })`; `add(seconds, run, { label, ease })` with `ease` `'linear'`
-  (default), `'in'`, `'out'`, `'inOut'` or a function. `play()`, `pause()`, `seek(seconds)`,
+  (default), `'in'`, `'out'`, `'inOut'` (the functions are `EASES`, by name) or a function. `play()`, `pause()`, `seek(seconds)`,
   `seekStep(index | label)`, `onStep(fn)`, and `update(dt)` every frame. Read `duration`, `time`,
   `step`, `label`, `steps`, `playing`.
 - `follow(node, curve, t, { orient, forward, up })` puts a node `t` along a curve, facing along it.
@@ -1348,6 +1408,7 @@ loop would.
 ```js
 import { NullRenderer, PerspectiveCamera, Scene } from 'phoria2'
 
+const scene = new Scene()
 const renderer = new NullRenderer()
 scene.update(0.016, 0.016)                         // one frame of onUpdate handlers
 renderer.render(scene, new PerspectiveCamera({ position: [0, 2, 8] }))

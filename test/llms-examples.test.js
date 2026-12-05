@@ -3,6 +3,12 @@ import { describe, expect, it } from 'vitest'
 import { Group, Lines, Mesh, NullRenderer, PerspectiveCamera, Raycaster, Scene, box, curve, create, ellipse, registerType } from '../src/index.js'
 import { Timeline, follow, reveal, face } from '../src/motion/index.js'
 import { Emitter, Body } from '../src/particles/index.js'
+import { chart, formatValue, scaleBand, scaleLinear, tickStep } from '../src/charts/index.js'
+import { afterAll } from 'vitest'
+import { fakePage } from './fakes.js'
+
+const page = fakePage()
+afterAll(() => page.restore())
 
 describe('llms-full.txt examples', () => {
   it('motion: a probe follows a dashed route that draws in, on a looping timeline', () => {
@@ -82,5 +88,31 @@ describe('llms-full.txt examples', () => {
     const again = create(JSON.parse(JSON.stringify(beacon.toJSON())))
     expect([again.constructor, again.blink]).toEqual([Beacon, 2])
     expect(() => new Beacon({ blnk: 2 })).toThrow("did you mean 'blink'")
+  })
+
+  it('charts: live data appended into a time window, with an SLA rule; rules, decimate and the scales', () => {
+    const scene = new Scene()
+    const t0 = Date.UTC(2026, 11, 5)
+    const row = (s, percentile, ms) => ({ time: new Date(t0 + s * 1000), percentile, ms })
+    const firstRows = [row(0, 'p50', 80), row(0, 'p99', 240)]
+    const latency = scene.add(chart({
+      mark: 'line', data: firstRows, x: 'time', y: 'ms', color: 'percentile',
+      rules: [{ y: 300, label: 'SLA', color: '#e15759' }],
+    }))
+    for (let s = 1; s <= 400; s++) latency.append([row(s, 'p50', 80), row(s, 'p99', 240)], { window: { time: 5 * 60_000 } })
+    scene.update(1 / 60, 1)
+    expect(latency.data.length).toBe(2 * 301)
+    expect(latency.scales.y.domain[1]).toBeGreaterThanOrEqual(300)
+    const lines = latency.marks[0].geometry
+    expect(lines.drawnVertices).toBeLessThan(lines.positions.length / 3)
+    expect(Object.keys(latency.spec.options)).toContain('rules')
+    expect(() => chart({ mark: 'line', data: firstRows, x: 'time', y: 'ms', rules: [{ y: [100, 160], label: 'target' }, { x: new Date(t0), label: 'deploy' }], decimate: false })).not.toThrow()
+    expect(() => chart({ mark: 'line', data: firstRows, x: 'time', y: 'ms', rules: [{ y: 1 }], frame: false })).toThrow('frame')
+    // scales on their own
+    const y = scaleLinear({ domain: [0, 120], range: [0, 6] })
+    expect([y(60), y.ticks(5).length, tickStep(120, 5)]).toEqual([3, 7, 20])
+    const months = scaleBand({ domain: ['Jan', 'Feb', 'Mar'], range: [0, 9], padding: 0.2 })
+    expect([months('Feb'), +months.bandwidth.toFixed(2)]).toEqual([4.5, 2.4])
+    expect(formatValue(latency.spec.channels.y, 1234.5)).toMatch(/1.?234.5/)
   })
 })
