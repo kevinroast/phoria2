@@ -416,6 +416,8 @@ export class Passes {
   #depthChoices = new Map()
   /** @param {Texture} t */
   #glTexture = (t) => this.resources.texture(t)
+  /** @param {number} winding */
+  #setFront = (winding) => this.gl.frontFace(winding)
 
   /** @param {WebGL2RenderingContext} gl @param {Programs} programs @param {Resources} resources @param {TargetPool} targets */
   constructor(gl, programs, resources, targets) {
@@ -805,10 +807,11 @@ export class Passes {
         if (!mat3.normalFromMat4(normalMatrix, item.worldMatrix)) mat3.identity(normalMatrix)
         program.normalMatrix(normalMatrix)
       }
-      if (normals || filter || culled) {
+      const wound = normals || filter || culled
+      if (wound) {
         // the picture's culling, so a back face never stands in front of what is drawn - or, for a
-        // glass layer, so light is tinted once going through solid glass
-        gl.frontFace(mat4.determinant(item.worldMatrix) < 0 ? gl.CW : gl.CCW)
+        // glass layer, so light is tinted once going through solid glass (the winding, the node's
+        // and each instance's own mirroring, set by drawWound)
         if (item.material.doubleSided) gl.disable(gl.CULL_FACE)
         else {
           gl.enable(gl.CULL_FACE)
@@ -816,7 +819,8 @@ export class Passes {
         }
       }
       setShapeUniforms(program, item, cutout, texture)
-      this.resources.drawTriangles(item.geometry, item.instances)
+      if (wound) this.resources.drawWound(program, item.geometry, item.instances, item.worldMatrix, this.#setFront)
+      else this.resources.drawTriangles(item.geometry, item.instances)
     }
   }
 

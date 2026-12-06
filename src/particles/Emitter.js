@@ -182,7 +182,7 @@ export class Emitter extends Points {
     this.seed = options.seed ?? null
     this.#setBehaviour(options)
     this.#setSpawn(options)
-    this.onUpdate((_, dt) => this.step(dt))
+    this.ownUpdate((_, dt) => this.step(dt))
   }
 
   /**

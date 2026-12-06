@@ -105,7 +105,11 @@ const UP = new Float32Array([0, 1, 0])
 const tmpMat = new Float32Array(16)
 const tmpMat3 = new Float32Array(9)
 
+/** Update handlers a node made for itself, which clone() leaves out (Node.ownUpdate). @type {WeakSet<Function>} */
+const OWN_HANDLERS = new WeakSet()
+
 /** The base of everything in a scene: a transform (position, rotation, scale) and children. */
+
 export class Node {
   /** The description type, used by create() and toJSON(). */
   static type = 'node'
@@ -386,6 +390,16 @@ export class Node {
     fail(this.constructor.name, "call onUpdate rather than assigning it - node.onUpdate((node, dt, t) => {}) adds a handler (a node can have several)")
   }
 
+  /**
+   * @internal An update handler of the node's own making (an emitter's step): clone() leaves it out,
+   * as the copy's constructor makes its own, bound to the copy.
+   * @param {UpdateHandler} fn @returns {() => void}
+   */
+  ownUpdate(fn) {
+    OWN_HANDLERS.add(fn)
+    return this.#addUpdate(fn)
+  }
+
   /** @param {UpdateHandler} fn @returns {() => void} */
   #addUpdate(fn) {
     if (typeof fn !== 'function') fail(this.constructor.name, `onUpdate expects a function (node, dt, t) => {}, got ${describe(fn)}`)
@@ -638,7 +652,7 @@ export class Node {
     copy.userData = structuredClone(this.userData)
     copy.matrixAutoUpdate = this.matrixAutoUpdate
     if (!copy.matrixAutoUpdate) copy.matrix.copy(this.matrix)
-    for (const fn of this.#handlers) copy.onUpdate(fn)
+    for (const fn of this.#handlers) if (!OWN_HANDLERS.has(fn)) copy.onUpdate(fn)
     if (deep) for (const child of this.#children) copy.add(child.clone())
     return copy
   }

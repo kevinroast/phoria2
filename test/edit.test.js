@@ -125,6 +125,38 @@ describe('TransformHandle', () => {
     expect(r(table.position)).toEqual([1, 0.4, -0.5])
   })
 
+  it('moves and turns a target under a turned, scaled parent as the drag goes in the world', () => {
+    const view = viewOf()
+    const shelf = view.scene.add(new Group({ rotation: [0, Math.PI / 2, 0], scale: 2, position: [1, 0, 0] }))
+    const table = shelf.add(new Mesh({ geometry: box({ width: 1, height: 0.4, depth: 1 }), position: [0, 0.2, 0] }))
+    const handle = new TransformHandle({ view, target: table })
+    const part = (name) => /** @type {any} */ (handle.node.children.find((n) => n.name === name))
+    const drag = (name, from, to) => {
+      const node = part(name)
+      const down = (p) => new Ray([p[0], 10, p[2]], [0, -1, 0])
+      const d = /** @type {any} */ ({ phase: 'start', node, ray: down(from), plane: { normal: new Vec3(0, 1, 0), point: new Vec3(...from) }, start: new Vec3(...from), point: new Vec3(...from), delta: new Vec3() })
+      node.onDrag(d)
+      Object.assign(d, { phase: 'move', ray: down(to), point: new Vec3(to[0], from[1], to[2]) })
+      d.delta = d.point.clone().sub(d.start)
+      node.onDrag(d)
+      d.phase = 'end'
+      node.onDrag(d)
+    }
+    table.updateWorld()
+    const before = table.worldPosition.clone()
+    drag('x-tip', [2, 0.4, 0], [3, 0.4, 0])
+    table.updateWorld()
+    // a metre along the world's x, as dragged
+    expect(r(table.worldPosition.clone().sub(before))).toEqual([1, 0, 0])
+    // a quarter turn anticlockwise seen from above: the table's own x axis, in the world, turns from
+    // -z (the shelf's turn) to -x
+    const axis = () => { table.updateWorld(); const m = table.worldMatrix; return r(new Vec3(m[0], m[1], m[2]).normalize()) }
+    expect(axis()).toEqual([0, 0, -1])
+    const c = handle.node.position
+    drag('ring', [c[0] + 1.5, 0.4, c[2]], [c[0], 0.4, c[2] - 1.5])
+    expect(axis()).toEqual([-1, 0, 0])
+  })
+
   it('turns with the ring, in steps', () => {
     const { table, drag } = setup({ snap: { turn: Math.PI / 4 } })
     // a quarter of the way round the ring, anticlockwise seen from above

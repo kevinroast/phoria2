@@ -103,12 +103,10 @@ export class GLContext {
   constructor(canvas, { antialias = true, shared: isShared = false } = {}) {
     this.canvas = canvas
     this.isShared = isShared
-    // a canvas let go of moments ago keeps its context, rather than losing it
+    // a canvas let go of long enough ago that its context was freed (a moment ago, GLContext.of
+    // takes the context up as it is)
     const before = released.get(canvas)
-    if (before) {
-      clearTimeout(before.timer)
-      released.delete(canvas)
-    }
+    if (before) released.delete(canvas)
     // a stencil buffer for section planes' caps
     const gl = canvas.getContext('webgl2', { antialias, alpha: true, premultipliedAlpha: true, stencil: true, powerPreference: 'high-performance' })
     if (!gl) fail('WebGLRenderer', 'WebGL 2 is not available in this browser or on this device')
@@ -157,6 +155,24 @@ export class GLContext {
       this.lost = true
       this.#lose?.restoreContext()
     }
+  }
+
+  /**
+   * A canvas's own context: the one its last renderer let go of moments ago, taken up as it is - its
+   * programs, buffers and modules kept (React's StrictMode mounts, disposes and mounts again in one
+   * go) - or else a new one.
+   * @param {HTMLCanvasElement | OffscreenCanvas} canvas
+   * @param {{ antialias?: boolean }} [options]
+   * @returns {GLContext}
+   */
+  static of(canvas, options) {
+    const before = released.get(canvas)
+    if (before?.context) {
+      clearTimeout(/** @type {ReturnType<typeof setTimeout>} */ (before.timer))
+      released.delete(canvas)
+      return before.context
+    }
+    return new GLContext(canvas, options)
   }
 
   /** The page's shared context, made on first use. @returns {GLContext} */
@@ -300,34 +316,43 @@ export class GLContext {
   /**
    * A renderer is done with this context. Its scene's GPU copies are freed unless another renderer
    * still draws them; the last user frees everything, losing the context on purpose so the
-   * browser reclaims it. A canvas's own context is lost a moment later rather than at once: a new
+   * browser reclaims it. A canvas's own context is freed a moment later rather than at once: a new
    * renderer on the same canvas before then - React's StrictMode mounts, disposes and mounts again
-   * in one go - keeps the live context, as a canvas only ever has the one.
+   * in one go - takes it up as it is (GLContext.of), as a canvas only ever has the one context.
+   * Letting go twice does nothing the second time - by then the canvas may be another renderer's.
    * @param {ContextUser} user
    * @param {Scene} [scene] what the renderer drew
    */
   release(user, scene) {
-    this.users.delete(user)
+    if (!this.users.delete(user)) return
     if (scene) this.resources.release(user, scene)
     if (this.users.size) return
+    if (this === shared) {
+      shared = null
+      this.#free()
+      return
+    }
+    const canvas = this.canvas, lose = this.#lose
+    released.set(canvas, { lose, context: this, timer: setTimeout(() => {
+      released.set(canvas, { lose, context: null, timer: null })
+      this.#free()
+    }) })
+  }
+
+  /** Free everything, losing the context on purpose so the browser reclaims it. */
+  #free() {
     this.programs.dispose()
     this.resources.reset()
     this.targets.dispose()
     for (const module of this.#loaded()) module.reset()
     this.#removeListeners()
-    const lose = this.#lose
-    if (this === shared) {
-      lose?.loseContext()
-      shared = null
-      return
-    }
-    released.set(this.canvas, { lose, timer: setTimeout(() => lose?.loseContext()) })
+    this.#lose?.loseContext()
   }
 }
 
 /**
- * Canvases whose last renderer let go of them, with the timer that will lose the context and the
- * extension that does it (kept, as a lost context gives out no extensions to restore it with).
- * @type {WeakMap<object, { lose: WEBGL_lose_context | null, timer: ReturnType<typeof setTimeout> }>}
+ * Canvases whose last renderer let go of them: the context, until the timer frees it and loses it,
+ * and the extension that does that (kept, as a lost context gives out no extensions to restore it with).
+ * @type {WeakMap<object, { lose: WEBGL_lose_context | null, context: GLContext | null, timer: ReturnType<typeof setTimeout> | null }>}
  */
 const released = new WeakMap()

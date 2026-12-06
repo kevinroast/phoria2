@@ -648,9 +648,11 @@ describe('lifecycle and labels', () => {
     const canvas = /** @type {any} */ (page.canvas())
     const view = new View({ canvas })
     expect(canvas.width).toBe(600)
-    // with no CSS size, the canvas lays out at its new attribute size: twice as big
-    canvas.clientWidth = 600
-    canvas.clientHeight = 300
+    // with no CSS size, the canvas lays out at its attribute size: twice as big, and again for every
+    // buffer it is given
+    const byAttributes = () => !canvas.style.width
+    Object.defineProperty(canvas, 'clientWidth', { get: () => byAttributes() ? canvas.width : parseFloat(canvas.style.width) })
+    Object.defineProperty(canvas, 'clientHeight', { get: () => byAttributes() ? canvas.height : parseFloat(canvas.style.height) })
     view.resize()
     expect(view.width).toBe(300)
     expect(canvas.width).toBe(600)

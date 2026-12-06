@@ -5,6 +5,9 @@ import { Group } from '../scene/Node.js'
 import { Mesh } from '../scene/drawables.js'
 import { Quat } from '../value/Quat.js'
 import { Vec3 } from '../value/Vec3.js'
+import * as mat3 from '../math/mat3.js'
+import * as mat4 from '../math/mat4.js'
+import * as vec3 from '../math/vec3.js'
 import { cylinder, torus } from '../geometry/generators.js'
 import { checkNumber, checkOneOf, checkOptions, describe, fail } from '../validate.js'
 
@@ -65,7 +68,7 @@ export class TransformHandle {
   /** @type {Node | null} */ #target = null
   /** The node whose onDrag the handle took over, and that onDrag, to give back. @type {{ node: Node, onDrag: ((drag: Drag) => void) | null } | null} */ #taken = null
   /** @type {Record<string, Mesh>} */ #parts = {}
-  /** Where the target was as a drag began, and the undo it will record. @type {{ position: Vec3, rotation: number, quaternion: Quat, angle: number, done: ((label?: string) => boolean) | null } | null} */ #from = null
+  /** Where the target was as a drag began, the undo it will record, and its parent's space. @type {{ position: Vec3, rotation: number, quaternion: Quat, angle: number, done: ((label?: string) => boolean) | null, toLocal: Float32Array | null, up: [number, number, number], turnSign: number } | null} */ #from = null
 
   /** @param {TransformHandleOptions} options */
   constructor(options) {
@@ -196,6 +199,7 @@ export class TransformHandle {
         position: target.position.clone(), rotation: yawOf(target.quaternion), quaternion: target.quaternion.clone(),
         angle: Math.atan2(p[2] - center[2], p[0] - center[0]),
         done: this.history ? this.history.transform(target) : null,
+        ...parentSpace(target),
       }
       this.onChange?.(target, 'start')
       return
@@ -220,6 +224,9 @@ export class TransformHandle {
     } else {
       const d = drag.delta
       const move = part === 'x' ? [d[0], 0, 0] : part === 'z' ? [0, 0, d[2]] : part === 'y' ? [0, d[1], 0] : [d[0], 0, d[2]]
+      // the drag is in the world; the position is in the parent's space - turned or scaled, it moves
+      // by the drag taken into that space
+      if (from.toLocal) vec3.transformMat3(move, move, from.toLocal)
       proposal.position.add(move)
       const step = this.snap?.move
       if (step) {
@@ -232,12 +239,35 @@ export class TransformHandle {
     const placed = /** @type {Placement} */ (result ?? proposal)
     target.position.copy(placed.position)
     // the turn about the vertical since the drag began, applied on top of the rotation it began
-    // with - so a yaw past 90 degrees, or a tilt, is kept as it was
-    const turned = new Quat().setFromAxisAngle([0, 1, 0], placed.rotation - from.rotation)
+    // with - so a yaw past 90 degrees, or a tilt, is kept as it was. The world's vertical, as the
+    // parent's space has it (the other way round under a mirroring parent)
+    const turned = new Quat().setFromAxisAngle(from.up, (placed.rotation - from.rotation) * from.turnSign)
     target.quaternion.copy(turned.multiply(from.quaternion))
     this.#follow()
     this.onChange?.(target, 'move')
   }
+}
+
+/**
+ * How a drag in the world reaches a node through its parent: a world move into the parent's space
+ * (null when there is no parent, or one that leaves the world as it is), and the world's vertical
+ * there - the axis of a turn about it - with the turn's sense (-1 under a mirroring parent).
+ * @param {import('../scene/Node.js').Node} target
+ * @returns {{ toLocal: Float32Array | null, up: [number, number, number], turnSign: number }}
+ */
+function parentSpace(target) {
+  const parent = target.parent
+  if (!parent) return { toLocal: null, up: [0, 1, 0], turnSign: 1 }
+  parent.updateWorld()
+  const m = parent.worldMatrix
+  const inverse = mat4.invert(new Float32Array(16), m)
+  if (!inverse) return { toLocal: null, up: [0, 1, 0], turnSign: 1 }
+  const toLocal = mat3.fromMat4(new Float32Array(9), inverse)
+  // the parent's turn, without its scale: each axis's y over its length is the vertical in its space
+  const sx = Math.hypot(m[0], m[1], m[2]), sy = Math.hypot(m[4], m[5], m[6]), sz = Math.hypot(m[8], m[9], m[10])
+  const up = /** @type {[number, number, number]} */ ([m[1] / sx, m[5] / sy, m[9] / sz])
+  const len = Math.hypot(...up) || 1
+  return { toLocal, up: [up[0] / len, up[1] / len, up[2] / len], turnSign: mat4.determinant(m) < 0 ? -1 : 1 }
 }
 
 /**

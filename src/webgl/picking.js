@@ -7,6 +7,7 @@ import { hookFor, passDefines, setHookUniforms } from './hooks.js'
 import { pointsDefines, setPlacementUniforms, setShapeUniforms, shapeDefines } from './shape.js'
 import { makeTarget } from './targets.js'
 import * as mat4 from '../math/mat4.js'
+import * as mat3 from '../math/mat3.js'
 import { drawKind } from '../scene/kinds.js'
 import { frustumPlanes, sphereInFrustum } from '../frame.js'
 
@@ -86,6 +87,8 @@ export class Picker {
   #projection = new Float32Array(16)
   #viewProjection = new Float32Array(16)
   #normal = new Float32Array(9)
+  /** @param {number} winding */
+  #setFront = (winding) => this.gl.frontFace(winding)
   /** A buffer the asynchronous read-back lands in. @type {WebGLBuffer | null} */ #pack = null
   #waiting = false
 
@@ -308,6 +311,7 @@ export class Picker {
       gl.drawArrays(gl.POINTS, 0, geometry.drawnVertices)
       return
     }
+    if (!mat3.normalFromMat4(this.#normal, worldMatrix)) mat3.identity(this.#normal)
     program.normalMatrix(this.#normal)
     // something drawn over everything is picked over everything too
     if (material.depthTest) gl.enable(gl.DEPTH_TEST)
@@ -316,9 +320,9 @@ export class Picker {
     else {
       gl.enable(gl.CULL_FACE)
       gl.cullFace(gl.BACK)
-      gl.frontFace(mat4.determinant(worldMatrix) < 0 ? gl.CW : gl.CCW)
     }
-    this.resources.drawTriangles(geometry, instances)
+    // the picture's winding: the node's and each instance's own mirroring
+    this.resources.drawWound(program, geometry, instances, worldMatrix, this.#setFront)
   }
 
   #ensureTarget() {

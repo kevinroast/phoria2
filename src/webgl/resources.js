@@ -7,6 +7,7 @@ import { isVideo } from '../material/Texture.js'
 import { freeTarget, makeTarget } from './targets.js'
 import { isInstanced } from '../scene/kinds.js'
 import { warnOnce } from '../validate.js'
+import * as mat4 from '../math/mat4.js'
 
 /** @import { Geometry } from '../geometry/Geometry.js' */
 /** @import { Texture, DataImage, CompressedImage, TextureImage } from '../material/Texture.js' */
@@ -126,7 +127,7 @@ const sentEnough = (entry, geometry) => !!geometry.indices || (entry.filledTo ??
 /**
  * An instanced mesh as its buffers read it: its two arrays, how many of them it draws, and a version
  * of all of it, of its transforms and of its colours.
- * @typedef {{ instanceMatrices: Float32Array, instanceColors: Float32Array | null, version: number, matrixVersion: number, colorVersion: number, count: number }} Instances
+ * @typedef {{ instanceMatrices: Float32Array, instanceColors: Float32Array | null, version: number, matrixVersion: number, colorVersion: number, count: number, mirroring: 0 | 1 | 2 }} Instances
  */
 
 /**
@@ -444,6 +445,35 @@ export class Resources {
       instancesSent: instances ? instances.instanceMatrices.length / 16 : 0, matrixBuffer, colorBuffer, attributes, layout, filled, filledTo: geometry.vertexCount }
     cache.set(key, entry)
     return entry
+  }
+
+  /**
+   * drawTriangles(), with front faces as the transforms wind them: a mirroring transform (negative
+   * scale) - the node's, or an instance's own - turns the winding round. A mesh with some instances
+   * mirrored and some not is drawn in two goes, each side with its own winding, the other side's
+   * instances put out of sight by the vertex shader (uMirrorSide).
+   * @param {{ set(name: string, value: any): void }} program the program in use
+   * @param {Geometry} geometry @param {Instances | null} instances @param {Float32Array} worldMatrix
+   * @param {(winding: number) => void} setFront how the caller sets frontFace (GLState or the context)
+   * @param {boolean} [withTangents]
+   * @returns {number} triangles drawn
+   */
+  drawWound(program, geometry, instances, worldMatrix, setFront, withTangents = false) {
+    const gl = this.gl
+    const flip = mat4.determinant(worldMatrix) < 0
+    const mirroring = instances ? instances.mirroring : 0
+    if (mirroring !== 2) {
+      setFront(flip !== (mirroring === 1) ? gl.CW : gl.CCW)
+      return this.drawTriangles(geometry, instances, withTangents)
+    }
+    program.set('uMirrorSide', 1)
+    setFront(flip ? gl.CW : gl.CCW)
+    const triangles = this.drawTriangles(geometry, instances, withTangents)
+    program.set('uMirrorSide', -1)
+    setFront(flip ? gl.CCW : gl.CW)
+    this.drawTriangles(geometry, instances, withTangents)
+    program.set('uMirrorSide', 0)
+    return triangles
   }
 
   /**

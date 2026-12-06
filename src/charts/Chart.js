@@ -9,9 +9,9 @@ import { registerType } from '../registry.js'
 import { describe, fail } from '../validate.js'
 import { chartFrame, curvedGuides, frameAt, frameKey, frameSettled, originFrame } from './axes.js'
 import { legend } from './legend.js'
-import { barMark, boxMark, candleMark, curveMark, lineMark, pointMark, stackKey, surfaceMark, vectorMark } from './marks.js'
+import { barMark, boxMark, candleMark, curveMark, lineMark, pointMark, seriesChannel, stackKey, surfaceMark, vectorMark } from './marks.js'
 import { networkMark } from './network.js'
-import { SCHEMES, distinct, scaleBand, scaleColor, scaleLinear, scaleLog, scaleTime, toDate } from './scales.js'
+import { SCHEMES, distinct, missing, scaleBand, scaleColor, scaleLinear, scaleLog, scaleTime, toDate } from './scales.js'
 import { normalise } from './spec.js'
 import { sampleFunction } from './functions.js'
 import { addStyle } from './style.js'
@@ -195,7 +195,7 @@ export class Chart extends Group {
     const ch = /** @type {ReturnType<typeof normalise>} */ (this.#spec).channels
     if (typeof win === 'number') {
       // the last so many of each series, counted back from the newest
-      const by = ch.color?.field ? ch.color : ch.detail ?? (ch.z?.field ? ch.z : null)
+      const by = seriesChannel(ch)
       if (!by) return rows.length > win ? rows.slice(rows.length - win) : rows
       /** @type {Map<string, number>} */
       const counts = new Map()
@@ -241,10 +241,13 @@ export class Chart extends Group {
       // the rows or their x changed)
       let newest = -Infinity
       if (live.edge?.field === ch.x.field && spec.rows === this.#input.data) newest = live.edge.newest
-      else for (const r of spec.rows) newest = Math.max(newest, stamp(ch.x.get(r)))
+      else for (const r of spec.rows) {
+        const t = stamp(ch.x.get(r))
+        if (t > newest) newest = t
+      }
       opts.x = [newest - win.time, newest]
     }
-    let scales = scalesFor(spec, box, null, opts)
+    let scales = scalesFor(spec, box, null, opts, this.#colorOrder)
     const y = ch.y, fresh = /** @type {any} */ (scales.y)
     const lazy = y?.field && y.type === 'quantitative' && !y.scale.domain && y.scale.type !== 'log' && fresh?.kind === 'linear'
     if (!lazy) {
@@ -355,11 +358,10 @@ export class Chart extends Group {
     // they fade rather than vanish, so the chart keeps its shape as it turns
     const overlap = o.overlap ?? 'dim'
     if (!['dim', 'hide', 'show'].includes(overlap)) fail('chart()', `overlap '${overlap}' - expected 'dim', 'hide' or 'show'`)
-    const visible = this.#visible(spec.rows)
-
     // the axes the marks were laid out with, for a mark that tweens itself (a line that scrolls)
     const was = this.scales
-    this.scales = this.#live.on && !equal ? this.#liveScales(spec, box) : scalesFor(spec, box, equal?.domains)
+    this.scales = this.#live.on && !equal ? this.#liveScales(spec, box) : scalesFor(spec, box, equal?.domains, null, this.#colorOrder)
+    const visible = this.#visible(spec.rows)
     const color = this.scales.color
     const fallback = Color.fromInput(ch.color?.field ? SCHEMES.category[0] : ch.color?.value ?? SCHEMES.category[0], 'chart()').toSRGB()
     const linkColors = spec.link.color?.field ? colorScale(spec.link.color, spec.links.map((l) => spec.link.color.get(l))) : null
@@ -442,11 +444,17 @@ export class Chart extends Group {
 
   /** The rows shown: passing the filter, and not switched off in the legend. @param {any[]} rows */
   #visible(rows) {
-    const ch = /** @type {ReturnType<typeof normalise>} */ (this.#spec).channels
-    // nothing filtered and nothing switched off: the rows as they are (marks only read them)
-    if (!this.#filter && !(ch.color?.field && this.#hidden.size)) return rows
-    return rows.filter((r) => (!this.#filter || this.#filter(r)) && (!ch.color?.field || !this.#hidden.has(String(ch.color.get(r)))))
+    const spec = /** @type {ReturnType<typeof normalise>} */ (this.#spec), ch = spec.channels
+    // a row with a value missing where the mark places it (or a category its axis doesn't have) is
+    // left out: a gap, rather than a point at 0 - or, for some marks, nothing drawn at all
+    const placed = placeable(spec, this.scales)
+    // nothing filtered, switched off or missing: the rows as they are (marks only read them)
+    if (!this.#filter && !(ch.color?.field && this.#hidden.size) && (!placed || rows.every(placed))) return rows
+    return rows.filter((r) => (!placed || placed(r)) && (!this.#filter || this.#filter(r)) && (!ch.color?.field || !this.#hidden.has(String(ch.color.get(r)))))
   }
+
+  /** Categorical colours' values in the order first seen, over the chart's life: a window that drops a series' first rows doesn't swap the colours. @type {Map<unknown, number>} */
+  #colorOrder = new Map()
 
   /** The spec as sampled now: with time on, the chart's clock is t among its params. @param {Record<string, any>} input */
   #timed(input) {
@@ -694,6 +702,7 @@ function defaultBox(spec) {
 function extent(values) {
   let lo = Infinity, hi = -Infinity
   for (const v of values) {
+    if (missing(v)) continue
     const n = +v
     if (!Number.isFinite(n)) continue
     if (n < lo) lo = n
@@ -731,12 +740,13 @@ function span(rows, c, end, more, number) {
 
 /** A value as a number, or NaN - which no comparison takes for a low or a high. @param {any} v */
 const finite = (v) => {
+  if (missing(v)) return NaN
   const n = +v
   return Number.isFinite(n) ? n : NaN
 }
 
 /** A date - a Date, a timestamp or an ISO string - as its timestamp; a number is its own. @param {any} v */
-const stamp = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : (v instanceof Date ? v : toDate(v)).getTime())
+const stamp = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : missing(v) ? NaN : (v instanceof Date ? v : toDate(v)).getTime())
 
 /** Take one more x into a time window's edge. @param {{ newest: number, ordered: boolean }} edge @param {number} t */
 function see(edge, t) {
@@ -754,10 +764,54 @@ function colorOptions(c) {
  * can't tell two nominal years from a numeric range.
  * @param {any} c the channel @param {any[]} values @param {keyof typeof SCHEMES} [scheme] the default scheme
  */
-function colorScale(c, values, scheme) {
+function colorScale(c, values, scheme, order = null) {
   return c.type === 'quantitative'
     ? scaleColor({ kind: 'sequential', domain: c.scale.domain ?? extent(values), ...colorOptions(c), scheme: c.scale.scheme ?? scheme })
-    : scaleColor({ kind: 'categorical', domain: c.scale.domain ?? distinct(values), ...colorOptions(c) })
+    : scaleColor({ kind: 'categorical', domain: c.scale.domain ?? seenOrder(distinct(values), order), ...colorOptions(c) })
+}
+
+/**
+ * Categories in the order they were first seen over a chart's life (numbers and dates stay sorted),
+ * new ones taken in at the end.
+ * @param {any[]} list @param {Map<unknown, number> | null} order
+ */
+function seenOrder(list, order) {
+  if (!order || typeof list[0] === 'number' || list[0] instanceof Date) return list
+  for (const v of list) if (!order.has(v)) order.set(v, order.size)
+  return list.sort((a, b) => /** @type {number} */ (order.get(a)) - /** @type {number} */ (order.get(b)))
+}
+
+/** Channels a mark places its rows by - a row missing one of them can't be drawn. */
+const PLACED = ['x', 'y', 'z', 'x2', 'y2', 'size', 'open', 'high', 'low', 'close', 'min', 'q1', 'median', 'q3', 'max']
+/** Marks that take each row on its own: a surface needs its whole grid, a network its nodes, a curve its samples. */
+const ROW_MARKS = new Set(['bar', 'point', 'line', 'area', 'candle', 'box', 'vector'])
+
+/**
+ * Whether a row can be placed: every channel it is placed by has a value - a number on a number
+ * axis, a category its band axis has. null when the mark doesn't take rows one by one.
+ * @param {ReturnType<typeof normalise>} spec @param {Record<string, any>} scales
+ * @returns {((row: any) => boolean) | null}
+ */
+function placeable(spec, scales) {
+  if (!ROW_MARKS.has(spec.mark)) return null
+  const ch = spec.channels
+  /** @type {[Channel, any][]} */
+  const checks = []
+  for (const name of PLACED) {
+    const c = ch[name]
+    if (!c?.field) continue
+    const scale = scales[name.length === 2 && name[1] === '2' ? name[0] : name]
+    checks.push([c, scale?.kind === 'band' ? scale : null])
+  }
+  if (!checks.length) return null
+  return (row) => {
+    for (const [c, band] of checks) {
+      const v = c.get(row)
+      if (missing(v)) return false
+      if (band ? Number.isNaN(band(v)) : c.type !== 'nominal' && c.type !== 'ordinal' && !Number.isFinite(+v)) return false
+    }
+    return true
+  }
 }
 
 /** The value a row is coloured by: the colour field, or (for surfaces, by default) its height. */
@@ -800,7 +854,7 @@ function equalFrame(spec, box) {
  * @param {ReturnType<typeof normalise>} spec @param {[number, number, number]} box
  * @param {Record<string, [number, number]>} [domains] fixed domains, for equal units - not rounded out
  */
-function scalesFor(spec, box, domains, live = null) {
+function scalesFor(spec, box, domains, live = null, order = null) {
   const [w, h, d] = box
   const ch = spec.channels, rows = spec.rows, out = {}
   const ranges = { x: [-w / 2, w / 2], y: [0, h], z: [d / 2, -d / 2] }
@@ -833,7 +887,7 @@ function scalesFor(spec, box, domains, live = null) {
     const half = (spec.mark === 'candle' || spec.mark === 'box') && name === 'x' && !banded && !c.scale.domain ? halfStep(values()) : 0
     const padded = (/** @type {number[]} */ [a, b]) => /** @type {[number, number]} */ (half ? [a - half, b + half] : [a, b])
     if (banded) {
-      out[name] = scaleBand({ domain: c.scale.domain ?? distinct(values()), padding: 0.2, ...o })
+      out[name] = scaleBand({ domain: c.scale.domain ?? distinct(values().filter((v) => !missing(v))), padding: 0.2, ...o })
     } else if (c.type === 'temporal') {
       const [a, b] = padded(live?.[name] ?? (c.scale.domain ? [0, 1] : span(rows, c, other, more, stamp)))
       out[name] = scaleTime({ domain: /** @type {any} */ (c.scale.domain ?? [a, b]), ...o })
@@ -862,7 +916,7 @@ function scalesFor(spec, box, domains, live = null) {
     // as an axis does, a legend for numbers takes in the values listed as its ticks - and a scale
     // whose domain is given needs no values at all
     const values = c.scale.domain ? [] : [...rows.map((r) => c.get(r)), ...(c.type === 'quantitative' && Array.isArray(ticks) ? ticks : [])]
-    out.color = colorScale(c, values, spec.mark === 'surface' && !color?.field ? 'viridis' : undefined)
+    out.color = colorScale(c, values, spec.mark === 'surface' && !color?.field ? 'viridis' : undefined, order)
   }
   const size = ch.size
   if (size?.field) {

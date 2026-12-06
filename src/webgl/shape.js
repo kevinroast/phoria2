@@ -2,6 +2,7 @@
 // masks - draw it as the picture does: instanced, cut by its clip, with a cut-out's holes, moved by
 // its shader hooks. One place says how, so a new kind of shape reaches every pass at once.
 import { hookFor, passDefines } from './hooks.js'
+import * as mat3 from '../math/mat3.js'
 import { morphStride, uvMatrix } from './resources.js'
 import { featureDefines, glassFilterParts, secondUvDefines } from '../material/features.js'
 
@@ -114,14 +115,23 @@ export function shapeDefines(item, fragmentHook) {
   return { defines, hook, cutout }
 }
 
+/** A normal matrix worked out for a draw, and given straight to the program. */
+const NORMAL_MATRIX = new Float32Array(9)
+
 /**
- * The uniforms those defines read: the clip's plane, and a cut-out's opacity, threshold and map.
- * @param {{ set: (name: string, value: any) => void }} program
+ * The uniforms those defines read: the clip's plane, a cut-out's opacity, threshold and map - and,
+ * for a fragment hook, the normal matrix, so its normal is the picture's (what it discards by it
+ * cut away from shadows, outlines and picking alike).
+ * @param {{ set: (name: string, value: any) => void, normalMatrix?: (m: ArrayLike<number>) => void }} program
  * @param {DrawItem} item @param {boolean} cutout
  * @param {(t: Texture) => WebGLTexture} texture the GL texture for a map
  */
 export function setShapeUniforms(program, item, cutout, texture) {
   if (item.clip) program.set('uClipPlane', item.clip.plane)
+  if (item.material.shader?.fragment && program.normalMatrix) {
+    if (!mat3.normalFromMat4(NORMAL_MATRIX, item.worldMatrix)) mat3.identity(NORMAL_MATRIX)
+    program.normalMatrix(NORMAL_MATRIX)
+  }
   if (!cutout) return
   const material = item.material
   program.set('uOpacity', material.opacity)

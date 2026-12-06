@@ -37,10 +37,11 @@ describe('GPU resources', () => {
     renderer.render(scene, camera())
     expect(live.size).toBeGreaterThan(0)
     renderer.dispose(scene)
-    // the scene's copies and the programs go at once; the context itself a moment later
-    expect([count('vertex array'), count('program'), lost.count]).toEqual([0, 0, 0])
+    // the scene's copies go at once; the programs and the context itself a moment later (a renderer
+    // on the canvas before then takes them up)
+    expect([count('vertex array'), count('program') > 0, lost.count]).toEqual([0, true, 0])
     vi.runAllTimers()
-    expect([lost.count, live.size]).toEqual([1, 0])
+    expect([count('program'), lost.count, live.size]).toEqual([0, 1, 0])
   })
 
   it('bloom draws into buffers of its own once its code has loaded, remade at a new size and freed on dispose', async () => {
@@ -134,6 +135,7 @@ describe('GPU resources', () => {
       vi.runAllTimers()
       expect(lost.restores).toBe(1)
       renderer.dispose(scene)
+      vi.runAllTimers()
       expect(page.pageshow).toBeUndefined()
     } finally {
       vi.unstubAllGlobals()

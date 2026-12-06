@@ -159,6 +159,11 @@ const DATE_FORMATS = {
   Q: { month: 'short', year: 'numeric' }, Y: { year: 'numeric' },
 }
 
+/** A value that isn't there: null, undefined, '' or NaN - a row's gap, left out of domains and marks. @param {unknown} v */
+export function missing(v) {
+  return v === null || v === undefined || v === '' || (typeof v === 'number' && Number.isNaN(v))
+}
+
 /** A Date from a Date, a timestamp or a date string. @param {unknown} v @returns {Date} */
 export function toDate(v) {
   const d = v instanceof Date ? v : new Date(/** @type {any} */ (v))

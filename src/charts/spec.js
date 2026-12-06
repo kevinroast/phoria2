@@ -3,7 +3,7 @@
 // exactly what an agent writes.
 import { Color } from '../value/Color.js'
 import { checkNumber, describe, didYouMean, fail } from '../validate.js'
-import { toDate } from './scales.js'
+import { missing, toDate } from './scales.js'
 import { CURVED_OPTIONS, FUNCTION_OPTIONS, placeData, sampleFunction } from './functions.js'
 
 /** @typedef {'quantitative' | 'nominal' | 'ordinal' | 'temporal'} FieldType */
@@ -260,8 +260,8 @@ function summaryOf(mark, input, encoding) {
   const candle = mark === 'candle'
   const given = (/** @type {string} */ n) => input[n] ?? encoding[n]
   const list = `${stats.slice(0, -1).join(', ')} and ${stats.at(-1)}`
-  const missing = stats.filter((n) => given(n) === undefined || given(n) === null)
-  if (missing.length) fail('chart()', `${a} needs ${list} - fields of numbers, such as ${stats[0]}: '${stats[0]}' - missing ${missing.join(', ')}`)
+  const absent = stats.filter((n) => given(n) === undefined || given(n) === null)
+  if (absent.length) fail('chart()', `${a} needs ${list} - fields of numbers, such as ${stats[0]}: '${stats[0]}' - missing ${absent.join(', ')}`)
   const fieldOf = (/** @type {any} */ c) => (typeof c === 'string' ? c : c?.field)
   for (const n of stats) {
     if (typeof fieldOf(given(n)) !== 'string') fail('chart()', `${n} on ${a} is a field of numbers - a ${what} - such as ${n}: '${n}', got ${describe(given(n))}`)
@@ -405,7 +405,8 @@ function channel(name, spec, rows, fields) {
   if (!['quantitative', 'nominal', 'ordinal', 'temporal'].includes(type)) {
     fail(owner, `${name}: type '${type}' - expected 'quantitative', 'nominal', 'ordinal' or 'temporal'${didYouMean(String(type), ['quantitative', 'nominal', 'ordinal', 'temporal'])}`)
   }
-  const get = field === null ? () => o.value : type === 'temporal' ? (r) => toDate(r[field]) : (r) => r[field]
+  // a missing date is null - left out of the domain and the marks - not 1970
+  const get = field === null ? () => o.value : type === 'temporal' ? (r) => (missing(r[field]) ? null : toDate(r[field])) : (r) => r[field]
   return { field, value: o.value, type, title: o.title ?? field ?? name, format: o.format, scale: o.scale ?? {}, axis: o.axis ?? {}, get,
     priority: o.priority }
 }

@@ -591,6 +591,34 @@ export class InstancedMesh extends Mesh {
     this.instanceColors.set(SCRATCH_COLOR.set(color, 'InstancedMesh'), i * 3)
   }
 
+  /** What mirroring was last found for, and what it was. */
+  #mirroring = { version: -1, count: -1, value: /** @type {0 | 1 | 2} */ (0) }
+
+  /**
+   * @internal Whether the drawn instances' own matrices mirror them (a negative scale), which turns
+   * their faces' winding round: 0 none, 1 all, 2 some - drawn then in two goes, each side with its own
+   * winding (resources.drawWound). Hidden instances (scale 0) are neither.
+   * @returns {0 | 1 | 2}
+   */
+  get mirroring() {
+    const c = this.#mirroring
+    if (c.version !== this.matrixVersion || c.count !== this.count) {
+      const m = this.instanceMatrices
+      let mirrored = 0, kept = 0
+      for (let i = 0, a = 0; i < this.count; i++, a += 16) {
+        // the turning part's determinant: its x axis dotted with y cross z
+        const d = m[a] * (m[a + 5] * m[a + 10] - m[a + 6] * m[a + 9]) + m[a + 1] * (m[a + 6] * m[a + 8] - m[a + 4] * m[a + 10]) +
+          m[a + 2] * (m[a + 4] * m[a + 9] - m[a + 5] * m[a + 8])
+        if (d < 0) mirrored++
+        else if (d > 0) kept++
+      }
+      c.value = !mirrored ? 0 : kept ? 2 : 1
+      c.version = this.matrixVersion
+      c.count = this.count
+    }
+    return c.value
+  }
+
   /** The instances' world box as last found, and what it was found for. @type {{ box: Box3, version: number, count: number, geometry: Geometry, geometryVersion: number, pad: number, world: Float32Array } | null} */
   #bounds = null
 
@@ -659,6 +687,8 @@ export class InstancedMesh extends Mesh {
 
   clone(options) {
     const copy = super.clone(options)
+    // with the same room, which may be more than it draws (a chart's marks keep room to grow)
+    copy.reserve(this.instanceMatrices.length / 16)
     copy.instanceMatrices.set(this.instanceMatrices)
     if (this.instanceColors) copy.instanceColors = this.instanceColors.slice()
     return copy
@@ -666,8 +696,10 @@ export class InstancedMesh extends Mesh {
 
   /** @internal @returns {Record<string, unknown>} */
   jsonOptions() {
-    return { ...super.jsonOptions(), count: this.count, instanceMatrices: Array.from(this.instanceMatrices),
-      ...(this.instanceColors ? { instanceColors: Array.from(this.instanceColors) } : {}) }
+    // the instances drawn, not the room past them
+    const n = this.count
+    return { ...super.jsonOptions(), count: n, instanceMatrices: Array.from(this.instanceMatrices.subarray(0, n * 16)),
+      ...(this.instanceColors ? { instanceColors: Array.from(this.instanceColors.subarray(0, n * 3)) } : {}) }
   }
 }
 

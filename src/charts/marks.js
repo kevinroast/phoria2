@@ -23,6 +23,16 @@ export function stackKey(ch, row, v) {
 }
 
 /**
+ * The channel that splits rows into series - lines, areas, a window's count: the colour field when it
+ * names categories, else detail, else a z field. Colour by a number is a ramp along one series, not a
+ * series a value.
+ * @param {any} ch the spec's channels
+ */
+export function seriesChannel(ch) {
+  return ch.color?.field && ch.color.type !== 'quantitative' ? ch.color : ch.detail ?? (ch.z?.field ? ch.z : null)
+}
+
+/**
  * Room in an instanced mark for n items, twice that when it grows - the same node, so its styling
  * and handlers stay. @param {InstancedMesh} mesh @param {number} n
  */
@@ -473,7 +483,7 @@ export function lineMark(ctx, area) {
     layout(rows) {
       const { x, y, z } = ctx.scales, ch = ctx.spec.channels
       // series by colour, detail or z field; each in x order
-      const by = ch.color?.field ? ch.color : ch.detail ?? (ch.z?.field ? ch.z : null)
+      const by = seriesChannel(ch)
       // each row's x read once - a date channel makes a Date a read - and where it lands
       const n = rows.length
       const xvs = new Array(n), xws = new Float64Array(n)
@@ -583,13 +593,14 @@ export function lineMark(ctx, area) {
       // dense series get smaller dots, so the line still reads - decided by the data, not by a scroll's
       // frames, which carry a point or two more on their way out
       const dense = lengths.some((len) => len > 40)
-      return { rows: out.rows, keys: out.keys, state: out.state, stride: 4, shape: { lengths: out.lengths, colors: order.map((g) => ctx.rgb(rows[g[0]])), series: names, clip: xClip(x), dense } }
+      return { rows: out.rows, keys: out.keys, state: out.state, stride: 4, shape: { lengths: out.lengths, colors: order.map((g) => ctx.rgb(rows[g[0]])), series: names, clip: xClip(x), dense,
+        ramp: !!ch.color?.field && ch.color.type === 'quantitative' } }
     },
     tween(was, target) {
       return scrollTween(was, target, ctx.scales)
     },
     apply(state, target) {
-      const { lengths, colors, clip } = target.shape
+      const { lengths, colors, clip, ramp } = target.shape
       const n = state.length / 4
       // kept geometry, written in place: a segment (two vertices) a point at most, a dot a point, and
       // for an area four vertices and six indices a segment
@@ -606,11 +617,21 @@ export function lineMark(ctx, area) {
       const lo = clip ? clip[0] : -Infinity, hi = clip ? clip[1] : Infinity
       let i = 0
       for (let s = 0; s < lengths.length; s++) {
-        // (the series' colour read once, not a vertex)
-        const len = lengths[s], cr = colors[s][0], cg = colors[s][1], cb = colors[s][2]
+        // (the series' colour read once, not a vertex - unless coloured by a number, a ramp along it:
+        // each point its own colour, and a segment blending from the one before)
+        const len = lengths[s]
+        let cr = colors[s][0], cg = colors[s][1], cb = colors[s][2], qr = cr, qg = cg, qb = cb
         for (let k = 0; k < len; k++, i++) {
           const o = i * 4
           const px = state[o], py = state[o + 1], pz = state[o + 2], base = state[o + 3]
+          if (ramp) {
+            qr = cr; qg = cg; qb = cb
+            if (all[i] !== undefined) {
+              const c = ctx.rgb(all[i])
+              cr = c[0]; cg = c[1]; cb = c[2]
+            }
+            if (k === 0) { qr = cr; qg = cg; qb = cb }
+          }
           if (px >= lo && px <= hi) {
             put(dp, dc, dv, px, py, pz, cr, cg, cb)
             dotRows[dv++] = all[i]
@@ -627,12 +648,12 @@ export function lineMark(ctx, area) {
             ax = x0 + dx * t0; ay = y0 + dy * t0; az = z0 + dz * t0; ab = b0 + db * t0
             bx = x0 + dx * t1; by = y0 + dy * t1; bz = z0 + dz * t1; bb = b0 + db * t1
           }
-          put(lp, lc, lv++, ax, ay, az, cr, cg, cb)
+          put(lp, lc, lv++, ax, ay, az, qr, qg, qb)
           put(lp, lc, lv++, bx, by, bz, cr, cg, cb)
           if (fi) {
             // a quad from the line down to its base
-            put(fp, fc, fv, ax, ay, az, cr, cg, cb)
-            put(fp, fc, fv + 1, ax, ab, az, cr, cg, cb)
+            put(fp, fc, fv, ax, ay, az, qr, qg, qb)
+            put(fp, fc, fv + 1, ax, ab, az, qr, qg, qb)
             put(fp, fc, fv + 2, bx, by, bz, cr, cg, cb)
             put(fp, fc, fv + 3, bx, bb, bz, cr, cg, cb)
             fi[fx] = fv; fi[fx + 1] = fv + 1; fi[fx + 2] = fv + 2; fi[fx + 3] = fv + 1; fi[fx + 4] = fv + 3; fi[fx + 5] = fv + 2

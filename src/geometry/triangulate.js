@@ -64,6 +64,9 @@ function bridge(points, ring, hole, holes) {
     // nearer first, preferring points to the right as the usual bridge does
     const score = d * (P[0] >= M[0] ? 1 : 4)
     if (score >= bestD) return
+    // leaving the point into the shape, not out of it: a point a bridge before this one went to is in
+    // the ring twice, and only one of the two faces the way to this hole
+    if (!inward(points, ring, k, M)) return
     if (edges.some(([a, b]) => crosses(M, P, a, b))) return
     best = k
     bestD = score
@@ -73,11 +76,36 @@ function bridge(points, ring, hole, holes) {
   return [...ring.slice(0, best + 1), ...around, hole[m], ring[best], ...ring.slice(best + 1)]
 }
 
-/** Do segments pq and ab cross, other than at shared ends? @param {Point2} p @param {Point2} q @param {Point2} a @param {Point2} b */
+/**
+ * Does the way from the ring's k-th point towards b start inside the shape - between the edges in
+ * and out of that point, on the inside (the left: the ring runs counter-clockwise)?
+ * @param {Point2[]} points @param {number[]} ring @param {number} k @param {Point2} b
+ */
+function inward(points, ring, k, b) {
+  const n = ring.length
+  const p = points[ring[(k + n - 1) % n]], a = points[ring[k]], q = points[ring[(k + 1) % n]]
+  // a convex corner: inside is the wedge from the way out round to the way in
+  if (cross(p, a, q) > 0) return cross(a, q, b) >= 0 && cross(a, b, p) >= 0
+  // a reflex one: anywhere but the wedge outside it
+  return cross(a, p, b) <= 0 || cross(a, b, q) <= 0
+}
+
+/**
+ * Do segments pq and ab cross or overlap, other than at shared ends? Touching counts: a bridge
+ * through another hole's corner, or along an edge, would pinch the ring there.
+ * @param {Point2} p @param {Point2} q @param {Point2} a @param {Point2} b
+ */
 function crosses(p, q, a, b) {
-  if (same(p, a) || same(p, b) || same(q, a) || same(q, b)) return false
   const d1 = cross(a, b, p), d2 = cross(a, b, q), d3 = cross(p, q, a), d4 = cross(p, q, b)
-  return d1 * d2 < 0 && d3 * d4 < 0
+  if (d1 * d2 < 0 && d3 * d4 < 0) return !(same(p, a) || same(p, b) || same(q, a) || same(q, b))
+  // an end of one lying on the other, between its ends
+  return (d3 === 0 && within(p, q, a)) || (d4 === 0 && within(p, q, b)) || (d1 === 0 && within(a, b, p)) || (d2 === 0 && within(a, b, q))
+}
+
+/** Is c, on the line through a and b, strictly between them? @param {Point2} a @param {Point2} b @param {Point2} c */
+function within(a, b, c) {
+  if (same(c, a) || same(c, b)) return false
+  return Math.min(a[0], b[0]) <= c[0] && c[0] <= Math.max(a[0], b[0]) && Math.min(a[1], b[1]) <= c[1] && c[1] <= Math.max(a[1], b[1])
 }
 
 /** @param {Point2} a @param {Point2} b */

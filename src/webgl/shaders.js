@@ -442,6 +442,11 @@ uniform mat4 uModel;
 uniform mat3 uNormalMatrix;
 uniform mat4 uViewProjection;
 uniform int uHighlightIndex; // -2 none, -1 the whole node, otherwise the instance
+#ifdef INSTANCED
+// 0 every instance; 1 only those not mirrored by their own matrix, -1 only those that are - for a
+// mesh with some of each, drawn in two goes, each with its own winding (resources.drawWound)
+uniform float uMirrorSide;
+#endif
 #ifdef FOG
 uniform mat4 uView;
 out float vFogDepth;
@@ -511,7 +516,8 @@ void main() {
   // the instance's normal matrix as its cofactor: the inverse transpose up to scale, from three
   // cross products, flipped back for mirroring transforms
   mat3 m = mat3(instanceMatrix);
-  mat3 instanceNormal = mat3(cross(m[1], m[2]), cross(m[2], m[0]), cross(m[0], m[1])) * sign(dot(m[0], cross(m[1], m[2])));
+  float instanceSide = sign(dot(m[0], cross(m[1], m[2])));
+  mat3 instanceNormal = mat3(cross(m[1], m[2]), cross(m[2], m[0]), cross(m[0], m[1])) * instanceSide;
   vec3 placedNormal = instanceNormal * n;
   vColor *= instanceColor;
   if (gl_InstanceID == uHighlightIndex) vHighlight = 1.0;
@@ -558,6 +564,10 @@ void main() {
 #endif
 #endif
   gl_Position = uViewProjection * world;
+#ifdef INSTANCED
+  // the other side's go: out of sight
+  if (uMirrorSide != 0.0 && instanceSide != uMirrorSide) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+#endif
 #ifdef FOG
   vFogDepth = -(uView * world).z;
 #endif

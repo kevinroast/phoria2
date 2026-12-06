@@ -883,11 +883,19 @@ export class View {
     // hidden (display: none, a closed tab): keep the size it had, and pick up where it was when shown
     if ((!cw || !ch) && this.#width) return
     // a canvas sized only by its width and height attributes grows with every buffer it is given - at a
-    // pixel ratio of 2, without end. Seen growing to exactly the buffer just set, it is held at its size
+    // pixel ratio of 2, without end. Seen growing to exactly the buffer just set, it may be that - or a
+    // real resize by just the pixel ratio (a 720 x 450 tile going full screen at 2x). Told apart by
+    // giving it the buffer its new size wants: one sized by its attributes grows again, and is held at
+    // the size it had
     if (this.#width && this.#pixelRatio !== 1 && cw === Math.round(this.#width * this.#pixelRatio) && ch === Math.round(this.#height * this.#pixelRatio)) {
-      this.canvas.style.width = `${this.#width}px`
-      this.canvas.style.height = `${this.#height}px`
-      return
+      this.renderer.setSize(cw, ch, this.#pixelRatio * this.#imageFactor)
+      if (this.canvas.clientWidth !== cw || this.canvas.clientHeight !== ch) {
+        this.renderer.setSize(this.#width, this.#height, this.#pixelRatio * this.#imageFactor)
+        this.canvas.style.width = `${this.#width}px`
+        this.canvas.style.height = `${this.#height}px`
+        this.#dirty = true
+        return
+      }
     }
     const w = cw || this.canvas.width || 1
     const h = ch || this.canvas.height || 1

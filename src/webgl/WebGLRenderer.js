@@ -434,7 +434,7 @@ export class WebGLRenderer {
       if (!copy) fail('WebGLRenderer', "a shared renderer's canvas needs a 2D context - give it a canvas that has no WebGL context yet")
       this.#copy = /** @type {CanvasRenderingContext2D} */ (copy)
     } else {
-      this.#gpu = new GLContext(this.canvas, { antialias: options.antialias })
+      this.#gpu = GLContext.of(this.canvas, { antialias: options.antialias })
     }
     this.#gpu.users.add(this)
   }
@@ -1251,6 +1251,9 @@ export class WebGLRenderer {
     gs.depthMask(!transparent && material.depthWrite)
     gs.set(gl.DEPTH_TEST, material.depthTest)
     if (transparent) {
+      // blended, said each time: passes between see-through draws (glass taking the picture behind
+      // it again, its own depth) leave blending off
+      gs.set(gl.BLEND, true)
       // output is premultiplied, so 'normal' is ONE / ONE_MINUS_SRC_ALPHA; 'multiply' scales what is
       // behind by the colour, as much as the opacity says: dst * (colour * opacity + 1 - opacity)
       if (material.blending === 'additive') gs.blendFunc(gl.ONE, gl.ONE)
@@ -1306,9 +1309,6 @@ export class WebGLRenderer {
     // triangles
     if (!mat3.normalFromMat4(this.#normalMatrix, worldMatrix)) mat3.identity(this.#normalMatrix)
     program.normalMatrix(this.#normalMatrix)
-    // a mirroring transform (negative scale) reverses the winding - which also says which side is
-    // the back, for double-sided materials
-    gs.frontFace(mat4.determinant(worldMatrix) < 0 ? gl.CW : gl.CCW)
     if (material.doubleSided && !side) {
       gs.set(gl.CULL_FACE, false)
     } else {
@@ -1320,9 +1320,17 @@ export class WebGLRenderer {
     // of draws - #endDraws)
     gs.set(gl.POLYGON_OFFSET_FILL, true)
     gs.polygonOffset(1, 2)
-    this.info.triangles += this.#gpu.resources.drawTriangles(geometry, instances, material.anisotropy > 0 && !material.unlit)
+    // a mirroring transform (negative scale), the node's or an instance's own, reverses the winding -
+    // which also says which side is the back, for double-sided materials
+    this.info.triangles += this.#gpu.resources.drawWound(program, geometry, instances, worldMatrix, this.#setFront, material.anisotropy > 0 && !material.unlit)
     this.info.drawCalls++
   }
+
+  /** Sets frontFace on the context itself, for passes that set render state directly. @param {number} winding */
+  #rawFront = (winding) => this.gl.frontFace(winding)
+
+  /** Sets frontFace through GLState, for drawWound. @param {number} winding */
+  #setFront = (winding) => this.#glState?.frontFace(winding)
 
   /**
    * Fill a section plane's cut through its solids. Each pixel's faces behind the plane are counted
@@ -1368,8 +1376,8 @@ export class WebGLRenderer {
       setShapeUniforms(program, item, cutout, (t) => this.#gpu.resources.texture(t))
       program.set('uClipPlane', cap.plane)
       if (hook) setHookUniforms(program, item.material, frame.time ?? 0, frame.camera.position, (t) => this.#gpu.resources.texture(t))
-      gl.frontFace(mat4.determinant(item.worldMatrix) < 0 ? gl.CW : gl.CCW)
-      this.#gpu.resources.drawTriangles(item.geometry, item.instances)
+      // front and back faces counted apart, so as the transforms wind them
+      this.#gpu.resources.drawWound(program, item.geometry, item.instances, item.worldMatrix, this.#rawFront)
       this.info.drawCalls++
     })
     gl.colorMask(true, true, true, true)
