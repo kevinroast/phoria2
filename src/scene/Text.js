@@ -27,7 +27,7 @@ import { checkNumber, checkOneOf, describe, fail } from '../validate.js'
  *   facing?: 'plane' | 'camera',
  *   renderOrder?: number,
  * }} TextOptions
- * text: what it says - '\n' starts a new line. size: the font's size (an em), in world units (default 1).
+ * text: what it says - '\n' starts a new line; spaces run together, as in HTML. size: the font's size (an em), in world units (default 1).
  * font: a CSS font family, with a style and weight if wanted - '600 Inter, sans-serif' (default
  * 'sans-serif'); a size in it is left out, size gives that. color: default white. halo: an outline
  * behind the text, so it reads over anything - a colour, or { color, width, blur } as shares of the
@@ -108,7 +108,8 @@ export class Text extends Mesh {
 
   /** @param {TextOptions} options */
   constructor(options) {
-    super(/** @type {any} */ (options))
+    // none at all: to the check below, which says what it needs
+    super(/** @type {any} */ (options ?? {}))
     const o = /** @type {Record<string, any>} */ (options ?? {})
     if (typeof o.text !== 'string' && typeof o.text !== 'number') fail('Text', `'text' is required, a string or a number - got ${describe(o.text)}`)
     this.text = String(o.text)

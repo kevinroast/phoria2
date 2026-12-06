@@ -36,8 +36,9 @@ const GAP = 1
  * @property {(char: string, font: FontFace) => Rasterised} glyph
  * @property {(text: string, font: FontFace) => number} advance the width of a run, at RASTER px - pairs, for kerning
  * @property {(font: FontFace) => { ascent: number, descent: number }} metrics the font's line, at RASTER px
- * @property {(font: FontFace) => true | Promise<void>} [ready] true when the font can be drawn now; else the font
- *   loading (a web font not yet in), settling when it has - or has failed, and the fallback is all there is
+ * @property {(font: FontFace, text: string) => true | Promise<void>} [ready] true when the font can draw these
+ *   characters now; else its faces for them loading (a web font not yet in - or, split by unicode-range as web
+ *   fonts are served, the range they are in), settling when they have - or have failed, and the fallback is all there is
  */
 
 /**
@@ -51,18 +52,36 @@ const GAP = 1
  */
 
 /**
- * A page of glyphs: its texels, the shelves they are packed on, and what changed since it was last
- * sent to the GPU.
+ * A page of glyphs: its texels, the shelves they are packed on, and how often it has changed - each
+ * drawer sends a page again when its version moves on.
  * @typedef {object} AtlasPage
  * @property {Uint8Array} data PAGE x PAGE texels, rows from the top
  * @property {{ y: number, height: number, x: number }[]} shelves
  * @property {number} bottom where the next shelf starts
- * @property {{ x0: number, y0: number, x1: number, y1: number } | null} dirty texels changed since the last upload
  * @property {number} version
  */
 
 /** @param {FontFace} f */
 export const faceKey = (f) => `${f.style} ${f.weight} ${f.family}`
+
+/**
+ * The style and weight words a CSS font starts with - in either order and any case, as CSS takes
+ * them: 'bold' and 'bolder' 700, 'lighter' 100 (as against normal) - and what follows them.
+ * @param {string} font
+ * @returns {{ style: string, weight: string, rest: string }}
+ */
+export function fontWords(font) {
+  let style = 'normal', weight = '400', rest = font.trim()
+  for (let m; (m = rest.match(/^(italic|oblique|normal|bold|bolder|lighter|[1-9]00)\s+/i));) {
+    const w = m[1].toLowerCase()
+    if (w === 'italic' || w === 'oblique') style = w
+    else if (w === 'bold' || w === 'bolder') weight = '700'
+    else if (w === 'lighter') weight = '100'
+    else if (w !== 'normal') weight = w
+    rest = rest.slice(m[0].length)
+  }
+  return { style, weight, rest }
+}
 
 export class GlyphAtlas {
   /** @type {AtlasPage[]} */
@@ -72,8 +91,8 @@ export class GlyphAtlas {
   /** @type {Map<string, Glyph>} */ #glyphs = new Map()
   /** @type {Map<string, number>} */ #kerning = new Map()
   /** @type {Map<string, { ascent: number, descent: number }>} */ #metrics = new Map()
-  /** fonts known to be in @type {Set<string>} */ #ready = new Set()
-  /** fonts loading, and what to call when each is in @type {Map<string, Set<() => void>>} */ #loading = new Map()
+  /** each font's characters known to be drawable in it ('' for the font itself) @type {Map<string, Set<string>>} */ #drawable = new Map()
+  /** loads under way, by font and characters, and what to call when each is in @type {Map<string, Set<() => void>>} */ #loading = new Map()
 
   /** How many glyphs it has made, spaces included. */
   get size() {
@@ -86,26 +105,36 @@ export class GlyphAtlas {
   }
 
   /**
-   * Whether a font can be drawn now. A web font not yet loaded is asked for, and `then` called once
-   * it is in (or has failed): until then its glyphs aren't made, or they would be the fallback
-   * font's for good.
-   * @param {FontFace} font @param {() => void} [then]
+   * Whether a font can draw some text now. A web font not yet loaded is asked for, and `then` called
+   * once it is in (or has failed): until then its glyphs aren't made, or they would be the fallback
+   * font's for good. Asked by the characters, as a web font split by unicode-range - by script, as
+   * they are served - loads each range when text in it is first wanted; each is asked about once.
+   * @param {FontFace} font @param {() => void} [then] @param {string} [text]
    * @returns {boolean}
    */
-  ready(font, then) {
+  ready(font, then, text = '') {
     const key = faceKey(font)
-    if (this.#ready.has(key)) return true
-    const r = this.rasteriser.ready ? this.rasteriser.ready(font) : true
+    let known = this.#drawable.get(key)
+    if (!known) this.#drawable.set(key, known = new Set())
+    // the font itself first - its line and its spaces - then the characters not yet asked about
+    /** @type {string[]} */
+    const need = known.has('') ? [] : ['']
+    for (const c of text) if (c !== '\n' && !known.has(c) && !need.includes(c)) need.push(c)
+    if (!need.length) return true
+    const chars = need.join('')
+    const r = this.rasteriser.ready ? this.rasteriser.ready(font, chars) : true
+    const learn = () => { for (const c of need) /** @type {Set<string>} */ (known).add(c) }
     if (r === true) {
-      this.#ready.add(key)
+      learn()
       return true
     }
-    let waiting = this.#loading.get(key)
+    const loadKey = `${key}\u0000${chars}`
+    let waiting = this.#loading.get(loadKey)
     if (!waiting) {
-      this.#loading.set(key, waiting = new Set())
+      this.#loading.set(loadKey, waiting = new Set())
       const done = () => {
-        this.#ready.add(key)
-        this.#loading.delete(key)
+        learn()
+        this.#loading.delete(loadKey)
         for (const fn of /** @type {Set<() => void>} */ (waiting)) fn()
       }
       r.then(done, done)
@@ -130,9 +159,6 @@ export class GlyphAtlas {
       const [page, x, y] = this.#place(r.width, r.height)
       const p = this.pages[page]
       for (let row = 0; row < r.height; row++) p.data.set(field.subarray(row * r.width, (row + 1) * r.width), (y + row) * PAGE + x)
-      p.dirty = p.dirty
-        ? { x0: Math.min(p.dirty.x0, x), y0: Math.min(p.dirty.y0, y), x1: Math.max(p.dirty.x1, x + r.width), y1: Math.max(p.dirty.y1, y + r.height) }
-        : { x0: x, y0: y, x1: x + r.width, y1: y + r.height }
       p.version++
       this.version++
       g = { page, x, y, width: r.width, height: r.height, left: r.left, top: r.top, advance: r.advance }
@@ -189,7 +215,7 @@ export class GlyphAtlas {
         return [i, 0, shelf.y]
       }
     }
-    this.pages.push({ data: new Uint8Array(PAGE * PAGE), shelves: [], bottom: 0, dirty: null, version: 0 })
+    this.pages.push({ data: new Uint8Array(PAGE * PAGE), shelves: [], bottom: 0, version: 0 })
     return this.#place(width, height)
   }
 }
@@ -215,21 +241,24 @@ export function canvasRasteriser() {
     const font = `${f.style} ${f.weight} ${RASTER * scale}px ${f.family}`
     if (current !== font) ctx.font = current = font
   }
-  /** fonts loading, by their CSS font @type {Map<string, Promise<void>>} */
+  /** fonts loading, by their CSS font and the characters asked for @type {Map<string, Promise<void>>} */
   const loading = new Map()
   return {
-    ready(f) {
+    ready(f, text) {
       const fonts = typeof document !== 'undefined' ? document.fonts : null
       if (!fonts || typeof fonts.check !== 'function') return true
       const font = `${f.style} ${f.weight} ${RASTER}px ${f.family}`
+      // the faces these characters are in (a space: the font's first)
+      const sample = text || ' '
       try {
         // true for a font the page has (or system fonts, which it has no @font-face for)
-        if (fonts.check(font)) return true
+        if (fonts.check(font, sample)) return true
       } catch {
         return true
       }
-      let p = loading.get(font)
-      if (!p) loading.set(font, p = fonts.load(font).then(() => {}, () => {}))
+      const key = `${font}\u0000${sample}`
+      let p = loading.get(key)
+      if (!p) loading.set(key, p = fonts.load(font, sample).then(() => {}, () => {}))
       return p
     },
     glyph(char, font) {

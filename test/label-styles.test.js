@@ -52,6 +52,20 @@ describe('label styles', () => {
     view.dispose()
   })
 
+  it('are placed across the canvas inside its border, not its bounding box', () => {
+    const canvas = /** @type {any} */ (page.canvas())
+    // a 20px border: the bounding box 40px larger than the canvas inside it
+    canvas.getBoundingClientRect = () => ({ left: 0, top: 0, right: 340, bottom: 190, width: 340, height: 190 })
+    const view = new View({ canvas, renderMode: 'manual', camera: { position: [0, 0, 10], target: [0, 0, 0] } })
+    view.scene.add(new Label({ text: 'middle', position: [0, 0, 0] }))
+    view.render()
+    const root = /** @type {any} */ (view.canvas).siblings.find((/** @type {any} */ el) => el.className === 'phoria-labels')
+    const el = root.children.find((/** @type {any} */ e) => String(e.className).includes('phoria-label'))
+    // in the middle of 300 x 150: its 60 x 16 box at 120, 67
+    expect(el.style.transform).toMatch(/^translate\(120px, 67px\)/)
+    view.dispose()
+  })
+
   it('hide a label another covers, and show it again, each written once', () => {
     const view = new View({ canvas: page.canvas(), renderMode: 'manual', camera: { position: [0, 0, 10], target: [0, 0, 0] } })
     // two labels in one place: the one that matters less gives way

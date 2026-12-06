@@ -1,6 +1,6 @@
 // Laying out text drawn on the GPU: a string, a font and a size to glyphs placed in a block - lines
 // broken at '\n' and wrapped at spaces to a width, each line aligned, the font's own kerning between
-// letters. Pure arithmetic over the atlas's measurements, in whatever units the size is in (CSS
+// letters. Spaces run together and none count at either end of a line, as HTML shows them. Pure arithmetic over the atlas's measurements, in whatever units the size is in (CSS
 // pixels for a label, world units for a Text). Text needing shaping - Arabic, the Indic scripts -
 // isn't laid out properly here: one glyph a code point, left to right.
 import { RASTER } from './atlas.js'
@@ -43,6 +43,8 @@ export function layoutText(atlas, text, { font, size, lineHeight = 1.2, maxWidth
   for (const paragraph of text.split('\n')) {
     let line = { chars: /** @type {string[]} */ ([]), width: 0 }
     for (const word of paragraph.split(' ')) {
+      // spaces run together: a run of them, or one at either end, makes no empty word
+      if (!word) continue
       const chars = Array.from(word)
       const width = runWidth(atlas, chars, font)
       // a word that doesn't fit goes on a new line - unless it is the line's first: a word wider than

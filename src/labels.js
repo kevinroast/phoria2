@@ -193,7 +193,9 @@ export class LabelLayer {
     if (!labels.length && !gpu.length && !this.#elements.size && !overlays.length && !this.#overlays.size && !this.#root) return stats
     const root = this.#ensureRoot()
     this.#mount(root, overlays)
-    const rect = this.canvas.getBoundingClientRect()
+    // the canvas's box inside its border - what the label root covers (#place) and GPU labels are drawn
+    // across; a border or a transform makes its bounding box larger
+    const rect = { width: this.canvas.clientWidth, height: this.canvas.clientHeight }
     this.#place(root)
 
     // 1. elements and text (writes only)

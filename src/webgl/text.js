@@ -310,7 +310,8 @@ export class TextDrawer {
         c.capacity = Math.max(floats, Math.ceil(c.capacity * 1.5))
         gl.bufferData(gl.ARRAY_BUFFER, c.capacity * 4, gl.DYNAMIC_DRAW)
       }
-      gl.bufferSubData(gl.ARRAY_BUFFER, 0, batch.glyphs, 0, floats)
+      // none (labels with only a leader left): a length of 0 would send the whole array
+      if (floats) gl.bufferSubData(gl.ARRAY_BUFFER, 0, batch.glyphs, 0, floats)
       c.version = batch.version
     }
     // the lines, every frame - few, and they move with their labels

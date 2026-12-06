@@ -3,7 +3,7 @@
 // sharp letters and a halo. The atlas reaches the material as an ordinary texture, four atlas pages
 // to it, a page a channel - a glyph's UVs say which, past 1 (u + 2 x channel). Loaded the first time
 // a frame has a Text; installs itself as the textEngine.
-import { PAGE, RASTER, SPREAD, pageAtlas } from './atlas.js'
+import { PAGE, RASTER, SPREAD, fontWords, pageAtlas } from './atlas.js'
 import { layoutText } from './layout.js'
 import { Geometry } from '../geometry/Geometry.js'
 import { Texture } from '../material/Texture.js'
@@ -74,9 +74,9 @@ function pagesTexture(atlas, group) {
  * @returns {FontFace}
  */
 export function faceOf(font) {
-  const m = font.match(/^\s*(?:(italic|oblique|normal)\s+)?(?:(normal|bold|bolder|lighter|\d{3})\s+)?(?:[\d.]+[a-z%]*(?:\s*\/\s*[\d.]+[a-z%]*)?\s+)?(.+?)\s*$/i)
-  if (!m) return { style: 'normal', weight: '400', family: font }
-  return { style: m[1] ?? 'normal', weight: m[2] === 'bold' ? '700' : m[2] && /\d/.test(m[2]) ? m[2] : '400', family: m[3] }
+  const { style, weight, rest } = fontWords(font)
+  const family = rest.replace(/^[\d.]+[a-z%]*(\s*\/\s*[\d.]+[a-z%]*)?\s+/i, '')
+  return { style, weight, family: family || font }
 }
 
 /**
@@ -89,7 +89,7 @@ export function faceOf(font) {
 export function build(text, atlas = pageAtlas(), fontLoaded) {
   if (!atlas) return true
   const font = faceOf(text.font)
-  if (!atlas.ready(font, fontLoaded)) return false
+  if (!atlas.ready(font, fontLoaded, text.text)) return false
   const block = layoutText(atlas, text.text, { font, size: text.size, lineHeight: text.lineHeight, maxWidth: text.maxWidth ?? Infinity, align: text.align })
   // the block on the node's point: by its left end, middle or right end, and upright its middle
   const dx = text.align === 'left' ? 0 : text.align === 'right' ? -block.width : -block.width / 2

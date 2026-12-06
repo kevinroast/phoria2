@@ -1,7 +1,7 @@
 // GPU labels (src/text/labels.js): which of a frame's labels take part in the layout, where each
 // goes, and what the GPU is given to draw them - from a stand-in atlas, so no canvas is needed. And
 // HTML and GPU labels laid out together, giving way to each other.
-import { afterAll, describe, expect, it } from 'vitest'
+import { afterAll, describe, expect, it, vi } from 'vitest'
 import { GpuLabels, fontOf, haloEdges, haloOf, lookOf } from '../src/text/labels.js'
 import { GlyphAtlas, RASTER, SPREAD } from '../src/text/atlas.js'
 import { GLYPH_FLOATS, LINE_FLOATS } from '../src/webgl/text.js'
@@ -167,6 +167,16 @@ describe('GPU label looks', () => {
     expect(haloOf('rgba(0, 0, 0, 0.5) 1px 2px 3px')).toEqual({ color: [0, 0, 0, 0.5], blur: 3 })
     expect(haloOf('rgb(10, 20, 30) 0px 0px 4px, rgb(0, 0, 0) 0px 0px 8px')?.blur).toBe(4)
     expect(haloOf('none')).toBeNull()
+    // a colour in a newer notation, as browsers keep oklch() computed: painted to read it, and its
+    // numbers not taken for the shadow's lengths
+    const pixel = { fillStyle: '', clearRect() {}, fillRect() {}, getImageData: () => ({ data: [51, 102, 153, 255] }) }
+    vi.stubGlobal('OffscreenCanvas', class { getContext() { return pixel } })
+    try {
+      expect(haloOf('oklch(0.5 0.1 200) 1px 2px 3px')).toEqual({ color: [0.2, 0.4, 0.6, 1], blur: 3 })
+      expect(lookOf(cs({ color: 'oklch(0.5 0.1 200)' })).color).toEqual([0.2, 0.4, 0.6, 1])
+    } finally {
+      vi.unstubAllGlobals()
+    }
     const small = lookOf(cs({ fontSize: '12px', fontWeight: '400', textShadow: 'rgb(0, 0, 0) 0px 0px 3px' }))
     const large = lookOf(cs({ fontSize: '32px', fontWeight: '400', textShadow: 'rgb(0, 0, 0) 0px 0px 3px' }))
     expect(small.halo[3]).toBeLessThan(large.halo[3])
@@ -198,6 +208,9 @@ describe('font, color and halo options', () => {
     expect(new Label({ text: 'a', position: [0, 0, 0], halo: false }).halo).toBe(false)
     expect(() => new Label({ text: 'a', position: [0, 0, 0], halo: /** @type {any} */ ({ size: 2 }) })).toThrow(/halo/)
     expect(() => new Label({ text: 'a', position: [0, 0, 0], font: 'Inter' })).toThrow(/font/)
+    // a size without a unit is no CSS font: the browser would ignore it
+    expect(() => new Label({ text: 'a', position: [0, 0, 0], font: '14 sans-serif' })).toThrow(/font/)
+    expect(new Label({ text: 'a', position: [0, 0, 0], font: 'italic 600 1.2em/1.4 Georgia, serif' }).font).toBe('italic 600 1.2em/1.4 Georgia, serif')
     const json = l.toJSON()
     expect(json).toMatchObject({ font: '600 14px Inter, sans-serif', color: '#ffcc00', halo: { color: '#123456', width: 1, blur: 1 } })
     expect(/** @type {any} */ (l.clone())).toMatchObject({ font: l.font, color: l.color, halo: l.halo })
@@ -206,6 +219,7 @@ describe('font, color and halo options', () => {
   it('read a font without a page: style, weight, size, line height and family', () => {
     expect(fontOf('italic 600 14px/20px Inter, sans-serif')).toEqual({ font: { style: 'italic', weight: '600', family: 'Inter, sans-serif' }, size: 14, lineHeight: 20 / 14 })
     expect(fontOf('bold 10px serif')).toMatchObject({ font: { weight: '700', family: 'serif' }, lineHeight: 0 })
+    expect(fontOf('Bold 10PX serif')).toMatchObject({ font: { style: 'normal', weight: '700', family: 'serif' }, size: 10 })
     expect(fontOf('large serif')).toEqual({})
   })
 

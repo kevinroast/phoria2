@@ -142,8 +142,9 @@ function placement(owner, o) {
 
 /** @param {string} owner @param {unknown} v @returns {string} */
 function labelFont(owner, v) {
-  // a size, then a family: '14px sans-serif', 'italic 600 1.2em/1.4 Georgia, serif'
-  if (typeof v !== 'string' || !/\d(\.\d+)?(px|pt|em|rem|%)?(\/\S+)?\s+\S/.test(v)) {
+  // a size with its unit, then a family: '14px sans-serif', 'italic 600 1.2em/1.4 Georgia, serif' - a
+  // size without one ('14 sans-serif') is no CSS font, and the browser would ignore it
+  if (typeof v !== 'string' || !/(^|\s)(\d+(\.\d+)?|\.\d+)(px|pt|pc|em|rem|ex|ch|%|vw|vh|vmin|vmax|cm|mm|in|q)(\/\S+)?\s+\S/i.test(v)) {
     fail(owner, `'font' is a CSS font, a size then a family - '14px sans-serif', '600 13px Inter, sans-serif' - got ${describe(v)}`)
   }
   return v.trim()

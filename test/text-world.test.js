@@ -101,6 +101,11 @@ describe('Text laid out', () => {
     expect(faceOf('sans-serif')).toEqual({ style: 'normal', weight: '400', family: 'sans-serif' })
     expect(faceOf('italic 600 Inter, sans-serif')).toEqual({ style: 'italic', weight: '600', family: 'Inter, sans-serif' })
     expect(faceOf('bold 20px/1.2 Georgia, serif')).toEqual({ style: 'normal', weight: '700', family: 'Georgia, serif' })
+    // keywords in any case
+    expect(faceOf('Bold Italic Georgia, serif')).toEqual({ style: 'italic', weight: '700', family: 'Georgia, serif' })
+    expect(faceOf('LIGHTER Inter')).toMatchObject({ weight: '100' })
+    // no options at all: told what it needs
+    expect(() => new Text(/** @type {any} */ (undefined))).toThrow(/'text' is required/)
   })
 })
 
@@ -184,6 +189,33 @@ describe('a web font still loading', () => {
     expect(text.geometry.vertexCount).toBe(20)
     // a font that isn't a web font is ready at once
     expect(atlas.ready({ style: 'normal', weight: '400', family: 'serif' })).toBe(true)
+  })
+
+  it('waits for the faces of characters not drawn yet - a font split by unicode-range', async () => {
+    // 'Web' draws ASCII at once; past it, a range that loads when first asked for
+    let resolve = () => {}
+    const loaded = new Promise((r) => { resolve = () => r(undefined) })
+    let done = false
+    loaded.then(() => { done = true })
+    /** @type {string[]} */
+    const asked = []
+    const atlas = new GlyphAtlas({ ...boxes(), ready: (/** @type {any} */ _f, /** @type {string} */ text) => {
+      asked.push(text)
+      return /^[\x20-\x7e]*$/.test(text) || done ? true : loaded
+    } })
+    const web = { style: 'normal', weight: '400', family: 'Web' }
+    let woken = 0
+    expect(atlas.ready(web, () => woken++, 'Hall')).toBe(true)
+    expect(atlas.ready(web, () => woken++, 'Hall')).toBe(true)
+    // a Polish name: its letters past ASCII wait for their range
+    expect(atlas.ready(web, () => woken++, 'Łódź')).toBe(false)
+    expect(build(new Text({ text: 'Łódź', font: 'Web' }), atlas)).toBe(false)
+    resolve()
+    await loaded
+    expect(woken).toBe(1)
+    expect(atlas.ready(web, () => woken++, 'Łódź')).toBe(true)
+    // each character asked about once: the font and 'Hal', then 'Łódź'
+    expect(asked).toEqual(['Hal', 'Łódź', 'Łódź'])
   })
 
   it('leaves a GPU label out until it is in, then the view is told', async () => {

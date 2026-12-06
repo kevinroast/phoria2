@@ -125,7 +125,8 @@ describe('the glyph atlas', () => {
     // the glyph's field is in the page: high in its middle
     const g = glyphs[0]
     expect(atlas.pages[0].data[(g.y + (g.height >> 1)) * PAGE + g.x + (g.width >> 1)]).toBeGreaterThan(200)
-    expect(atlas.pages[0].dirty).toEqual({ x0: 0, y0: 0, x1: PAGE - (PAGE % (20 + 2 * SPREAD + 1)) - 1, y1: expect.any(Number) })
+    // each page's version counts the glyphs put on it, for the drawers to send it again
+    expect(atlas.pages.map((p) => p.version)).toEqual(atlas.pages.map((_, i) => glyphs.filter((x) => x.page === i).length))
     expect(atlas.version).toBe(per + 10)
   })
 
@@ -173,6 +174,16 @@ describe('laying out text', () => {
     expect(centred.glyphs[2].x).toBe(12 - SPREAD)
     const right = layoutText(atlas(), 'AA\nA', { ...style, align: 'right' })
     expect(right.glyphs[2].x).toBe(24 - SPREAD)
+  })
+
+  it('runs spaces together, and counts none at either end of a line', () => {
+    const plain = layoutText(atlas(), 'AA A', style)
+    expect(layoutText(atlas(), 'AA   A', style).width).toBe(plain.width)
+    expect(layoutText(atlas(), ' AA A ', style).width).toBe(plain.width)
+    // so a trailing space doesn't move a centred line
+    const centre = { ...style, align: /** @type {const} */ ('center') }
+    const at = (/** @type {string} */ t) => layoutText(atlas(), t, centre).glyphs.map((g) => g.x)
+    expect(at('AA \nA ')).toEqual(at('AA\nA'))
   })
 
   it('takes characters outside the basic plane whole', () => {

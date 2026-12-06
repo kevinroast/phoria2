@@ -4,7 +4,7 @@
 // style changes; a frame only moves labels and fades them. Their look comes from CSS, as HTML
 // labels' does: a hidden element with the label's classes is asked for its font, colour and
 // text-shadow (the halo), once a class. Loaded the first time a view has a GPU label.
-import { RASTER, SPREAD, pageAtlas } from './atlas.js'
+import { RASTER, SPREAD, fontWords, pageAtlas } from './atlas.js'
 import { layoutText } from './layout.js'
 import { arrange, leaderEnd } from '../labelLayout.js'
 import { zoomedOut } from '../frame.js'
@@ -218,7 +218,7 @@ export class GpuLabels {
     if (e && e.text === label.text && e.lookKey === lookKey) return e
     const look = this.#look(label.style, lookKey)
     const atlas = /** @type {GlyphAtlas} */ (this.atlas)
-    if (!atlas.ready(look.font, this.#fontLoaded)) return null
+    if (!atlas.ready(look.font, this.#fontLoaded, label.text)) return null
     // line-height: normal is the font's own ascent and descent, as the browser takes it
     const m = look.lineHeight ? null : atlas.metrics(look.font)
     const block = layoutText(atlas, label.text, { font: look.font, size: look.size, lineHeight: look.lineHeight || (m ? (m.ascent + m.descent) / RASTER : 1.2) })
@@ -285,6 +285,8 @@ export class GpuLabels {
       }
       if (this.#probe.parentElement !== parent) parent.append(this.#probe)
       this.#probe.className = `phoria-label${className ? ` ${className}` : ''}`
+      // cleared first: a font the browser won't take leaves the one before, not the class's
+      this.#probe.style.font = ''
       this.#probe.style.font = font
       this.#probe.style.color = color ?? ''
       look = lookOf(getComputedStyle(this.#probe))
@@ -310,14 +312,14 @@ function keyOf(s) {
  * @returns {Partial<LabelLook>}
  */
 export function fontOf(font) {
-  const m = font.match(/^\s*(?:(italic|oblique|normal)\s+)?(?:(normal|bold|bolder|lighter|\d{3})\s+)?([\d.]+)px(?:\s*\/\s*([\d.]+)(px)?)?\s+(.+?)\s*$/)
+  const { style, weight, rest } = fontWords(font)
+  const m = rest.match(/^([\d.]+)px(?:\s*\/\s*([\d.]+)(px)?)?\s+(.+?)\s*$/i)
   if (!m) return {}
-  const size = +m[3]
-  const weight = m[2] === 'bold' ? '700' : m[2] && /\d/.test(m[2]) ? m[2] : '400'
+  const size = +m[1]
   return {
-    font: { style: m[1] ?? 'normal', weight, family: m[6] },
+    font: { style, weight, family: m[4] },
     size,
-    lineHeight: m[4] ? (m[5] ? +m[4] / size : +m[4]) : 0,
+    lineHeight: m[2] ? (m[3] ? +m[2] / size : +m[2]) : 0,
   }
 }
 
@@ -388,7 +390,8 @@ export function haloEdges(look) {
 export function haloOf(shadow) {
   if (!shadow || shadow === 'none') return null
   const first = splitTop(shadow)[0]
-  const color = first.match(/rgba?\([^)]*\)|#[0-9a-f]{3,8}\b/i)
+  // its colour in any notation - rgb(), oklch(), color(display-p3 ...), a hex - its lengths the rest
+  const color = first.match(/[a-z-]+\((?:[^()]|\([^()]*\))*\)|#[0-9a-f]{3,8}\b/i)
   const lengths = (color ? first.replace(color[0], '') : first).trim().split(/\s+/).map(parseFloat).filter(Number.isFinite)
   const blur = lengths[2] ?? 0
   const rgba = color ? parseColor(color[0]) : /** @type {[number, number, number, number]} */ ([0, 0, 0, 1])
@@ -412,11 +415,18 @@ function splitTop(s) {
 }
 
 /**
- * A computed colour - rgb(), rgba() or a hex - as sRGB 0-1 with alpha; null for one it can't read.
+ * A computed colour - rgb(), rgba() or a hex - as sRGB 0-1 with alpha; another notation (oklch(),
+ * color(display-p3 ...), as a browser keeps them computed) by painting it; null for one it can't read.
  * @param {string} c
  * @returns {[number, number, number, number] | null}
  */
 export function parseColor(c) {
+  const plain = plainColor(c)
+  return plain || !/^[a-z-]+\(/i.test(c.trim()) ? plain : paintedColor(c.trim())
+}
+
+/** rgb(), rgba() or a hex. @param {string} c @returns {[number, number, number, number] | null} */
+function plainColor(c) {
   const m = c.match(/rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)(?:[\s,/]+([\d.]+%?))?\s*\)/)
   if (m) {
     const a = m[4] === undefined ? 1 : m[4].endsWith('%') ? parseFloat(m[4]) / 100 : parseFloat(m[4])
@@ -430,4 +440,33 @@ export function parseColor(c) {
     return [n(0), n(2), n(4), x.length === 8 ? n(6) : 1]
   }
   return null
+}
+
+/** A pixel to paint colours on, made when first needed; null without a canvas. @type {OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D | null | undefined} */
+let paint
+
+/**
+ * A colour in a notation not read above, as sRGB: painted on a pixel and read back (out of gamut,
+ * clamped, as the browser draws it). Null where nothing can paint, or the canvas doesn't take it.
+ * @param {string} c
+ * @returns {[number, number, number, number] | null}
+ */
+function paintedColor(c) {
+  if (paint === undefined) {
+    const canvas = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(1, 1) : typeof document !== 'undefined' ? document.createElement('canvas') : null
+    const ctx = /** @type {any} */ (canvas?.getContext('2d', { willReadFrequently: true }) ?? null)
+    paint = ctx && typeof ctx.getImageData === 'function' ? ctx : null
+  }
+  if (!paint) return null
+  // one it doesn't take leaves the fill as it was: two fills, and only the colour's own gets past both
+  paint.fillStyle = '#010203'
+  paint.fillStyle = c
+  const a = paint.fillStyle
+  paint.fillStyle = '#040506'
+  paint.fillStyle = c
+  if (paint.fillStyle !== a) return null
+  paint.clearRect(0, 0, 1, 1)
+  paint.fillRect(0, 0, 1, 1)
+  const [r, g, b, alpha] = paint.getImageData(0, 0, 1, 1).data
+  return [r / 255, g / 255, b / 255, alpha / 255]
 }
