@@ -277,6 +277,9 @@ export class Picker {
     program.set('uHighlightIndex', -2)
     if (shape) setShapeUniforms(program, item, shape.cutout, (t) => this.resources.texture(t))
     if (hook) setHookUniforms(program, material, frame.time ?? 0, frame.camera.position, (t) => this.resources.texture(t))
+    // something drawn over everything - a mesh, a line, points - is picked over everything too
+    if (material.depthTest) gl.enable(gl.DEPTH_TEST)
+    else gl.disable(gl.DEPTH_TEST)
 
     if (kind === 'lines') {
       gl.disable(gl.CULL_FACE)
@@ -313,9 +316,6 @@ export class Picker {
     }
     if (!mat3.normalFromMat4(this.#normal, worldMatrix)) mat3.identity(this.#normal)
     program.normalMatrix(this.#normal)
-    // something drawn over everything is picked over everything too
-    if (material.depthTest) gl.enable(gl.DEPTH_TEST)
-    else gl.disable(gl.DEPTH_TEST)
     if (material.doubleSided || item.clip?.cap) gl.disable(gl.CULL_FACE)
     else {
       gl.enable(gl.CULL_FACE)

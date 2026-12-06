@@ -71,7 +71,8 @@ export function grow(mesh, n) {
 /**
  * @typedef {object} Mark
  * @property {Node[]} nodes
- * @property {(rows: any[]) => Target} layout
+ * @property {(rows: any[], all?: any[]) => Target} layout the rows to draw - and every row, filtered or
+ *   not, for a mark that lays out the whole (a surface's grid, with holes where rows are left out)
  * @property {(state: Float32Array, target: Target) => void} apply
  * @property {(item: Float32Array) => void} [enter] make one item's state absent (zero height, zero size)
  * @property {(dt: number) => void} [tick] per-frame work, such as flowing packets
@@ -927,9 +928,10 @@ export function surfaceMark(ctx) {
    * and - for a function's surface, which brings its normals in data units - the normal in world
    * space (each axis's units per data unit), so shading follows the function: three more numbers a point.
    * @param {any[]} rows @param {number} nx @param {number} nz @param {Float32Array | null} [normals] three a row
+   * @param {Set<any> | null} [shown] the rows drawn, when some are filtered out: the others are holes
    * @returns {Target}
    */
-  const gridTarget = (rows, nx, nz, normals = null) => {
+  const gridTarget = (rows, nx, nz, normals = null, shown = null) => {
     const { x, y, z } = ctx.scales, ch = ctx.spec.channels
     const lit = !!normals && normals.length === rows.length * 3, stride = lit ? 9 : 6
     const kx = x(1) - x(0), ky = y(1) - y(0), kz = z(1) - z(0)
@@ -946,17 +948,19 @@ export function surfaceMark(ctx) {
       const nx0 = n[m] * ky * kz, ny0 = n[m + 1] * kx * kz, nz0 = n[m + 2] * kx * ky, l = Math.hypot(nx0, ny0, nz0) || 1
       state[o + 6] = nx0 / l; state[o + 7] = ny0 / l; state[o + 8] = nz0 / l
     }
-    return { rows, keys: null, state, stride, shape: { nx, nz } }
+    const holes = shown ? Uint8Array.from(rows, (r) => (shown.has(r) ? 0 : 1)) : null
+    return { rows, keys: null, state, stride, shape: { nx, nz, holes } }
   }
   return {
     nodes: lines ? [mesh, lines] : [mesh],
-    layout(rows) {
+    layout(shownRows, rows = shownRows) {
       const ch = ctx.spec.channels
+      // the grid is laid out from every row; those filtered or toggled out are holes in it
+      const shown = shownRows.length < rows.length ? new Set(shownRows) : null
       // a function's rows - heights or a parametric surface - come in grid order already, z across
       // and x along (for a parametric one its x and z are where the points are, not the grid's lines)
       const sampled = ctx.spec.grid
-      // every row there - nothing filtered or toggled out - so the normals, in the rows' order, fit them
-      if (sampled && rows.length === sampled.nx * sampled.nz) return gridTarget(rows, sampled.nx, sampled.nz, ctx.spec.normals)
+      if (sampled && rows.length === sampled.nx * sampled.nz) return gridTarget(rows, sampled.nx, sampled.nz, ctx.spec.normals, shown)
       const xs = distinct(rows.map((r) => ch.x.get(r))), zs = distinct(rows.map((r) => ch.z.get(r)))
       const grid = new Map(rows.map((r) => [`${+ch.x.get(r)}|${+ch.z.get(r)}|${ch.x.get(r)}|${ch.z.get(r)}`, r]))
       const cell = (a, b) => grid.get(`${+a}|${+b}|${a}|${b}`)
@@ -967,10 +971,10 @@ export function surfaceMark(ctx) {
       }
       const ordered = []
       for (const b of zs) for (const a of xs) ordered.push(cell(a, b))
-      return gridTarget(ordered, xs.length, zs.length)
+      return gridTarget(ordered, xs.length, zs.length, null, shown)
     },
     apply(state, target) {
-      const { nx, nz } = target.shape, stride = target.stride, n = nx * nz
+      const { nx, nz, holes } = target.shape, stride = target.stride, n = nx * nz
       const positions = new Float32Array(n * 3), colors = new Float32Array(n * 3), normals = stride === 9 ? new Float32Array(n * 3) : null
       for (let i = 0; i < n; i++) {
         const o = i * stride, q = i * 3
@@ -989,11 +993,14 @@ export function surfaceMark(ctx) {
       for (let j = 0; j < nz - 1; j++) {
         for (let i = 0; i < nx - 1; i++) {
           const a = j * nx + i, b = a + 1, c = a + nx, d = c + 1
+          // a cell with a corner filtered out is left open
+          if (holes && (holes[a] || holes[b] || holes[c] || holes[d])) continue
           if (gap(a, d) < gap(b, c)) { indices[k++] = a; indices[k++] = c; indices[k++] = d; indices[k++] = a; indices[k++] = d; indices[k++] = b }
           else { indices[k++] = a; indices[k++] = c; indices[k++] = b; indices[k++] = b; indices[k++] = c; indices[k++] = d }
         }
       }
-      mesh.geometry = refill(mesh.geometry, normals ? { positions, normals, colors, indices } : { positions, colors, indices })
+      const drawn = k < indices.length ? indices.slice(0, k) : indices
+      mesh.geometry = refill(mesh.geometry, normals ? { positions, normals, colors, indices: drawn } : { positions, colors, indices: drawn })
       // a row per vertex: picking gives the nearest grid point's row
       mesh.data = target.rows
       if (lines && contours) {

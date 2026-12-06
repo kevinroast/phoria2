@@ -12,6 +12,7 @@ import { collect, solidItems } from '../frame.js'
 import { Box3 } from '../value/Box3.js'
 import { checkNumber, checkOneOf, checkOptions, checkRange, describe, fail, warnOnce } from '../validate.js'
 import { GLContext } from './context.js'
+import { forgetBindings } from './programs.js'
 import { uvMatrix } from './resources.js'
 import { blit } from './targets.js'
 import { drawKind } from '../scene/kinds.js'
@@ -683,8 +684,10 @@ export class WebGLRenderer {
     const gl = gpu.gl
     // a frame of its own, for programs' once-a-frame uniforms (each frame has its own camera)
     gpu.frame++
-    // what the context has in use isn't taken as known across frames: an app may draw with it itself
+    // what the context has in use isn't taken as known across frames: an app may draw with it itself -
+    // its program, vertex array, and the textures on its units
     gpu.programs.bound.forget()
+    forgetBindings(gl)
     const width = target ? target.width : this.canvas.width, height = target ? target.height : this.canvas.height
     // a shared context draws into the bottom-left corner of its buffer, then copies that out
     if (!target && gpu.isShared) gpu.fit(width, height)
@@ -911,7 +914,9 @@ export class WebGLRenderer {
     gl.clear(gl.DEPTH_BUFFER_BIT)
     gl.enable(gl.POLYGON_OFFSET_FILL)
     gl.polygonOffset(1, 2)
-    passes.drawDepth([item], frame.camera.viewProjection)
+    // culled and wound as the picture draws it (mirrored glass, a double-sided pane), not as the last
+    // draw left things - or its back faces would be what it keeps
+    passes.drawDepth([item], frame.camera.viewProjection, { culled: true })
     gl.disable(gl.POLYGON_OFFSET_FILL)
     gl.bindFramebuffer(gl.FRAMEBUFFER, into)
     gl.enable(gl.BLEND)

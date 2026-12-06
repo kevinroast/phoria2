@@ -333,6 +333,16 @@ export class OrbitControl {
     this.#dragged = false
   }
 
+  /**
+   * @internal Stop where it is: the glide after a fling, and a smoothed drag's catching up, dropped -
+   * for the app placing the camera itself (View.frame), which a fling carrying on would turn away from.
+   * A drag under way goes on from here.
+   */
+  stop() {
+    this.#velocity = { yaw: 0, pitch: 0 }
+    this.#pending = { yaw: 0, pitch: 0, x: 0, y: 0 }
+  }
+
   dispose() {
     this.#removeListeners()
     this.element.style.touchAction = ''

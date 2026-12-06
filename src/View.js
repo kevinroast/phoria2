@@ -933,6 +933,8 @@ export class View {
     const cam = /** @type {any} */ (this.camera)
     const from = placeOf(cam)
     this.#flight = null
+    // the camera placed here, not carried on by a fling still going
+    this.controls?.stop()
     const fit = this.#fit('frame', target, padding, towards)
     // an explicit frame replaces the preset camera's fit on the first frame
     this.#autoFrame = false
@@ -1237,7 +1239,12 @@ export class View {
     const set = this.#handlers[type]
     set.add(fn)
     this.#pickPending = true
-    return () => set.delete(fn)
+    // gone, the hover is looked at again: the last handler gone lets go of what was hovered
+    return () => {
+      set.delete(fn)
+      this.#pickPending = true
+      this.#schedule()
+    }
   }
 
   /**
@@ -1332,6 +1339,7 @@ export class View {
   /** @param {ImageOptions} [options] @returns {Promise<Blob>} */
   async #image(options) {
     const { snapshot, imageFactor } = await import('./snapshot.js')
+    this.#stillThere()
     const factor = imageFactor(options ?? {}, this.canvas, this.#width * this.#pixelRatio, this.#height * this.#pixelRatio, this.renderer.largestPicture, this)
     // drawn at the size asked for, and back to the canvas's own once it's read
     const restore = factor === 1 ? null : this.#scaleBuffer(factor)
@@ -1371,6 +1379,7 @@ export class View {
       const loading = loadsInFlight()
       if (!loading) break
       await loading
+      this.#stillThere()
       this.#render(true)
     }
     const samples = options?.samples === undefined ? 1 : Math.round(checkRange('View', 'toImage samples', options.samples, 1, 4096))
@@ -1381,6 +1390,14 @@ export class View {
       this.#samples = samples
     }
     return snapshot(this.canvas, this.#labels?.shown ?? [], options ?? {}, this.#labels?.leaders ?? [])
+  }
+
+  /**
+   * A picture asked for before dispose() is never drawn after it: a disposed view's scene would be
+   * sent to the GPU again (on a shared context, and never freed). toImage() rejects instead.
+   */
+  #stillThere() {
+    if (this.#disposed) fail('View', 'toImage(): the view was disposed before its picture was drawn')
   }
 
   /**
@@ -1552,7 +1569,14 @@ export class View {
   // waiting for it in big scenes, so hovering never stalls a frame
   #updateHover() {
     this.#pickPending = false
-    if (!this.#needsHover()) return
+    if (!this.#needsHover()) {
+      // nothing needs it any more (the last handler gone, tooltip(null), highlight = null): let go of
+      // what was hovered - its tooltip, its highlight, the hand over it
+      if (this.#hovered) this.#setHovered(null)
+      this.#tooltip?.hide()
+      if (this.canvas.style.cursor === 'pointer' || this.canvas.style.cursor === 'grab') this.canvas.style.cursor = ''
+      return
+    }
     const p = this.#pointer
     // what the keyboard stepped to is shown until the pointer moves
     if (this.#keyFocus) return this.#setHovered(this.#keyFocus, this.#keyAt(this.#keyFocus))

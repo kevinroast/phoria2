@@ -435,7 +435,7 @@ export class Chart extends Group {
     this.highlightAmount = WHOLE_TINT[spec.mark]
 
     // a chart with time redraws every frame, so a change shows at once rather than tweening
-    this.#show(/** @type {Mark} */ (this.#mark).layout(visible), moves)
+    this.#show(/** @type {Mark} */ (this.#mark).layout(visible, spec.rows), moves)
     // an append's pace is for the tween it starts, if any - not a later one
     this.#live.pace = null
     // with no tween to carry it, the frame goes straight to where it ends
@@ -629,7 +629,7 @@ export class Chart extends Group {
       // the new normals go with the new rows (the mark reads them from the spec, in the rows' order)
       const spec = /** @type {ReturnType<typeof normalise>} */ (this.#spec)
       spec.normals = sampled.normals
-      const target = this.#mark.layout(this.#visible(sampled.input.data))
+      const target = this.#mark.layout(this.#visible(sampled.input.data), sampled.input.data)
       this.#tween = null
       this.#draw(target.state, target, target)
       return
@@ -887,7 +887,10 @@ function scalesFor(spec, box, domains, live = null, order = null) {
     const half = (spec.mark === 'candle' || spec.mark === 'box') && name === 'x' && !banded && !c.scale.domain ? halfStep(values()) : 0
     const padded = (/** @type {number[]} */ [a, b]) => /** @type {[number, number]} */ (half ? [a - half, b + half] : [a, b])
     if (banded) {
-      out[name] = scaleBand({ domain: c.scale.domain ?? distinct(values().filter((v) => !missing(v))), padding: 0.2, ...o })
+      // dates in bands: by the day they name, however given - the channel's Dates against a domain of
+      // date strings, a rule's date
+      const dates = c.type === 'temporal'
+      out[name] = scaleBand({ domain: c.scale.domain ?? distinct(values().filter((v) => !missing(v))), padding: 0.2, dates, ...o })
     } else if (c.type === 'temporal') {
       const [a, b] = padded(live?.[name] ?? (c.scale.domain ? [0, 1] : span(rows, c, other, more, stamp)))
       out[name] = scaleTime({ domain: /** @type {any} */ (c.scale.domain ?? [a, b]), ...o })

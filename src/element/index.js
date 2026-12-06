@@ -190,6 +190,8 @@ export class PhoriaView extends Base {
   /** @type {Promise<void>} */ #ready = Promise.resolve()
   #hovering = false
   #remake = false
+  /** Its view couldn't be made (a bad attribute): any attribute changing tries again. */
+  #broken = false
 
   /** The View drawing the tag - null until it is in the page, or when it couldn't be made. */
   get view() { return this.#view }
@@ -214,7 +216,12 @@ export class PhoriaView extends Base {
   /** @param {string} name @param {string | null} before @param {string | null} value */
   attributeChangedCallback(name, before, value) {
     const view = this.#view
-    if (!view || before === value) return
+    if (before === value) return
+    // no view, as the last attempt failed: perhaps this change puts it right
+    if (!view) {
+      if (this.#broken && this.isConnected) this.#remakeSoon()
+      return
+    }
     try {
       if (CONTENT.includes(name)) {
         if (name === 'autoplay') this.#autoplay()
@@ -272,8 +279,10 @@ export class PhoriaView extends Base {
       view.on('click', (hit, event) => this.#send('pick', { hit, event }))
       if (this.#hovering) view.on('hover', (hit, event) => this.#send('hover', { hit, event }))
       this.#load()
+      this.#broken = false
     } catch (error) {
       this.#teardown()
+      this.#broken = true
       this.#failed(error)
     }
   }
@@ -360,7 +369,8 @@ export class PhoriaView extends Base {
     if (!model) return
     const which = this.getAttribute('autoplay')
     if (which === null) for (const a of model.animations) a.stop()
-    else model.play(which.trim() === '' ? 0 : which)
+    // a switch: the clip it played before stops (fade 0), rather than playing on beside the new one
+    else model.play(which.trim() === '' ? 0 : which, { fade: 0 })
   }
 
   // variant shows one of the model's material variants by name; without it, the materials it was made with

@@ -31,11 +31,9 @@ export function materialFrom(m, index, texture) {
     material.aoMap = texture(m.occlusionTexture, 'linear')
     material.aoMapIntensity = Math.min(Math.max(m.occlusionTexture.strength ?? 1, 0), 1)
   }
+  // the map times the factor, which is black unless given (as the spec has it): a map alone doesn't glow
   if (m.emissiveFactor) material.emissive.setLinear(m.emissiveFactor[0], m.emissiveFactor[1], m.emissiveFactor[2])
-  if (m.emissiveTexture) {
-    material.emissiveMap = texture(m.emissiveTexture, 'srgb')
-    if (!m.emissiveFactor) material.emissive.setLinear(1, 1, 1)
-  }
+  if (m.emissiveTexture) material.emissiveMap = texture(m.emissiveTexture, 'srgb')
   material.emissiveIntensity = m.extensions?.KHR_materials_emissive_strength?.emissiveStrength ?? 1
   if (m.extensions?.KHR_materials_unlit) material.unlit = true
   // glass, its body and dispersion, clear coat, cloth, reflectance, brushed metal, thin films and
@@ -118,7 +116,12 @@ export function materialFrom(m, index, texture) {
     material.transparent = true
     material.depthWrite = false
   } else if (m.alphaMode === 'MASK') {
-    material.alphaTest = m.alphaCutoff ?? 0.5
+    // the cut-out compares the base colour's alpha - its factor times its map's - with the cutoff. The
+    // factor goes into the threshold instead of the opacity, which would make it see-through: the map's
+    // alpha against cutoff / factor. Under the cutoff all over, nothing is left
+    const cutoff = m.alphaCutoff ?? 0.5, factor = base[3]
+    if (factor >= cutoff) material.alphaTest = factor > 0 ? cutoff / factor : 0
+    else material.opacity = 0
   }
   material.doubleSided = !!m.doubleSided
   return material

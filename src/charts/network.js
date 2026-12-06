@@ -10,6 +10,9 @@ import { describe, fail } from '../validate.js'
 import { grow, labelsOf } from './marks.js'
 import { keep } from './kept.js'
 
+/** A link's width or flow as a number: 0 for none, nothing below 0. @param {unknown} v */
+const amount = (v) => Math.max(0, Number(v) || 0)
+
 /** @import { MarkContext, Mark } from './marks.js' */
 
 // link widths in pixels for thin, medium and thick links
@@ -190,14 +193,15 @@ export function networkMark(ctx) {
     const c = linkCh.width
     if (!c) return 0
     if (c.field === null) return c.value >= 3.5 ? 2 : c.value >= 2 ? 1 : 0
-    return Math.min(2, Math.floor((Number(c.get(link)) || 0) / linkMax.width * 2.999))
+    // nothing below 0 - a negative width draws as the thinnest
+    return Math.min(2, Math.floor(amount(c.get(link)) / linkMax.width * 2.999))
   }
 
   /** The largest value a link channel takes over every link, or 1 when none is above 0. @param {any} c */
   function largest(c) {
     if (!c || c.field === null) return 1
     let max = 0
-    for (const l of ctx.spec.links) max = Math.max(max, Number(c.get(l)) || 0)
+    for (const l of ctx.spec.links) max = Math.max(max, amount(c.get(l)))
     return max || 1
   }
 
@@ -214,7 +218,8 @@ export function networkMark(ctx) {
   function flowSpeed(link) {
     const c = linkCh.flow
     if (c.field === null) return 0.4
-    return 0.15 + 0.6 * (Number(c.get(link)) || 0) / linkMax.flow
+    // a negative flow runs as slowly as none, not backwards
+    return 0.15 + 0.6 * amount(c.get(link)) / linkMax.flow
   }
 
   /**

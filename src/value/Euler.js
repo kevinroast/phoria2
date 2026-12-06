@@ -38,11 +38,14 @@ export class Euler {
     return this
   }
 
-  /** @param {Euler | ArrayLike<number>} e [x, y, z] @param {string} [owner] @returns {this} */
+  /** @param {Euler | ArrayLike<number> | { x: number, y: number, z: number }} e [x, y, z] or { x, y, z } @param {string} [owner] @returns {this} */
   copy(e, owner = 'Euler') {
     if (e instanceof Euler) return this.set(e.x, e.y, e.z)
-    if (!e || typeof e !== 'object' || !(e.length >= 3)) fail(owner, `expected rotation angles [x, y, z] in radians, got ${describe(e)}`)
-    return this.set(e[0], e[1], e[2])
+    const o = /** @type {any} */ (e)
+    // { x, y, z }, as a Vec3Input may be given
+    if (o && typeof o === 'object' && !(o.length >= 3) && typeof o.x === 'number' && typeof o.y === 'number' && typeof o.z === 'number') return this.set(o.x, o.y, o.z)
+    if (!o || typeof o !== 'object' || !(o.length >= 3)) fail(owner, `expected rotation angles [x, y, z] or { x, y, z } in radians, got ${describe(e)}`)
+    return this.set(o[0], o[1], o[2])
   }
 
   /** @returns {Euler} */
@@ -61,7 +64,8 @@ export class Euler {
     const m11 = 1 - 2 * (y * y + z * z), m12 = 2 * (x * y - z * w), m13 = 2 * (x * z + y * w)
     const m22 = 1 - 2 * (x * x + z * z), m23 = 2 * (y * z - x * w)
     const m32 = 2 * (y * z + x * w), m33 = 1 - 2 * (x * x + y * y)
-    this.#y = Math.asin(Math.min(1, Math.max(-1, m13)))
+    // y from atan2 rather than asin(m13), which loses precision near 90 degrees (asin's slope runs away there)
+    this.#y = Math.atan2(m13, Math.hypot(m11, m12))
     if (Math.abs(m13) < 0.9999999) {
       this.#x = Math.atan2(-m23, m33)
       this.#z = Math.atan2(-m12, m11)

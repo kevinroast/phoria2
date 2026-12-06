@@ -76,8 +76,9 @@ describe('the scene draws', () => {
     const binds = (calls) => calls.filter(([call]) => call === 'activeTexture' || call === 'bindTexture')
     // the first frame uploads the map and binds it to its sampler's unit, once for all four draws
     expect(binds(frame()).length).toBeGreaterThan(0)
-    // the next frame finds it where the last left it: nothing to bind
-    expect(binds(frame())).toEqual([])
+    // the next frame binds it once again - the units aren't taken as known across frames, as an app may
+    // bind its own between them - and still once for all four draws
+    expect(binds(frame())).toEqual([['activeTexture', expect.any(Number)], ['bindTexture', expect.any(Number), expect.anything()]])
   })
 })
 

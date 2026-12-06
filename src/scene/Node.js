@@ -105,6 +105,19 @@ const UP = new Float32Array([0, 1, 0])
 const tmpMat = new Float32Array(16)
 const tmpMat3 = new Float32Array(9)
 
+/**
+ * userData for a clone: a deep copy of plain data; anything structuredClone can't copy - a function,
+ * an element - makes it a copy of the top level, those values shared.
+ * @param {Record<string, unknown>} data
+ */
+function copyData(data) {
+  try {
+    return structuredClone(data)
+  } catch {
+    return { ...data }
+  }
+}
+
 /** Update handlers a node made for itself, which clone() leaves out (Node.ownUpdate). @type {WeakSet<Function>} */
 const OWN_HANDLERS = new WeakSet()
 
@@ -135,7 +148,7 @@ export class Node {
   /** Local transform. @type {Mat4} */ matrix = new Mat4()
   /** Read only: parent's world matrix x local matrix, as of the last update. @type {Mat4} */
   worldMatrix = new Mat4()
-  /** Anything of your own; copied by clone() and kept in toJSON() when it is plain data. */
+  /** Anything of your own; copied by clone() (deeply where it is plain data, its own keys otherwise - a function or an element is shared) and kept in toJSON() when it is plain data. */
   userData = {}
   /** Tooltip for anything picked in this subtree (nearest wins, over the View's). @type {((hit: Hit) => any) | null} */
   tooltip = null
@@ -649,7 +662,7 @@ export class Node {
   clone({ deep = true } = {}) {
     const Class = /** @type {any} */ (this.constructor)
     const copy = new Class(this.cloneOptions())
-    copy.userData = structuredClone(this.userData)
+    copy.userData = copyData(this.userData)
     copy.matrixAutoUpdate = this.matrixAutoUpdate
     if (!copy.matrixAutoUpdate) copy.matrix.copy(this.matrix)
     for (const fn of this.#handlers) if (!OWN_HANDLERS.has(fn)) copy.onUpdate(fn)

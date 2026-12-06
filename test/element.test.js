@@ -226,6 +226,36 @@ describe('in the page', () => {
     expect([el.model.variant, tri.material.name]).toEqual([null, 'grey'])
   })
 
+  it('switches clips when autoplay changes, rather than playing both', async () => {
+    // two clips moving the same node: 0 to 1 second, x from 0 to 1
+    const data = Buffer.from(new Float32Array([0, 1, 0, 0, 0, 1, 0, 0]).buffer).toString('base64')
+    const sampler = { samplers: [{ input: 0, output: 1 }], channels: [{ sampler: 0, target: { node: 0, path: 'translation' } }] }
+    const model = {
+      asset: { version: '2.0' }, scenes: [{ nodes: [0] }], scene: 0, nodes: [{ name: 'box' }],
+      animations: [{ name: 'A', ...sampler }, { name: 'B', ...sampler }],
+      buffers: [{ byteLength: 32, uri: `data:application/octet-stream;base64,${data}` }],
+      bufferViews: [{ buffer: 0, byteLength: 8 }, { buffer: 0, byteOffset: 8, byteLength: 24 }],
+      accessors: [{ bufferView: 0, componentType: 5126, count: 2, type: 'SCALAR', min: [0], max: [1] }, { bufferView: 1, componentType: 5126, count: 2, type: 'VEC3' }],
+    }
+    const real = globalThis.fetch
+    vi.spyOn(globalThis, 'fetch').mockImplementation((url) => (String(url).startsWith('data:') ? real(url) : Promise.resolve(new Response(JSON.stringify(model)))))
+    const el = connect(tag({ src: 'box.gltf', autoplay: 'A' }))
+    await el.ready
+    const playing = () => el.model.animations.filter((/** @type {any} */ a) => a.playing).map((/** @type {any} */ a) => a.name)
+    expect(playing()).toEqual(['A'])
+    el.setAttribute('autoplay', 'B')
+    expect(playing()).toEqual(['B'])
+  })
+
+  it('makes its view once an attribute that stopped it is put right', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const el = connect(tag({ exposure: 'bright' }))
+    expect(el.view).toBeNull()
+    el.setAttribute('exposure', '1.2')
+    await tick()
+    expect(el.view).not.toBeNull()
+  })
+
   it('changes a live setting in place, and remakes the view for one that needs it', async () => {
     const el = connect(tag())
     const first = el.view

@@ -772,9 +772,11 @@ export class Resources {
     const gl = this.gl
     let entry = this.#sprites.get(geometry)
     const sorting = !!modelView
-    if (entry && entry.version === geometry.version && !sorting && (modelView === undefined || !entry.sorted)) return entry
+    // as they were: the same version, and as many drawn (drawCount can change without a new version)
+    const same = entry && entry.version === geometry.version && entry.count === geometry.drawnVertices
+    if (same && !sorting && (modelView === undefined || !entry.sorted)) return entry
     // sorted already, and nothing the order depends on has changed - a redraw with the camera still
-    if (entry && entry.version === geometry.version && sorting && entry.sorted && sameDepthRow(entry.view, /** @type {ArrayLike<number>} */ (modelView))) return entry
+    if (same && sorting && entry.sorted && sameDepthRow(entry.view, /** @type {ArrayLike<number>} */ (modelView))) return entry
     const n = geometry.drawnVertices, count = geometry.vertexCount
     if (!entry || entry.capacity < count) {
       if (entry) this.#free(entry)
@@ -817,8 +819,11 @@ export class Resources {
       data[o + 8] = angles ? angles[i] : 0
       data[o + 9] = i
     }
-    gl.bindBuffer(gl.ARRAY_BUFFER, entry.buffers[0])
-    gl.bufferSubData(gl.ARRAY_BUFFER, 0, data, 0, n * SPRITE_STRIDE)
+    // (none drawn: length 0 would send the whole array)
+    if (n > 0) {
+      gl.bindBuffer(gl.ARRAY_BUFFER, entry.buffers[0])
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, data, 0, n * SPRITE_STRIDE)
+    }
     Object.assign(entry, { count: n, version: geometry.version, sorted: sorting })
     return entry
   }

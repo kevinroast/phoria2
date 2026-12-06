@@ -164,6 +164,11 @@ export function missing(v) {
   return v === null || v === undefined || v === '' || (typeof v === 'number' && Number.isNaN(v))
 }
 
+/** A date category's key: its time, however it was given (NaN for one that isn't there). @param {unknown} v */
+function dateKey(v) {
+  return missing(v) ? NaN : toDate(v).getTime()
+}
+
 /** A Date from a Date, a timestamp or a date string. @param {unknown} v @returns {Date} */
 export function toDate(v) {
   const d = v instanceof Date ? v : new Date(/** @type {any} */ (v))
@@ -226,16 +231,18 @@ export function scaleTime({ domain, range = [0, 1], format }) {
  *     const months = scaleBand({ domain: ['Jan', 'Feb', 'Mar'], range: [0, 9], padding: 0.2 })
  *     months('Feb')        // 4.5
  *     months.bandwidth     // 2.4 - the band's width without its padding
- * @param {{ domain: unknown[], range?: [number, number], padding?: number, format?: FormatOption }} options
+ * @param {{ domain: unknown[], range?: [number, number], padding?: number, format?: FormatOption, dates?: boolean }} options
+ *   dates: the categories are dates - a Date, a timestamp or a date string all name the same day
  * @returns {Scale}
  */
-export function scaleBand({ domain, range = [0, 1], padding = 0.2, format }) {
+export function scaleBand({ domain, range = [0, 1], padding = 0.2, format, dates = false }) {
   if (!Array.isArray(domain)) fail('charts', `a band scale's domain is a list of categories, got ${describe(domain)}`)
   const [r0, r1] = pair(range, 'range')
-  const index = new Map(domain.map((v, i) => [String(v), i]))
+  const key = dates ? dateKey : String
+  const index = new Map(domain.map((v, i) => [key(v), i]))
   const step = (r1 - r0) / Math.max(1, domain.length)
   const scale = /** @type {Scale} */ ((v) => {
-    const i = index.get(String(v))
+    const i = index.get(key(v))
     return i === undefined ? NaN : r0 + step * (i + 0.5)
   })
   scale.kind = 'band'
