@@ -775,7 +775,7 @@ ${sampler('uMetalnessMap', 'METALNESS_MAP')}
 #endif
 #ifdef NORMAL_MAP
 ${sampler('uNormalMap', 'NORMAL_MAP')}
-uniform float uNormalScale;
+uniform vec2 uNormalScale;   // the map's strength across and up it - up negated for a map uploaded flipped (Texture flipY)
 #endif
 #ifdef BUMP_MAP
 ${sampler('uBumpMap', 'BUMP_MAP')}
@@ -863,7 +863,7 @@ ${sampler('uClearcoatRoughnessMap', 'CLEARCOAT_ROUGHNESS_MAP')}
 #endif
 #ifdef CLEARCOAT_NORMAL_MAP
 ${sampler('uClearcoatNormalMap', 'CLEARCOAT_NORMAL_MAP')}
-uniform float uClearcoatNormalScale;
+uniform vec2 uClearcoatNormalScale;
 #endif
 #ifdef SHEEN_COLOR_MAP
 ${sampler('uSheenColorMap', 'SHEEN_COLOR_MAP')}
@@ -1105,11 +1105,14 @@ vec3 bumpNormal(vec3 n) {
 #if defined(NORMAL_MAP) && defined(TRIPLANAR)
 // A normal map from the three axes: each projection's bump laid round the surface normal (a
 // 'whiteout' blend), blended, then turned into the world - no tangents and no UVs needed
-vec3 triplanarNormal(float strength) {
+vec3 triplanarNormal(vec2 strength) {
   vec3 n = normalize(vObjectNormal), p = vObjectPosition * uTriplanar, w = triplanarWeights(n);
   vec3 tx = texture(uNormalMap, projected(p.zy, uNormalMapUv)).xyz * 2.0 - 1.0;
   vec3 ty = texture(uNormalMap, projected(p.xz, uNormalMapUv)).xyz * 2.0 - 1.0;
   vec3 tz = texture(uNormalMap, projected(p.xy, uNormalMapUv)).xyz * 2.0 - 1.0;
+  // green points up the image, which is down each projection's v (as down a UV's) - unless the map was
+  // uploaded flipped, which strength.y says
+  strength.y = -strength.y;
   tx.xy *= strength; ty.xy *= strength; tz.xy *= strength;
   tx = vec3(tx.xy + n.zy, abs(tx.z) * n.x);
   ty = vec3(ty.xy + n.xz, abs(ty.z) * n.y);

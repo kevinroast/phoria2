@@ -15,6 +15,10 @@ export const nodeRows = () => ({
   visible: { value: false, read: (n) => n.visible, default: true },
   pickable: { value: false, read: (n) => n.pickable, default: true, quiet: 'picking only' },
   matrixAutoUpdate: { value: false, read: (n) => n.matrixAutoUpdate, default: true, quiet: 'freezes the transform where it is' },
+  matrix: {
+    value: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 1, 2, 3, 1], read: (n) => Array.from(n.matrix), bad: [1, 2], error: "'matrix'",
+    keep: false, quiet: "a still node's matrix (matrixAutoUpdate: false) - a moving one makes it again each frame",
+  },
   children: { fresh: () => [new Group({ name: 'kid' })], read: (n) => n.children.map((c) => c.name).filter((c) => c === 'kid'), expect: ['kid'], apply: (n, kids) => n.add(...kids) },
   userData: { value: { id: 7 }, read: (n) => n.userData, quiet: "the app's own data" },
   onUpdate: {

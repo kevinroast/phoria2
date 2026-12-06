@@ -14,18 +14,27 @@ const tmp = new Float32Array(16)
 const tmp3 = new Float32Array(9)
 
 /**
+ * The up a camera looking along `dir` is turned by. World up keeps the picture upright, and turns it
+ * smoothly with the view right up to straight up or down - the orbit stops a thousandth of a radian
+ * short. Only within a hair of exactly vertical (the 'top' preset's view), where world up can't say
+ * which way the screen faces, is north (-Z) up instead. Fitting a view (fitPoints) asks the same, so
+ * it fits the axes the camera will have.
+ * @param {ArrayLike<number>} dir either way along the view
+ * @returns {Float32Array}
+ */
+export function upFor(dir) {
+  return Math.hypot(dir[0], dir[2]) < 5e-4 * Math.hypot(dir[0], dir[1], dir[2]) ? NORTH : UP
+}
+const NORTH = new Float32Array([0, 0, -1])
+
+/**
  * Turn a node to face a target given in its parent's space (the same space as its position).
  * @param {Node} node @param {Vec3} target
  */
 export function aimAt(node, target) {
   if (node.position.equals(target, 1e-9)) return
   const dir = target.clone().sub(node.position).normalize()
-  // world up keeps the picture upright, and turns it smoothly with the view right up to straight up
-  // or down - the orbit stops a thousandth of a radian short. Only within a hair of exactly vertical
-  // (the 'top' preset's view), where world up can't say which way the screen faces, is north (-Z)
-  // used as up instead
-  const up = Math.hypot(dir[0], dir[2]) < 5e-4 ? [0, 0, -1] : UP
-  mat4.targetTo(tmp, node.position, target, up)
+  mat4.targetTo(tmp, node.position, target, upFor(dir))
   const q = quat.normalize(new Float32Array(4), quat.fromMat3(new Float32Array(4), mat3.fromMat4(tmp3, tmp)))
   node.quaternion.copy(q)
 }
@@ -63,7 +72,8 @@ export class Camera extends Node {
     super(options)
     const owner = this.constructor.name
     if (options.near !== undefined) this.near = checkNumber(owner, 'near', options.near)
-    if (options.far !== undefined) this.far = checkNumber(owner, 'far', options.far)
+    // null is JSON's spelling of Infinity: a camera with no far plane written out and read back
+    if (options.far !== undefined) this.far = options.far === null ? Infinity : checkNumber(owner, 'far', options.far)
     if (options.aspect !== undefined) this.aspect = checkNumber(owner, 'aspect', options.aspect)
     if (!(this.near > 0) || !(this.far > this.near)) fail(owner, `needs 0 < near < far, got near ${this.near} and far ${this.far}`)
     if (options.target !== undefined) this.target = Vec3.fromInput(options.target, owner)

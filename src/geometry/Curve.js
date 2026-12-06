@@ -5,7 +5,7 @@
 import { Geometry } from './Geometry.js'
 import { Vec3 } from '../value/Vec3.js'
 import { setAxisAngle } from '../math/quat.js'
-import { checkCount, checkNumber, checkOneOf, checkOptions, describe, fail } from '../validate.js'
+import { checkCount, checkNumber, checkOneOf, checkOptions, checkRange, describe, fail } from '../validate.js'
 
 /** @import { Vec3Input } from '../types.js' */
 
@@ -68,7 +68,7 @@ export class Curve {
     checkOptions('curve()', options, CURVE_OPTIONS, CURVE_HINTS)
     this.#points = points.map((p) => Vec3.fromInput(p, 'curve()'))
     this.#closed = !!options.closed
-    this.#tension = options.tension === undefined ? 0 : checkNumber('curve()', 'tension', options.tension)
+    this.#tension = options.tension === undefined ? 0 : checkRange('curve()', 'tension', options.tension, 0, 1)
     const n = this.#spans() * SAMPLES
     this.#lengths = new Float64Array(n + 1)
     let prev = this.#raw(0)
@@ -159,7 +159,7 @@ export class Curve {
    */
   tube(options = {}) {
     checkOptions('curve.tube()', options, TUBE_OPTIONS, TUBE_HINTS)
-    const radius = options.radius === undefined ? 0.1 : checkNumber('curve.tube()', 'radius', options.radius)
+    const radius = options.radius === undefined ? 0.1 : checkRange('curve.tube()', 'radius', options.radius, 0, Infinity, { above: true })
     const sides = checkCount('curve.tube()', 'sides', options.sides, 8, 3)
     const segments = this.#segments('curve.tube()', options.segments)
     const rings = this.#closed ? segments : segments + 1
@@ -170,12 +170,28 @@ export class Curve {
     // each ring's frame is carried along from the last one, so the tube doesn't twist
     let tangent = this.tangentAt(0)
     let normal = new Vec3(...(Math.abs(tangent[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0])).cross(tangent).normalize()
+    /** @type {{ tangent: Vec3, normal: Vec3 }[]} */
+    const frames = []
     for (let i = 0; i < rings; i++) {
-      const t = i / segments
-      const next = this.tangentAt(t)
+      const next = this.tangentAt(i / segments)
       // turn the normal by however the tangent turned
       normal = next.clone().cross(normal.clone().cross(next)).normalize()
       tangent = next
+      frames.push({ tangent, normal })
+    }
+    // a closed curve that isn't flat comes round with its frame rolled: carried on to the start, the
+    // normal is off the first one by an angle - shared out along the tube, so the seam meets itself
+    if (this.#closed && rings > 1) {
+      const first = frames[0], end = first.tangent.clone().cross(normal.clone().cross(first.tangent)).normalize()
+      const roll = Math.atan2(end.clone().cross(first.normal).dot(first.tangent), end.dot(first.normal))
+      frames.forEach((f, i) => {
+        const a = roll * i / segments, side = f.tangent.clone().cross(f.normal)
+        f.normal = f.normal.clone().multiplyScalar(Math.cos(a)).add(side.multiplyScalar(Math.sin(a))).normalize()
+      })
+    }
+    for (let i = 0; i < rings; i++) {
+      const t = i / segments
+      ;({ tangent, normal } = frames[i])
       const binormal = tangent.clone().cross(normal)
       const c = this.at(t)
       for (let s = 0; s < sides; s++) {

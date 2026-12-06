@@ -37,6 +37,18 @@ import { MAP_SLOTS } from './maps.js'
 const MESH = /** @type {const} */ (['mesh'])
 // a draw's worked-out uniforms, reused rather than made for every draw (what is sent is copied)
 const EMISSIVE = new Float32Array(3), SPECULAR = new Float32Array(4)
+/** A normal map's strength across and up the image, as the shaders take it. */
+const NORMAL_SCALE = new Float32Array(2), COAT_SCALE = new Float32Array(2)
+/**
+ * A normal map's strength, its up flipped for a map uploaded flipped (flipY): the shaders read green as
+ * pointing down the UVs' v, as glTF's maps have it, which a flipped upload turns round.
+ * @internal @param {import('./Texture.js').Texture | null} map @param {number} scale @param {Float32Array} [out]
+ */
+export function normalScale(map, scale, out = NORMAL_SCALE) {
+  out[0] = scale
+  out[1] = map?.flipY ? -scale : scale
+  return out
+}
 const ALL = /** @type {const} */ (['mesh', 'points', 'lines'])
 
 /**
@@ -109,7 +121,7 @@ export const FEATURES = [
       set('uEmissive', EMISSIVE)
       set('uRoughness', m.roughness)
       set('uMetalness', m.metalness)
-      set('uNormalScale', m.normalScale)
+      set('uNormalScale', normalScale(m.normalMap, m.normalScale))
       set('uAoMapIntensity', m.aoMapIntensity)
       set('uEnvStrength', m.environmentIntensity)
       // a non-metal's reflectance face on, from its ior and specular settings, and at grazing angles
@@ -127,7 +139,7 @@ export const FEATURES = [
     when: (m) => !!m[entry.slot] && (!('needs' in entry) || m[entry.needs] > 0),
     uniforms: (m, { map }) => map(entry.uniform, /** @type {Texture} */ (m[entry.slot]), entry.slot !== 'matcap'),
   })),
-  { name: null, define: null, kinds: MESH, when: (m) => !!m.clearcoatNormalMap && m.clearcoat > 0, uniforms: (m, { set }) => set('uClearcoatNormalScale', m.clearcoatNormalScale) },
+  { name: null, define: null, kinds: MESH, when: (m) => !!m.clearcoatNormalMap && m.clearcoat > 0, uniforms: (m, { set }) => set('uClearcoatNormalScale', normalScale(m.clearcoatNormalMap, m.clearcoatNormalScale, COAT_SCALE)) },
   // with a specular map, its parts before they are put together - the reflectance from the ior and
   // colour (unclamped) and the intensity - for the maps to tint and scale at each pixel first
   {

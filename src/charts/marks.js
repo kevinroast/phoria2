@@ -556,11 +556,15 @@ export function lineMark(ctx, area) {
       // stacked areas: each series sits on the running total at its x
       const stack = ctx.spec.options.stack
       const totals = new Map()
+      // every x any series has, in order along the axis: a series without a point at one of them, but
+      // drawn across it, still holds up the series above there - at its line's height (stackGaps)
+      const xs = stack && order.length > 1 ? stackXs(order, xws, xvs) : null
       const ordered = new Array(n), from = new Uint32Array(n)
       const state = new Float32Array(n * 4)
       let i = 0
       for (let s = 0; s < order.length; s++) {
         const g = order[s]
+        if (xs) stackGaps(ch, rows, g, xws, xs, totals)
         for (let e = 0; e < g.length; e++) {
           const r = g[e]
           const row = rows[r], v = Number(ch.y.get(row)) || 0
@@ -687,6 +691,42 @@ function picked(all, { keep, lengths }) {
     state[p * 4] = all.state[j * 4]; state[p * 4 + 1] = all.state[j * 4 + 1]; state[p * 4 + 2] = all.state[j * 4 + 2]; state[p * 4 + 3] = all.state[j * 4 + 3]
   }
   return { rows, keys, state, lengths }
+}
+
+/**
+ * Every x the series have, by where it lands, in order: [where, value].
+ * @param {number[][]} order each series' rows, in x order @param {Float64Array} xws @param {any[]} xvs
+ * @returns {[number, any][]}
+ */
+function stackXs(order, xws, xvs) {
+  /** @type {Map<number, any>} */
+  const all = new Map()
+  for (const g of order) for (const r of g) if (!all.has(xws[r])) all.set(xws[r], xvs[r])
+  return [...all].sort((a, b) => a[0] - b[0])
+}
+
+/**
+ * A stacked series' share at the xs it has no point at, between its first and last: its line's
+ * height there, added to the running totals - so the series above sits on the line as drawn, rather
+ * than dropping to what is below it at that x.
+ * @param {any} ch @param {any[]} rows @param {number[]} g the series' rows, in x order
+ * @param {Float64Array} xws @param {[number, any][]} xs @param {Map<string, number>} totals
+ */
+function stackGaps(ch, rows, g, xws, xs, totals) {
+  if (g.length < 2) return
+  const lo = xws[g[0]], hi = xws[g[g.length - 1]]
+  let k = 0
+  for (const [at, xv] of xs) {
+    if (at <= lo || at >= hi) continue
+    while (k < g.length - 2 && xws[g[k + 1]] < at) k++
+    const a = g[k], b = g[k + 1]
+    if (xws[a] === at || xws[b] === at) continue
+    const va = Number(ch.y.get(rows[a])) || 0, vb = Number(ch.y.get(rows[b])) || 0
+    const v = va + (vb - va) * (at - xws[a]) / (xws[b] - xws[a])
+    // the key the rows at that x would have (stackKey): its x, the series' depth, the sign
+    const key = `${xv instanceof Date ? xv.getTime() : xv}|${ch.z ? ch.z.get(rows[a]) : ''}|${v < 0 ? '-' : '+'}`
+    totals.set(key, (totals.get(key) ?? 0) + v)
+  }
 }
 
 /** A line target's points by series, then key: the index of each. @param {Target} t */

@@ -96,7 +96,8 @@ export function scaleLinear({ domain, range = [0, 1], nice = false, zero = false
   scale.invert = (y) => d0 + (y - r0) / k
   scale.ticks = (count = 5) => {
     const step = tickStep(d1 - d0, count), out = []
-    for (let v = Math.ceil(d0 / step) * step; v <= d1 + step * 1e-9; v += step) out.push(+v.toFixed(12))
+    // (|| 0: no tick at minus zero - ceil of a small negative is -0, labelled '-0')
+    for (let v = Math.ceil(d0 / step) * step; v <= d1 + step * 1e-9; v += step) out.push(+v.toFixed(12) || 0)
     return out
   }
   scale.format = formatter(format, numberFormat(tickStep(d1 - d0, 5), Math.max(Math.abs(d0), Math.abs(d1))))
@@ -117,7 +118,7 @@ export function scaleLog({ domain, range = [0, 1], format }) {
   scale.domain = [d0, d1]
   scale.range = inner.range
   scale.invert = (y) => 10 ** /** @type {number} */ (inner.invert?.(y))
-  scale.ticks = () => {
+  scale.ticks = (count = 5) => {
     const out = []
     for (let p = Math.floor(Math.log10(d0)); p <= Math.ceil(Math.log10(d1)); p++) {
       for (const m of [1, 2, 5]) {
@@ -125,6 +126,9 @@ export function scaleLog({ domain, range = [0, 1], format }) {
         if (v >= d0 * 0.999 && v <= d1 * 1.001) out.push(v)
       }
     }
+    // a domain inside one stretch between them ([3, 4], [300, 450]) has one at most: evenly spaced
+    // ones then, as a linear axis has
+    if (out.length < 2) return scaleLinear({ domain: [Math.min(d0, d1), Math.max(d0, d1)] }).ticks(count)
     return out
   }
   scale.format = formatter(format, (v) => new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 }).format(v))
@@ -191,8 +195,11 @@ export function scaleTime({ domain, range = [0, 1], format }) {
   scale.domain = [new Date(t0), new Date(t1)]
   scale.range = inner.range
   scale.invert = (y) => new Date(/** @type {number} */ (inner.invert?.(y)))
+  // the labels follow the ticks last asked for: their unit says what to show
+  let shown = pick(5)[1]
   scale.ticks = (count = 5) => {
     const [ms, unit] = pick(count)
+    shown = unit
     const [get, set, size] = CALENDAR[unit]
     // whole steps of the unit - years nicely, as 1, 2, 5, 10 ...
     let n = Math.max(1, Math.round(ms / size))
@@ -220,8 +227,16 @@ export function scaleTime({ domain, range = [0, 1], format }) {
     }
     return out
   }
-  const auto = new Intl.DateTimeFormat(undefined, /** @type {any} */ (DATE_FORMATS[pick(6)[1]]))
-  scale.format = formatter(format, (v) => auto.format(toDate(v)), true)
+  /** @type {Record<string, Intl.DateTimeFormat>} */
+  const formats = {}
+  const as = (/** @type {string} */ unit) => (formats[unit] ??= new Intl.DateTimeFormat(undefined, /** @type {any} */ (DATE_FORMATS[unit])))
+  const auto = (/** @type {unknown} */ v) => {
+    const d = toDate(v)
+    // times of day over more than a day: midnight says which day it is
+    if ('smh'.includes(shown) && span > DAY && d.getHours() === 0 && d.getMinutes() === 0 && d.getSeconds() === 0) return as('d').format(d)
+    return as(shown).format(d)
+  }
+  scale.format = formatter(format, auto, true)
   return scale
 }
 

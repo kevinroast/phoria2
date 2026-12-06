@@ -524,6 +524,9 @@ export class Emitter extends Points {
       lifetime: /** @type {[number, number]} */ ([...this.lifetime]) }
   }
 
+  /** Burst palettes given up for new ones so far, once all 255 are in use. */
+  #reused = 0
+
   // The palette id for a burst's colours, reused when the same colours come again. Ids are a byte
   // per particle, so past 255 distinct burst palettes the oldest is overwritten.
   /** @param {number[][]} stops @returns {number} */
@@ -531,7 +534,8 @@ export class Emitter extends Points {
     const key = stops.flat().join()
     let id = this.#paletteIds.get(key)
     if (id === undefined) {
-      id = this.#palettes.length < 256 ? this.#palettes.length : 1 + (this.#paletteIds.size % 255)
+      // the oldest burst palette given up first, round 1 to 255 in turn (0 is the emitter's own)
+      id = this.#palettes.length < 256 ? this.#palettes.length : 1 + (this.#reused++ % 255)
       // an old burst's colours given over to new ones: particles still fading through them repaint
       if (this.#palettes[id]) this.#repaint = true
       for (const [k, v] of this.#paletteIds) if (v === id) this.#paletteIds.delete(k)

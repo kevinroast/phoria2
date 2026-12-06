@@ -211,9 +211,12 @@ export class Geometry {
 
   /** A copy with its own arrays. @returns {Geometry} */
   clone() {
+    // normals worked out from the triangles are the copy's to work out again: given ones would be
+    // kept as they are through its own edits
+    const given = this.#autoNormals ? null : this.#normals
     const g = new Geometry({
       positions: this.positions,
-      normals: this.#normals ?? undefined,
+      normals: given ?? undefined,
       uvs: this.uvs ?? undefined,
       uvs2: this.uvs2 ?? undefined,
       colors: this.colors ?? undefined,
@@ -248,7 +251,8 @@ export class Geometry {
     if (this.source) return { ...this.source }
     /** @type {Record<string, number[]>} */
     const json = { positions: Array.from(this.positions) }
-    if (this.#normals) json.normals = Array.from(this.#normals)
+    // worked-out normals are left to be worked out again on load
+    if (this.#normals && !this.#autoNormals) json.normals = Array.from(this.#normals)
     if (this.uvs) json.uvs = Array.from(this.uvs)
     if (this.uvs2) json.uvs2 = Array.from(this.uvs2)
     if (this.colors) json.colors = Array.from(this.colors)

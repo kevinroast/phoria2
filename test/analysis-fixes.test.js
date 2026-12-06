@@ -1,8 +1,10 @@
 // Bugs found by the whole-framework static analysis (2026-12-06), each held to the case that showed it.
 import { describe, expect, it, vi } from 'vitest'
-import { DirectionalLight, Geometry, InstancedMesh, Lines, Material, Mesh, PerspectiveCamera, Points, Scene, Texture, View, box, create, sphere, torus } from '../src/index.js'
+import { DirectionalLight, Geometry, Group, InstancedMesh, curve, Lines, Mat4, Material, Mesh, PerspectiveCamera, Points, Raycaster, Scene, Texture, Vec3, View, box, create, sphere, torus } from '../src/index.js'
 import { Emitter } from '../src/particles/index.js'
 import { chart } from '../src/charts/index.js'
+import { Timeline, face } from '../src/motion/index.js'
+import { Animation } from '../src/gltf/Animation.js'
 import { area, triangulate } from '../src/geometry/triangulate.js'
 import { outline } from '../src/geometry/outline.js'
 import { materialFrom } from '../src/gltf/materials.js'
@@ -507,5 +509,301 @@ describe('glTF materials', () => {
     expect(m.transparent).toBe(false)
     const gone = materialFrom({ alphaMode: 'MASK', alphaCutoff: 0.5, pbrMetallicRoughness: { baseColorFactor: [1, 1, 1, 0.3] } }, 0, tex)
     expect(gone.opacity).toBe(0)
+  })
+})
+
+describe('normal maps, batch 3', () => {
+  it("reads a flipped normal map's green the other way up, as its upload turned it", async () => {
+    const { normalScale } = await import('../src/material/features.js')
+    const tex = (flipY) => new Texture({ image: { data: new Uint8Array(4), width: 1, height: 1 }, flipY })
+    expect(Array.from(normalScale(tex(false), 0.5))).toEqual([0.5, 0.5])
+    expect(Array.from(normalScale(tex(true), 0.5))).toEqual([0.5, -0.5])
+  })
+})
+
+describe('view, batch 3', () => {
+  it('fits a view looking nearly straight down along the axes the camera will have', async () => {
+    const { fitPoints } = await import('../src/presets.js')
+    // long along x, narrow along z; looking down, a hair off vertical (as the orbit's pitch limit leaves
+    // it): the camera keeps world up, so x runs up the screen
+    const points = [[-10, 0, -1], [10, 0, -1], [-10, 0, 1], [10, 0, 1]]
+    const d = Math.hypot(0.005, 1)
+    const fit = fitPoints(points, [0.005 / d, 1 / d, 0], { aspect: 2 })
+    expect(fit.size).toBeCloseTo(20, 1)
+  })
+})
+
+describe('view settings, batch 3', () => {
+  it('draws again when renderMode or autoLight changes on an idle view', async () => {
+    const page = fakePage()
+    let clock = 0
+    const frame = () => page.frame((clock += 16))
+    try {
+      const view = new View({ canvas: page.canvas(), renderMode: 'manual', camera: { position: [0, 0, 10], target: [0, 0, 0] } })
+      view.scene.add(new Mesh({ geometry: box(1) }))
+      for (let k = 0; k < 4; k++) frame()
+      expect(page.pending).toBe(0)
+      let drawn = 0
+      const render = view.render.bind(view)
+      view.render = () => { drawn++; return render() }
+      view.renderMode = 'auto'
+      frame()
+      expect(drawn).toBe(1)
+      // auto now: a change is seen without asking
+      view.scene.children[0].position.x = 1
+      frame()
+      expect(drawn).toBe(2)
+      view.autoLight = false
+      frame()
+      expect(drawn).toBe(3)
+      view.dispose()
+    } finally {
+      await new Promise((r) => setTimeout(r, 20))
+      page.restore()
+    }
+  })
+})
+
+describe('view extras, batch 3', () => {
+  it("gives each instance's box with its index, so a hidden one before it doesn't shift the rest", () => {
+    const many = new InstancedMesh({ geometry: box(1), count: 3 })
+    many.setInstance(0, { position: [0, 0, 0], scale: 0 })
+    many.setInstance(1, { position: [5, 0, 0] })
+    many.setInstance(2, { position: [10, 0, 0] })
+    many.updateWorld()
+    /** @type {[number, number][]} */
+    const seen = []
+    many.eachInstanceBox((x0, _y0, _z0, x1, _y1, _z1, index) => seen.push([index, (x0 + x1) / 2]))
+    expect(seen).toEqual([[1, 5], [2, 10]])
+  })
+
+  it("leaves the canvas's attributes as they were after a view with a description and the keyboard goes", async () => {
+    const page = fakePage()
+    try {
+      const canvas = /** @type {any} */ (page.canvas())
+      const view = new View({ canvas, keyboard: true, description: 'Sales by region' })
+      await import('../src/keyboard.js')
+      await new Promise((r) => setTimeout(r, 0))
+      expect(canvas.getAttribute('role')).toBe('application')
+      expect(canvas.getAttribute('aria-label')).toBe('Sales by region')
+      view.dispose()
+      expect([canvas.getAttribute('role'), canvas.getAttribute('aria-label')]).toEqual([null, null])
+    } finally {
+      await new Promise((r) => setTimeout(r, 20))
+      page.restore()
+    }
+  })
+})
+
+describe('scene graph, batch 3', () => {
+  /** Where a node's -Z points in the world. @param {any} n */
+  const facing = (n) => { n.updateWorld(); const m = n.worldMatrix; return new Vec3(-m[8], -m[9], -m[10]).normalize() }
+
+  it('looks at a target under a mirrored, or unevenly scaled and turned, parent', () => {
+    for (const parent of [new Group({ scale: [-1, 1, 1] }), new Group({ scale: [1, 3, 1], rotation: [0.4, 0.7, 0] })]) {
+      const eye = parent.add(new Group({ position: [1, 0.5, 2] }))
+      eye.updateWorld()
+      const target = new Vec3(4, -2, -3)
+      eye.lookAt(target)
+      const want = target.clone().sub(eye.worldPosition).normalize()
+      expect(facing(eye).dot(want)).toBeCloseTo(1, 5)
+    }
+  })
+
+  it('gives a world turn and scale that make the world matrix again under a mirroring parent', () => {
+    const parent = new Group({ scale: [-1, 1, 1] })
+    const child = parent.add(new Group({ rotation: [0.3, 0.5, 0.1], scale: 2 }))
+    child.updateWorld()
+    const m = new Mat4().compose(child.worldPosition, child.worldQuaternion, child.worldScale)
+    for (let k = 0; k < 16; k++) expect(m[k]).toBeCloseTo(child.worldMatrix[k], 5)
+  })
+})
+
+describe('raycasting, batch 3', () => {
+  it("finds a mesh's further face when its nearest is before near", () => {
+    const scene = new Scene()
+    // scaled, so near and far are taken into the mesh's own units
+    scene.add(new Mesh({ geometry: box(1), material: { doubleSided: true }, scale: 2 }))
+    scene.updateWorldTree()
+    const r = new Raycaster()
+    r.ray.origin.set(0, 0, 10)
+    r.ray.direction.set(0, 0, -1)
+    expect(r.intersect([scene])[0].distance).toBeCloseTo(9)
+    r.near = 10
+    expect(r.intersect([scene])[0]?.distance).toBeCloseTo(11)
+    r.near = 0
+    r.far = 8
+    expect(r.intersect([scene])).toEqual([])
+  })
+})
+
+describe('descriptions, batch 3', () => {
+  it("keeps a still node's own matrix through toJSON and create()", () => {
+    const node = new Group({ matrixAutoUpdate: false })
+    node.matrix.set([2, 0, 0, 0, 0, 1, 0.5, 0, 0, 0, 1, 0, 3, 4, 5, 1])
+    const back = /** @type {Group} */ (create(JSON.parse(JSON.stringify(node.toJSON()))))
+    expect(Array.from(back.matrix)).toEqual(Array.from(node.matrix))
+    // and one put somewhere, still, sits there - not at the origin
+    const put = new Group({ position: [1, 2, 3], matrixAutoUpdate: false })
+    expect(Array.from(put.matrix.slice(12, 15))).toEqual([1, 2, 3])
+  })
+
+  it('writes a camera with no far plane as JSON can, and reads it back', () => {
+    const camera = new PerspectiveCamera({ far: Infinity })
+    const back = /** @type {PerspectiveCamera} */ (create(JSON.parse(JSON.stringify(camera.toJSON()))))
+    expect(back.far).toBe(Infinity)
+  })
+})
+
+describe('geometry, batch 3', () => {
+  it("closes a tube round a loop that isn't flat without a twist at the seam", () => {
+    // a trefoil-like knot: its frame comes round rolled over 100 degrees
+    const loop = curve(Array.from({ length: 12 }, (_, i) => { const t = i / 12 * Math.PI * 2; return [Math.sin(t) + 2 * Math.sin(2 * t), Math.cos(t) - 2 * Math.cos(2 * t), -Math.sin(3 * t)] }), { closed: true })
+    const sides = 6, segments = 64
+    const g = loop.tube({ radius: 0.2, sides, segments })
+    const p = g.positions
+    /** ring i's centre, and its first vertex from it */
+    const ring = (/** @type {number} */ i) => {
+      const c = [0, 0, 0]
+      for (let s = 0; s < sides; s++) for (let k = 0; k < 3; k++) c[k] += p[(i * sides + s) * 3 + k] / sides
+      return new Vec3(p[i * sides * 3] - c[0], p[i * sides * 3 + 1] - c[1], p[i * sides * 3 + 2] - c[2]).normalize()
+    }
+    // the turn from one ring's first vertex to the next's: as small at the seam as anywhere
+    const turns = Array.from({ length: segments }, (_, i) => Math.acos(Math.min(1, ring(i).dot(ring((i + 1) % segments)))))
+    const seam = turns[segments - 1], elsewhere = Math.max(...turns.slice(0, -1))
+    expect(seam).toBeLessThan(elsewhere * 1.5 + 0.01)
+  })
+
+  it('says so when a curve is given a tension outside 0-1, or a tube a radius of 0 or less', () => {
+    expect(() => curve([[0, 0, 0], [1, 1, 0], [2, 0, 0]], { tension: 3 })).toThrow(/tension/)
+    expect(() => curve([[0, 0, 0], [1, 0, 0]]).tube({ radius: -0.1 })).toThrow(/radius/)
+  })
+})
+
+describe('materials and geometry, batch 3', () => {
+  it("keeps a colour map sRGB when the same texture is a data map elsewhere, in either order", () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const a = new Texture({ image: { data: new Uint8Array(4), width: 1, height: 1 } })
+      new Material({ map: a })
+      new Material({ bumpMap: a })
+      expect(a.colorSpace).toBe('srgb')
+      const b = new Texture({ image: { data: new Uint8Array(4), width: 1, height: 1 } })
+      new Material({ bumpMap: b })
+      expect(b.colorSpace).toBe('linear')
+      new Material({ map: b })
+      expect(b.colorSpace).toBe('srgb')
+      // a data map alone is switched as before
+      const c = new Texture({ image: { data: new Uint8Array(4), width: 1, height: 1 } })
+      new Material({ normalMap: c })
+      expect(c.colorSpace).toBe('linear')
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
+  it("lets a copy's worked-out normals follow its own edits, and leaves them out of JSON", () => {
+    const g = new Geometry({ positions: [0, 0, 0, 1, 0, 0, 0, 1, 0] })
+    expect(g.normals[2]).toBeCloseTo(1)
+    const copy = g.clone()
+    // turn the copy's triangle round: its normal turns with it
+    copy.positions.set([0, 0, 0, 0, 1, 0, 1, 0, 0])
+    copy.needsUpdate()
+    expect(copy.normals[2]).toBeCloseTo(-1)
+    expect(g.toJSON().normals).toBeUndefined()
+  })
+})
+
+describe('charts, batch 3', () => {
+  const settle = (/** @type {Scene} */ scene) => { for (let k = 0; k < 120; k++) scene.update(1 / 60, k / 60) }
+
+  it('labels a time axis by its ticks: midnight with its date over more than a day', async () => {
+    const { scaleTime } = await import('../src/charts/scales.js')
+    const s = scaleTime({ domain: ['2026-03-01T00:00', '2026-03-03T00:00'] })
+    const labels = s.ticks().map(s.format)
+    expect(labels.filter((l) => /\d{2}:\d{2}/.test(l)).length).toBeLessThan(labels.length)
+    expect(labels[0]).not.toMatch(/\d{2}:\d{2}/)
+  })
+
+  it("stacks an area on the line below as drawn, where that series has no point", () => {
+    const scene = new Scene()
+    // b has no point at x 1: a's top there sits on b's line between 0 and 2, not on nothing
+    const data = [{ x: 0, s: 'b', y: 2 }, { x: 2, s: 'b', y: 2 }, { x: 0, s: 'a', y: 1 }, { x: 1, s: 'a', y: 1 }, { x: 2, s: 'a', y: 1 }]
+    const c = /** @type {any} */ (scene.add(chart({ mark: 'area', data, x: 'x', y: 'y', color: 's', stack: true, transition: false })))
+    settle(scene)
+    const dots = c.marks.find((/** @type {any} */ m) => m.constructor.type === 'points')
+    const tops = dots.data.map((/** @type {any} */ r, /** @type {number} */ i) => [r.s, r.x, +c.scales.y.invert(dots.geometry.positions[i * 3 + 1]).toFixed(3)])
+    const a = tops.filter((/** @type {any[]} */ t) => t[0] === 'a').map((/** @type {any[]} */ t) => t[2])
+    expect(a).toEqual([3, 3, 3])
+  })
+})
+
+describe('ticks, batch 3', () => {
+  it("labels zero '0', never '-0', and gives a narrow log axis ticks", async () => {
+    const { scaleLinear, scaleLog } = await import('../src/charts/scales.js')
+    const lin = scaleLinear({ domain: [-0.3, 0.3], nice: true })
+    expect(lin.ticks().map(lin.format)).not.toContain('-0')
+    expect(scaleLog({ domain: [3, 4] }).ticks().length).toBeGreaterThan(2)
+    expect(scaleLog({ domain: [300, 450] }).ticks().length).toBeGreaterThan(2)
+  })
+})
+
+describe('particles, batch 3', () => {
+  it('gives each new burst colour its own palette once all 255 are in use', () => {
+    const e = new Emitter({ rate: 0, lifetime: 10, max: 400 })
+    const hex = (k) => '#' + (k * 101).toString(16).padStart(6, '0')
+    for (let k = 1; k <= 260; k++) e.burst(1, { color: hex(k) })
+    e.step(0.1)
+    const c = e.geometry.colors, at = (i) => Array.from(c.subarray(i * 3, i * 3 + 3)).join()
+    // the last few bursts each keep their own colour, rather than all sharing palette 1
+    const last = [255, 256, 257, 258, 259].map(at)
+    expect(new Set(last).size).toBe(5)
+  })
+})
+
+describe('motion, batch 3', () => {
+  it("keeps face()'s default up in the parent's space, as the direction is", () => {
+    // the parent turned a quarter about z: its +Y is the world's -X
+    const parent = new Group({ rotation: [0, 0, Math.PI / 2] })
+    const node = new Group()
+    parent.add(node)
+    face(node, [0, 0, -1])
+    const up = new Vec3(0, 1, 0).applyQuaternion(node.quaternion).toArray().map((v) => Math.round(v * 1e6) / 1e6 + 0)
+    expect(up).toEqual([0, 1, 0])
+  })
+})
+
+describe('animation, batch 3', () => {
+  it('keeps playing a clip played again while it fades out to stop', () => {
+    const node = new Group()
+    const clip = new Animation('Rise', [{ node, path: 'position', weights: null, times: new Float32Array([0, 2]), values: new Float32Array([0, 0, 0, 0, 2, 0]), interpolation: 'LINEAR' }])
+    clip.play()
+    clip.fadeTo(0, 1, true)
+    clip.step(0.5)
+    clip.play()
+    clip.step(1)
+    expect(clip.playing).toBe(true)
+    expect(clip.weight).toBe(1)
+  })
+})
+
+describe('timelines, batch 3', () => {
+  it('stops at the start when playing backwards, or loops round', () => {
+    const seen = []
+    const story = new Timeline({ speed: -1 }).add(2, (t) => seen.push(t))
+    story.seek(1).play()
+    story.update(5)
+    expect(story.time).toBe(0)
+    expect(story.playing).toBe(false)
+    // played again from the start it would run backwards from: from the end
+    story.play()
+    story.update(0.5)
+    expect(story.time).toBe(1.5)
+
+    const round = new Timeline({ speed: -1, loop: true }).add(2, () => {})
+    round.seek(0.5).play()
+    round.update(1)
+    expect(round.time).toBeCloseTo(1.5)
+    expect(round.playing).toBe(true)
   })
 })

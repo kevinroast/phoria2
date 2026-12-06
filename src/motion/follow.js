@@ -62,11 +62,12 @@ export function face(node, direction, options = {}) {
   checkOptions('face()', options, FACE_OPTIONS, FACE_HINTS)
   const forward = /** @type {Forward} */ (options.forward === undefined ? '-z' : checkOneOf('face()', 'forward', options.forward, FORWARD))
   const ahead = node.position.clone().add(Vec3.fromInput(direction, 'face()'))
-  let up = options.up === undefined ? undefined : Vec3.fromInput(options.up, 'face() up')
+  // up is in the parent's space, as the direction is: its +Y unless told otherwise
+  const up = options.up === undefined ? new Vec3(0, 1, 0) : Vec3.fromInput(options.up, 'face() up')
   const parent = node.parent
   if (parent) {
     const m = parent.updateWorld().worldMatrix
-    if (up) up = transformMat4(up, up.add(node.position), m).sub(transformMat4(new Vec3(), node.position, m))
+    transformMat4(up, up.add(node.position), m).sub(transformMat4(new Vec3(), node.position, m))
     transformMat4(ahead, ahead, m)
   }
   node.lookAt(ahead, up)

@@ -25,8 +25,9 @@ export const DRAG_START = 4
  *   smallest height of the view (default 0.1)
  * @property {number} [maxDistance] how far zooming goes; for an orthographic camera, the largest height
  *   of the view (default Infinity)
- * @property {number} [minPitch] radians below the horizon (default just short of straight down)
- * @property {number} [maxPitch] radians above it (default just short of straight up)
+ * @property {number} [minPitch] the lowest the camera goes: radians above the target's horizon, negative below it - 0
+ *   keeps it above the ground (default just short of -π/2, looking straight up from below)
+ * @property {number} [maxPitch] the highest it goes, likewise (default just short of π/2, looking straight down)
  */
 
 const OPTIONS = ['enabled', 'mode', 'rotateSpeed', 'zoomSpeed', 'zoom', 'zoomToCursor', 'pan', 'inertia', 'smoothing', 'autoRotate',

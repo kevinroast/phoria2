@@ -208,7 +208,8 @@ Everything in a scene is a node. Node options (all optional): `name`, `position`
 `pickable` (default true), `userData`, `children`, `onUpdate`, `clip` (a section plane - see
 Cutaways), `showFrom` (`(camera) => boolean`: draw the subtree only for the cameras it returns true
 for - a wall seen from behind, a label on the near side), `matrixAutoUpdate` (default true; false
-keeps a still node's matrix as it is, until `updateMatrix()`), plus the interaction options below.
+keeps a still node's matrix as it is, until `updateMatrix()`), `matrix` (16 numbers, column by column: a still
+node's own matrix, as `toJSON()` writes one), plus the interaction options below.
 
 ```js
 const group = view.scene.add(new Group({ position: [0, 1, 0] }))   // add() returns what it added

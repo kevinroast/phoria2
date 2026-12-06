@@ -329,7 +329,15 @@
               "type": "number"
             },
             "far": {
-              "type": "number"
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The far plane's distance; null for none (Infinity, as JSON writes it)."
             },
             "target": {
               "$ref": "#/$defs/vec3",
@@ -367,7 +375,15 @@
               "type": "number"
             },
             "far": {
-              "type": "number"
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The far plane's distance; null for none (Infinity, as JSON writes it)."
             },
             "target": {
               "$ref": "#/$defs/vec3",
@@ -651,6 +667,15 @@
         },
         "matrixAutoUpdate": {
           "type": "boolean"
+        },
+        "matrix": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 16,
+          "maxItems": 16,
+          "description": "The local matrix, column by column - for a node with matrixAutoUpdate: false."
         },
         "children": {
           "type": "array",

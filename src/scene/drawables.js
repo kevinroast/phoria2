@@ -654,8 +654,9 @@ export class InstancedMesh extends Mesh {
 
   /**
    * @internal Each instance's world box, as its low and high corners - for fitting a view round the
-   * instances themselves rather than the box round them all.
-   * @param {(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number) => void} fn
+   * instances themselves rather than the box round them all. Hidden instances (scale 0) are left
+   * out, so each box comes with its instance's index.
+   * @param {(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, index: number) => void} fn
    */
   eachInstanceBox(fn) {
     if (!this.count || !this.geometry.vertexCount) return
@@ -676,7 +677,7 @@ export class InstancedMesh extends Mesh {
       const hx = Math.abs(m[0]) * ex + Math.abs(m[4]) * ey + Math.abs(m[8]) * ez
       const hy = Math.abs(m[1]) * ex + Math.abs(m[5]) * ey + Math.abs(m[9]) * ez
       const hz = Math.abs(m[2]) * ex + Math.abs(m[6]) * ey + Math.abs(m[10]) * ez
-      fn(x - hx, y - hy, z - hz, x + hx, y + hy, z + hz)
+      fn(x - hx, y - hy, z - hz, x + hx, y + hy, z + hz, i)
     }
   }
 

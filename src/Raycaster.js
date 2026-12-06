@@ -55,7 +55,8 @@ const POSED_BOX = new Box3()
 // The ray in the mesh's own space, and one triangle's answer:
 const LOCAL = new Ray(), TRIANGLE = { t: 0, u: 0, v: 0 }
 // what is being tested - its positions and index, and how:
-const TESTING = { p: /** @type {ArrayLike<number>} */ ([]), idx: /** @type {ArrayLike<number> | null} */ (null), cullBack: true, cut: false }
+// and the stretch of LOCAL that counts: the raycaster's near to far, in the mesh's own units
+const TESTING = { p: /** @type {ArrayLike<number>} */ ([]), idx: /** @type {ArrayLike<number> | null} */ (null), cullBack: true, cut: false, tMin: 0, tMax: Infinity }
 // the nearest triangle hit so far: how far along LOCAL, where on it, which, and its corners
 const FOUND = { t: Infinity, u: 0, v: 0, face: -1, i0: 0, i1: 0, i2: 0 }
 // where that is in the world, and the face's normal there (PLACED.normal: whether there is one)
@@ -83,6 +84,8 @@ function tryTriangle(f) {
   c.set(p[i2 * 3], p[i2 * 3 + 1], p[i2 * 3 + 2])
   if (!LOCAL.hitTriangle(a, b, c, TESTING.cullBack, TRIANGLE)) return
   const t = TRIANGLE.t
+  // nearer than near or past far isn't there: a further face of the same mesh may still be
+  if (t < TESTING.tMin || t > TESTING.tMax) return
   // a hit on the cut-away side isn't there
   if (TESTING.cut) {
     const o = LOCAL.origin, d = LOCAL.direction
@@ -605,6 +608,11 @@ export class Raycaster {
     const o = this.ray.origin, d = this.ray.direction
     LOCAL.origin.set(o[0], o[1], o[2]).applyMatrix4(inverse)
     LOCAL.direction.set(o[0] + d[0], o[1] + d[1], o[2] + d[2]).applyMatrix4(inverse).sub(LOCAL.origin).normalize()
+    // near and far along it: a unit of LOCAL is this long in the world
+    const ld = LOCAL.direction
+    const k = Math.hypot(world[0] * ld[0] + world[4] * ld[1] + world[8] * ld[2], world[1] * ld[0] + world[5] * ld[1] + world[9] * ld[2], world[2] * ld[0] + world[6] * ld[1] + world[10] * ld[2]) || 1
+    TESTING.tMin = this.near / k
+    TESTING.tMax = this.far / k
     // its box next: a ray through the sphere of a long thin shape mostly misses the shape
     if (!empty && missesBox(box)) return false
     TESTING.p = deformed ? posedPositions(/** @type {any} */ (mesh)) : g.positions

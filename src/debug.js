@@ -280,9 +280,9 @@ export class DebugDraw {
       const node = /** @type {any} */ (hovered.node)
       // an instance's own box, or the whole node's
       if (hovered.instance !== null && typeof node.eachInstanceBox === 'function') {
-        let i = 0
-        node.eachInstanceBox((x0, y0, z0, x1, y1, z1) => {
-          if (i++ === hovered.instance) this.#box(new Box3([x0, y0, z0], [x1, y1, z1]), COLORS.bounds)
+        // by the index each box comes with: hidden instances have none, so counting the boxes would run ahead
+        node.eachInstanceBox((x0, y0, z0, x1, y1, z1, index) => {
+          if (index === hovered.instance) this.#box(new Box3([x0, y0, z0], [x1, y1, z1]), COLORS.bounds)
         })
       } else this.#box(node.expandBounds(new Box3()), COLORS.bounds)
       return

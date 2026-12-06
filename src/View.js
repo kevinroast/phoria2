@@ -185,11 +185,30 @@ export class View {
   /** @type {OrbitControl | null} */ controls = null
   /** Seconds the loop has run. */
   time = 0
-  /** Light the scene when it has none. */
-  autoLight = true
+  #autoLight = true
+  /** Light the scene when it has none. Changing it draws again. */
+  get autoLight() { return this.#autoLight }
+  set autoLight(v) {
+    if (!!v === this.#autoLight) return
+    this.#autoLight = !!v
+    this.#dirty = true
+    this.#schedule()
+  }
   maxDelta = 0.1
-  /** When to draw. @type {RenderMode} */
-  renderMode = 'auto'
+  /** @type {RenderMode} */ #renderMode = 'auto'
+  /**
+   * When to draw. Changing it draws once in the new mode - which, for 'auto', takes the scene as it is
+   * to watch for changes from, and for 'always' starts the loop.
+   * @returns {RenderMode}
+   */
+  get renderMode() { return this.#renderMode }
+  set renderMode(v) {
+    const mode = checkOneOf('View', 'renderMode', v, ['auto', 'always', 'manual'])
+    if (mode === this.#renderMode) return
+    this.#renderMode = mode
+    this.#dirty = true
+    this.#schedule()
+  }
   /** @internal The last frame drawn. @type {FrameDescription | null} */
   lastFrame = null
 
@@ -335,7 +354,7 @@ export class View {
     if (options.autoLight !== undefined) this.autoLight = !!options.autoLight
     if (options.reducedMotion !== undefined) this.#setMotion(options.reducedMotion)
     if (options.maxDelta !== undefined) this.maxDelta = checkRange('View', 'maxDelta', options.maxDelta, 0, Infinity, { above: true })
-    if (options.renderMode !== undefined) this.renderMode = checkOneOf('View', 'renderMode', options.renderMode, ['auto', 'always', 'manual'])
+    if (options.renderMode !== undefined) this.renderMode = options.renderMode
     if (options.pixelRatio !== undefined) {
       this.#pixelRatio = checkRange('View', 'pixelRatio', options.pixelRatio, 0, Infinity, { above: true })
       this.#explicitPixelRatio = true
@@ -1287,6 +1306,13 @@ export class View {
     if (o.label !== undefined && typeof o.label !== 'function') fail('View', `keyboard.label is a function (hit) => text, got ${describe(o.label)}`)
     this.#load.keyboard(({ Keyboard }) => {
       if (this.#disposed) return
+      // the label and role the description gave the canvas taken back first: the keyboard keeps what
+      // the canvas had of its own, to put back on dispose, and labels it from here (setDescription)
+      if (this.#description !== null) {
+        this.canvas.removeAttribute('aria-label')
+        if (this.#gaveRole) this.canvas.removeAttribute('role')
+        this.#gaveRole = false
+      }
       this.#keyboard = new Keyboard(this, {
         focus: (hit) => {
           this.#keyFocus = hit

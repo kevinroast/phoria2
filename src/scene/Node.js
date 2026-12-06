@@ -1,6 +1,7 @@
 import * as mat3 from '../math/mat3.js'
 import * as mat4 from '../math/mat4.js'
 import * as quat from '../math/quat.js'
+import * as vec3 from '../math/vec3.js'
 import { Box3 } from '../value/Box3.js'
 import { Color } from '../value/Color.js'
 import { Euler } from '../value/Euler.js'
@@ -60,6 +61,9 @@ const X_AXIS = [1, 0, 0], Y_AXIS = [0, 1, 0], Z_AXIS = [0, 0, 1]
  * @property {boolean} [visible]
  * @property {boolean} [pickable] include in view.pick() (default true)
  * @property {boolean} [matrixAutoUpdate] recompose the local matrix each frame (default true)
+ * @property {ArrayLike<number>} [matrix] the local matrix, 16 numbers column by column - for a node with
+ *   matrixAutoUpdate: false, as toJSON() writes one (otherwise the next frame makes it again from
+ *   position, rotation and scale)
  * @property {Node[]} [children]
  * @property {Record<string, unknown>} [userData] anything of your own
  * @property {UpdateHandler | UpdateHandler[]} [onUpdate]
@@ -83,7 +87,7 @@ const X_AXIS = [1, 0, 0], Y_AXIS = [0, 1, 0], Z_AXIS = [0, 0, 1]
  */
 
 export const NODE_OPTIONS = ['name', 'position', 'rotation', 'quaternion', 'scale', 'visible', 'pickable',
-  'matrixAutoUpdate', 'children', 'userData', 'onUpdate', 'tooltip', 'highlight', 'highlightWhole', 'onHover', 'onClick', 'showFrom', 'clip', 'onDrag', 'outline']
+  'matrixAutoUpdate', 'matrix', 'children', 'userData', 'onUpdate', 'tooltip', 'highlight', 'highlightWhole', 'onHover', 'onClick', 'showFrom', 'clip', 'onDrag', 'outline']
 
 // three.js habits that would otherwise fail with a plain "unknown option"
 export const NODE_HINTS = {
@@ -213,6 +217,17 @@ export class Node {
     if (options.visible !== undefined) this.visible = !!options.visible
     if (options.pickable !== undefined) this.pickable = !!options.pickable
     if (options.matrixAutoUpdate !== undefined) this.matrixAutoUpdate = !!options.matrixAutoUpdate
+    if (options.matrix !== undefined) {
+      const m = options.matrix
+      if (!m || typeof m !== 'object' || m.length !== 16 || !Array.from(m).every((v) => typeof v === 'number' && Number.isFinite(v))) {
+        fail(owner, `'matrix' is 16 numbers, column by column, got ${describe(m)}`)
+      }
+      this.matrix.set(m)
+    } else if (!this.matrixAutoUpdate) {
+      // a still node's matrix, made once from where it was put - Node's own, as a subclass's
+      // (a camera aiming at its target) isn't set up yet
+      Node.prototype.updateMatrix.call(this)
+    }
     if (options.userData !== undefined) this.userData = options.userData
     if (options.onUpdate) [options.onUpdate].flat().forEach((fn) => this.onUpdate(fn))
     for (const key of ['tooltip', 'onHover', 'onClick', 'showFrom', 'onDrag']) {
@@ -515,22 +530,25 @@ export class Node {
    */
   lookAt(target, up) {
     const at = target instanceof Node ? target.updateWorld().worldPosition : Vec3.fromInput(target, this.constructor.name)
-    const toward = up === undefined ? UP : Vec3.fromInput(up, `${this.constructor.name}.lookAt() up`).normalize()
+    const toward = up === undefined ? new Vec3(0, 1, 0) : Vec3.fromInput(up, `${this.constructor.name}.lookAt() up`).normalize()
     this.updateWorld()
-    const eye = this.worldPosition
+    // worked out in the parent's space, where the node's position and turn are: the target and up
+    // taken into it, so the parent's own turn, scale - uneven or mirroring - carry -Z onto the target
+    if (this.#parent) {
+      const inverse = this.#parent.worldMatrix.clone().invert()
+      at.applyMatrix4(inverse)
+      vec3.transformMat3(toward, toward, mat3.fromMat4(tmpMat3, inverse))
+      toward.normalize()
+    }
+    const eye = this.position
     if (eye.equals(at, 1e-9)) return this
     // looking straight along up leaves the roll undefined: lean toward another axis instead
     const dir = at.clone().sub(eye).normalize()
     const along = Math.abs(dir.dot(toward)) > 0.9999
     const lean = along ? (Math.abs(toward[1]) > 0.9 ? [0, 0, -1] : UP) : toward
     mat4.targetTo(tmpMat, eye, at, lean)
-    const world = quat.fromMat3(new Float32Array(4), mat3.fromMat4(tmpMat3, tmpMat))
-    // into the parent's frame
-    if (this.#parent) {
-      const parentRot = quat.normalize(new Float32Array(4), quat.fromMat3(new Float32Array(4), normalizedRotation(this.#parent.worldMatrix)))
-      quat.multiply(world, quat.invert(parentRot, parentRot), world)
-    }
-    this.quaternion.copy(quat.normalize(world, world))
+    const q = quat.fromMat3(new Float32Array(4), mat3.fromMat4(tmpMat3, tmpMat))
+    this.quaternion.copy(quat.normalize(q, q))
     return this
   }
 
@@ -583,9 +601,15 @@ export class Node {
     return new Quat(q[0], q[1], q[2], q[3]).normalize()
   }
 
-  /** World scale as of the last update. @returns {Vec3} */
+  /**
+   * World scale as of the last update. A mirroring transform shows as a negative x, so this and
+   * worldQuaternion make the world matrix's turn and scale again.
+   * @returns {Vec3}
+   */
   get worldScale() {
-    return this.worldMatrix.getScale()
+    const s = this.worldMatrix.getScale()
+    if (mat4.determinant(this.worldMatrix) < 0) s[0] = -s[0]
+    return s
   }
 
   /** World space bounds of this node and its descendants, brought up to date first. @returns {Box3} */
@@ -705,7 +729,11 @@ export class Node {
     if (!this.scale.equals([1, 1, 1])) json.scale = this.scale.toArray()
     if (!this.visible) json.visible = false
     if (!this.pickable) json.pickable = false
-    if (!this.matrixAutoUpdate) json.matrixAutoUpdate = false
+    // a still node's matrix may be its own, set by hand rather than made from position, rotation and scale
+    if (!this.matrixAutoUpdate) {
+      json.matrixAutoUpdate = false
+      json.matrix = Array.from(this.matrix)
+    }
     if (this.highlight) json.highlight = this.highlight.getStyle()
     else if (this.highlight === false) json.highlight = false
     if (this.highlightWhole) json.highlightWhole = true
@@ -760,12 +788,14 @@ function toNode(n) {
   return fail('Node', `add() expects nodes, got ${describe(n)}`)
 }
 
-// The rotation part of a matrix with any scale divided out, as a 3x3.
+// The rotation part of a matrix with any scale divided out, as a 3x3 - a turn, always: a mirroring
+// matrix has its x axis flipped back (its mirror is worldScale's negative x)
 /** @param {Float32Array} m @returns {Float32Array} */
 function normalizedRotation(m) {
   const out = mat3.fromMat4(new Float32Array(9), m)
+  const flip = mat4.determinant(m) < 0
   for (let c = 0; c < 3; c++) {
-    const len = Math.hypot(out[c * 3], out[c * 3 + 1], out[c * 3 + 2]) || 1
+    const len = (Math.hypot(out[c * 3], out[c * 3 + 1], out[c * 3 + 2]) || 1) * (flip && c === 0 ? -1 : 1)
     out[c * 3] /= len
     out[c * 3 + 1] /= len
     out[c * 3 + 2] /= len

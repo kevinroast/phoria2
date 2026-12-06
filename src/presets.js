@@ -1,6 +1,6 @@
 // Named camera setups for the common business views: an isometric diorama, a plan from above, a
 // front or side elevation, or a plain perspective. The View fits a preset camera to the scene.
-import { OrthographicCamera, PerspectiveCamera } from './scene/cameras.js'
+import { OrthographicCamera, PerspectiveCamera, upFor } from './scene/cameras.js'
 import { Vec3 } from './value/Vec3.js'
 import { fail, didYouMean } from './validate.js'
 
@@ -72,7 +72,9 @@ const LOW = 0.12
 export function fitPoints(points, direction, { aspect, fov, padding = 0 }) {
   const scale = 1 + padding, wide = aspect > 0 ? aspect : 1
   const ahead = new Vec3(-direction[0], -direction[1], -direction[2])
-  const right = ahead.clone().cross(Math.abs(ahead[1]) > 0.9999 ? [0, 0, -1] : [0, 1, 0]).normalize()
+  // the camera's own axes: its up chosen as it will choose it, so a view looking nearly straight down
+  // fits what it will show
+  const right = ahead.clone().cross(upFor(ahead)).normalize()
   const up = right.clone().cross(ahead)
   const axes = [right, up, ahead]
   // the points in the camera's axes, and the middle of their spread

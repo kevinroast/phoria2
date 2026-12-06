@@ -44,6 +44,9 @@ export class Animation {
 
   /** Start (or carry on) playing - from the start again, for a clip that doesn't loop and has finished. @returns {this} */
   play() {
+    // fading out to stop, from another clip's crossfade: played again, it eases back in as long as it
+    // has been fading, rather than stopping when the fade ends
+    if (this.fade?.stop) this.fadeTo(1, this.fade.elapsed)
     if (!this.loop && this.duration) {
       // already at the end it plays towards: start over - from the last frame, when playing backwards
       if (this.speed >= 0 && this.time >= this.duration) this.seek(0)

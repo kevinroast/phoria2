@@ -118,8 +118,11 @@ function paintLabel(ctx, el, frame, scale) {
   const r = el.getBoundingClientRect(), cs = getComputedStyle(el)
   const x = (r.left - frame.left) * scale, y = (r.top - frame.top) * scale
   const w = r.width * scale, h = r.height * scale
+  // its opacity as shown - 0 for one faded right out, not taken for 'none given'
+  const opacity = parseFloat(el.style.opacity || cs.opacity)
+  if (opacity <= 0) return
   ctx.save()
-  ctx.globalAlpha = parseFloat(el.style.opacity || cs.opacity) || 1
+  ctx.globalAlpha = Number.isFinite(opacity) ? Math.min(1, opacity) : 1
   if (!/rgba\(.*,\s*0\)$|transparent/.test(cs.backgroundColor)) {
     ctx.fillStyle = cs.backgroundColor
     ctx.beginPath()

@@ -17,7 +17,7 @@ import { EASES } from './ease.js'
 /**
  * @typedef {object} TimelineOptions
  * @property {boolean} [loop] start again at the end, default false
- * @property {number} [speed] 1 is real time, default 1
+ * @property {number} [speed] 1 is real time, default 1; negative plays backwards
  */
 
 /** @typedef {{ start: number, duration: number, run: (t: number) => void, label: string, ease: (t: number) => number }} Step */
@@ -106,7 +106,11 @@ export class Timeline {
 
   /** @returns {this} */
   play() {
-    if (this.#time >= this.duration && !this.loop) this.#time = 0
+    // at the end it plays towards, not looping: start over from the other end
+    if (!this.loop) {
+      if (this.speed >= 0 && this.#time >= this.duration) this.#time = 0
+      else if (this.speed < 0 && this.#time <= 0) this.#time = this.duration
+    }
     this.#playing = true
     return this
   }
@@ -157,10 +161,12 @@ export class Timeline {
   update(dt) {
     if (this.#playing && this.#steps.length) {
       let t = this.#time + dt * this.speed
-      if (t >= this.duration) {
-        if (this.loop && this.duration > 0) t %= this.duration
+      // run off either end - forwards past the last step, or backwards (a negative speed) past the
+      // start: round again when looping, else stop there
+      if (t >= this.duration || t < 0) {
+        if (this.loop && this.duration > 0) t = ((t % this.duration) + this.duration) % this.duration
         else {
-          t = this.duration
+          t = t < 0 ? 0 : this.duration
           this.#playing = false
         }
       }

@@ -169,6 +169,8 @@ const MAPS = MAP_SLOTS.map((m) => m.slot)
 // data maps hold numbers, not colours
 /** @type {Set<string>} */
 const LINEAR_MAPS = new Set(MAP_SLOTS.filter((m) => m.linear).map((m) => m.slot))
+/** Textures in a colour slot somewhere, and those a data slot switched to linear: a texture is one GL texture, in one colour space. */
+const AS_COLOUR = new WeakSet(), SWITCHED = new WeakSet()
 const FLAGS = ['unlit', 'flatShading', 'doubleSided', 'vertexColors', 'depthWrite', 'depthTest', 'sizeAttenuation', 'transparent', 'fog', 'thinWalled']
 const NUMBERS = { opacity: [0, 1], roughness: [0, 1], metalness: [0, 1], emissiveIntensity: [0, Infinity], size: [0, Infinity], width: [0, Infinity],
   alphaTest: [0, 1], normalScale: [-Infinity, Infinity], aoMapIntensity: [0, 1], triplanar: [0, Infinity], bumpScale: [-Infinity, Infinity],
@@ -494,12 +496,25 @@ export class Material {
     }
     if (value instanceof Texture) {
       // a data slot reads its texture as numbers, not colour: one left at the default colour space
-      // (loadTexture('n.png'), say) is switched; one set to srgb on purpose is kept, with a warning
-      if (LINEAR_MAPS.has(slot) && value.colorSpace === 'srgb') {
-        if (!value.colorSpaceSet) {
-          value.colorSpace = 'linear'
+      // (loadTexture('n.png'), say) is switched; one set to srgb on purpose is kept, with a warning.
+      // The switch is the texture's own, so for one that is also a colour map somewhere (an albedo as
+      // a bump map) colour wins: kept sRGB - or put back - with a warning
+      if (LINEAR_MAPS.has(slot)) {
+        if (value.colorSpace === 'srgb') {
+          if (!value.colorSpaceSet && !AS_COLOUR.has(value)) {
+            value.colorSpace = 'linear'
+            SWITCHED.add(value)
+            value.needsUpdate()
+          } else warnOnce(value, `'${slot}' holds data, not colour, so its texture should be colorSpace: 'linear' - this one is 'srgb'${AS_COLOUR.has(value) ? ' as it is a colour map as well' : ''}, and will be decoded as colour`)
+        }
+      } else {
+        AS_COLOUR.add(value)
+        if (SWITCHED.has(value) && value.colorSpace === 'linear') {
+          SWITCHED.delete(value)
+          value.colorSpace = 'srgb'
           value.needsUpdate()
-        } else warnOnce(value, `'${slot}' holds data, not colour, so its texture should be colorSpace: 'linear' - this one is 'srgb', and will be decoded as colour`)
+          warnOnce(value, `'${slot}' is colour, and this texture was switched to linear for a data slot - it is sRGB again, and will be decoded as colour there`)
+        }
       }
       this.#maps[slot] = value
       return
