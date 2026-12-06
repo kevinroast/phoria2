@@ -3,7 +3,7 @@
 // dropped geometry's entry goes with it; dispose() frees the GL objects straight away.
 import { ATTRIBUTES } from './shaders.js'
 import { boundOf } from './glstate.js'
-import { isVideo } from '../material/Texture.js'
+import { isVideo, wrapsOf } from '../material/Texture.js'
 import { freeTarget, makeTarget } from './targets.js'
 import { isInstanced } from '../scene/kinds.js'
 import { warnOnce } from '../validate.js'
@@ -631,9 +631,7 @@ export class Resources {
     } else {
       this.#uploadPixels(texture, entry, image)
     }
-    const wrap = { repeat: gl.REPEAT, clamp: gl.CLAMP_TO_EDGE, mirror: gl.MIRRORED_REPEAT }[texture.wrap]
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, wrap)
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, wrap)
+    setWrap(gl, texture)
     const nearest = texture.filter === 'nearest'
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, nearest ? gl.NEAREST : gl.LINEAR)
     if (texture.mipmaps && (!compressed || compressed.levels.length > 1)) {
@@ -851,9 +849,7 @@ export class Resources {
     // its wrapping and its anisotropic filtering (sharp at glancing angles), set as an image's are
     gl.activeTexture(gl.TEXTURE0 + UPLOAD_UNIT)
     gl.bindTexture(gl.TEXTURE_2D, picture.texture)
-    const wrap = { repeat: gl.REPEAT, clamp: gl.CLAMP_TO_EDGE, mirror: gl.MIRRORED_REPEAT }[rt.wrap]
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, wrap)
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, wrap)
+    setWrap(gl, rt)
     const aniso = this.#anisotropic()
     if (aniso && levels > 1 && rt.filter !== 'nearest') gl.texParameterf(gl.TEXTURE_2D, aniso.ext.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(rt.anisotropy, aniso.max))
     entry = { width, height, samples, levels, picture, draw }
@@ -1102,4 +1098,15 @@ function backToFront(p, n, m, { depth, keys, order, spare, counts }) {
     order[counts[keys[i] >> 8]++] = i
   }
   return order
+}
+
+/**
+ * The bound texture's wrapping, each direction its own (glTF's samplers, a Texture's [u, v]).
+ * @param {WebGL2RenderingContext} gl @param {{ wrap: import('../material/Texture.js').Wrap | [import('../material/Texture.js').Wrap, import('../material/Texture.js').Wrap] }} texture
+ */
+function setWrap(gl, texture) {
+  const modes = { repeat: gl.REPEAT, clamp: gl.CLAMP_TO_EDGE, mirror: gl.MIRRORED_REPEAT }
+  const [s, t] = wrapsOf(texture)
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, modes[s])
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, modes[t])
 }

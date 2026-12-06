@@ -125,6 +125,27 @@ ${MAP_SAMPLERS.map((m) => `#define ${m}Texel texture(${m}, ${m}Coord)`).join('\n
 #endif
 `
 
+/** What a fragment hook's base reads in the passes that draw only a mesh's shape (HOOK_BASE_VALUE). */
+export const HOOK_BASE = /* glsl */ `
+#ifdef HOOK_FRAGMENT
+uniform vec3 uColor;
+#ifndef ALPHA_TEST
+uniform float uOpacity;
+#endif
+#endif
+`
+
+/**
+ * A fragment hook's base in the passes that draw only a mesh's shape, as the picture's starts: the
+ * material's colour times the vertex's (and its instance's), its opacity, and its map where the pass
+ * reads one - so a hook that cuts by colour or alpha cuts the shadow, outline and pick alike.
+ */
+export const HOOK_BASE_VALUE = /* glsl */ `
+    vec4 base = vec4(uColor * vColor, uOpacity);
+#if (defined(ALPHA_TEST) && defined(MAP)) || defined(GLASS_MAP)
+    base *= uMapTexel;
+#endif`
+
 /**
  * A cut-out's alpha test - its opacity and its map's alpha against its threshold - for the passes
  * that draw only a mesh's shape (shadows, the depth prepass, picking, outlines), so each has the
@@ -216,6 +237,7 @@ ${SAMPLING}
 #ifdef HOOK_FRAGMENT
 // a fragment hook's discards cut the shadow too - a dissolving thing casts what is left of it
 in vec3 vColor;
+${HOOK_BASE}
 //@hook uniforms
 #endif
 // a cut-out casts the shadow of what is left of it - leaves, fences, grilles - not of its rectangle
@@ -233,7 +255,7 @@ void main() {
 #endif
 #ifdef HOOK_FRAGMENT
   {
-    vec4 base = vec4(vColor, 1.0);
+${HOOK_BASE_VALUE}
     vec3 emissive = vec3(0.0);
 //@hook fragment
     if (base.a <= 0.0) discard;

@@ -918,7 +918,11 @@
           "enum": ["srgb", "linear"]
         },
         "wrap": {
-          "enum": ["repeat", "clamp", "mirror"]
+          "anyOf": [
+            { "enum": ["repeat", "clamp", "mirror"] },
+            { "type": "array", "items": { "enum": ["repeat", "clamp", "mirror"] }, "minItems": 2, "maxItems": 2 }
+          ],
+          "description": "One for both directions, or [u, v]."
         },
         "repeat": {
           "type": "array",

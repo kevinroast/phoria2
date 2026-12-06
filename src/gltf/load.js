@@ -571,7 +571,7 @@ class Builder {
     const texture = new Texture({
       url,
       colorSpace,
-      wrap: WRAP[sampler.wrapS ?? 10497] ?? 'repeat',
+      wrap: [WRAP[sampler.wrapS ?? 10497] ?? 'repeat', WRAP[sampler.wrapT ?? 10497] ?? 'repeat'],
       filter: sampler.magFilter === 9728 ? 'nearest' : 'linear',
       // glTF UVs start at the image's top left, as phoria2's do
       flipY: false,

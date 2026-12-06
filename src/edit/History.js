@@ -31,20 +31,27 @@ const HINTS = { max: "use 'limit'", size: "use 'limit'", onUpdate: "use 'onChang
  *     history.undo()
  */
 export class History {
-  /** How many steps back are kept. */
-  limit = 100
+  #limit = 100
   /** @type {((history: History) => void) | null} */
   onChange = null
   /** @type {HistoryEntry[]} */ #done = []
   /** @type {HistoryEntry[]} */ #undone = []
 
+  /** How many steps back are kept - made smaller, the oldest go at once. */
+  get limit() { return this.#limit }
+  set limit(n) {
+    if (!Number.isInteger(n) || n < 1) fail('History', `'limit' must be a whole number 1 or more, got ${describe(n)}`)
+    this.#limit = n
+    if (this.#done.length > n) {
+      this.#done.splice(0, this.#done.length - n)
+      this.onChange?.(this)
+    }
+  }
+
   /** @param {HistoryOptions} [options] */
   constructor(options = {}) {
     checkOptions('History', options, HISTORY_OPTIONS, HINTS)
-    if (options.limit !== undefined) {
-      if (!Number.isInteger(options.limit) || options.limit < 1) fail('History', `'limit' must be a whole number 1 or more, got ${describe(options.limit)}`)
-      this.limit = options.limit
-    }
+    if (options.limit !== undefined) this.limit = options.limit
     if (options.onChange != null) {
       if (typeof options.onChange !== 'function') fail('History', `'onChange' must be a function, got ${describe(options.onChange)}`)
       this.onChange = options.onChange
@@ -61,7 +68,7 @@ export class History {
       fail('History', `push() takes { label, undo, redo } with undo and redo functions, got ${describe(entry)}`)
     }
     this.#done.push(entry)
-    if (this.#done.length > this.limit) this.#done.shift()
+    if (this.#done.length > this.#limit) this.#done.splice(0, this.#done.length - this.#limit)
     this.#undone = []
     this.onChange?.(this)
     return this

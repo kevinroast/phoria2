@@ -17,7 +17,8 @@ import { checkOneOf, checkOptions, describe, fail } from '../validate.js'
  * @property {number} [height] in pixels (default 512) - the camera's aspect follows width / height
  * @property {'frame' | 'manual' | number} [update] when it is drawn: 'frame' - each frame the view
  *   draws (default); a number n - every nth; 'manual' - once, then after each needsUpdate()
- * @property {'repeat' | 'clamp' | 'mirror'} [wrap] (default 'clamp')
+ * @property {import('./Texture.js').Wrap | [import('./Texture.js').Wrap, import('./Texture.js').Wrap]} [wrap]
+ *   (default 'clamp'); [u, v] for each direction its own
  * @property {number[]} [repeat] [u, v] (default [1, 1])
  * @property {number[]} [offset] [u, v] (default [0, 0])
  * @property {number} [rotation] radians, about `center` (default 0)

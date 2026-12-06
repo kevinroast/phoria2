@@ -250,7 +250,7 @@ describe('phoria2/gltf', () => {
     expect(Array.from(m.color).map((v) => +v.toFixed(3))).toEqual([0.5, 0.25, 1])
     expect([m.metalness, m.roughness, m.opacity, m.transparent, m.doubleSided, m.emissiveIntensity]).toEqual([0.2, 0.7, 0.5, true, true, 4])
     expect(m.map?.url).toBe('https://example.com/models/paint.png')
-    expect([m.map?.wrap, m.map?.filter, m.map?.flipY]).toEqual(['clamp', 'nearest', false])
+    expect([m.map?.wrap, m.map?.filter, m.map?.flipY]).toEqual([['clamp', 'repeat'], 'nearest', false])
 
     const eye = /** @type {Group} */ (model.find('Eye'))
     expect(model.cameras).toHaveLength(1)

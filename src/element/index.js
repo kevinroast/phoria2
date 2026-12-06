@@ -338,7 +338,11 @@ export class PhoriaView extends Base {
       if (src) {
         const { loadGLTF } = await import('../gltf/index.js')
         const model = await loadGLTF(src)
-        if (!current()) return
+        // overtaken by a newer load (or the tag taken out): never shown, so freed here
+        if (!current()) {
+          model.dispose()
+          return
+        }
         this.#model = view.scene.add(model)
         this.#added.push(model)
         this.#variant()

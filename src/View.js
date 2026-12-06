@@ -1130,8 +1130,9 @@ export class View {
     for (const list of [frame.opaque, frame.transparent]) {
       for (const { node, geometry, instances, material } of list) {
         // a shader hook moves vertices where only the GPU knows, and a cut-out's holes are in its
-        // texture, which the CPU can't read: picked there, however small the scene
-        if (material.shader?.vertex || material.alphaTest > 0) return frame
+        // texture, which the CPU can't read - as are a fragment hook's: picked there, however small
+        // the scene
+        if (material.shader?.vertex || material.shader?.fragment || material.alphaTest > 0) return frame
         const mode = /** @type {any} */ (node).drawMode
         work += instances ? instances.count : mode === 'points' ? geometry.drawnVertices : mode === 'lines' ? geometry.drawnCount / 2 : geometry.drawnCount / 3
         // big enough for the GPU: no need to count the rest (a warehouse's thousands of parts)
@@ -1156,8 +1157,10 @@ export class View {
     const inverse = new Mat4().copy(frame.camera.viewProjection).invert()
     const point = new Vec3(found.ndc[0], found.ndc[1], found.ndc[2]).applyMatrix4(inverse)
     // a cut-out's ray can meet one of its own holes first - a nearer leaf card's empty corner - which
-    // the GPU saw through: the CPU's hit stands only if it is where the GPU found the surface
-    const seenThrough = hit && node.material.alphaTest > 0 && hit.distance < point.distanceTo(raycaster.ray.origin) * 0.999
+    // the GPU saw through (a fragment hook's discards likewise): the CPU's hit stands only if it is
+    // where the GPU found the surface
+    const holes = node.material.alphaTest > 0 || !!node.material.shader?.fragment
+    const seenThrough = hit && holes && hit.distance < point.distanceTo(raycaster.ray.origin) * 0.999
     if (hit && !seenThrough) return hit
     // the ray grazed an edge the GPU drew: place the hit at the depth the GPU found
     const instanced = isInstanced(node), element = found.element

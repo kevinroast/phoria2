@@ -474,7 +474,7 @@ filter does: cyan over magenta is blue), `alphaTest` (cut-outs: drop pixels with
 (options become a Material, as in the constructor; `mesh.geometry = box(2)` likewise).
 
 **Textures**: a map is a url (`map: 'wood.jpg'`), `new Texture({ url | image, ... })` or `await
-loadTexture(url, options)` (resolves when loaded). Options: `wrap` (`'repeat'` | `'clamp'` | `'mirror'`),
+loadTexture(url, options)` (resolves when loaded). Options: `wrap` (`'repeat'` | `'clamp'` | `'mirror'`, or [u, v] of them),
 `repeat` ([u, v] times across), `offset`, `rotation` (radians, about `center`, [0, 0] the corner - [0.5,
 0.5] the middle; applied in that order, as glTF's `KHR_texture_transform`; animate them to scroll or
 spin), `colorSpace` (`'srgb'`; data maps are read as data unless set on purpose), `uvSet` (0, or 1 for

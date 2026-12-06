@@ -86,7 +86,7 @@ export function pointsDefines(item) {
 export function shapePlacement(item) {
   const { node, geometry } = item
   if (skinOf(node, geometry) || morphCount(node, geometry)) return -1
-  return (item.instances ? 1 : 0) | (item.clip ? 2 : 0) | (geometry.uvs2 ? 4 : 0)
+  return (item.instances ? 1 : 0) | (item.clip ? 2 : 0) | (geometry.uvs2 ? 4 : 0) | (geometry.colors ? 8 : 0)
 }
 
 /**
@@ -111,7 +111,12 @@ export function shapeDefines(item, fragmentHook) {
     }
   }
   const hook = hookFor(material)
-  if (hook) defines.push(...passDefines(hook, fragmentHook))
+  if (hook) {
+    const hookDefines = passDefines(hook, fragmentHook)
+    defines.push(...hookDefines)
+    // a fragment hook's base has the vertices' colours, as the picture's has
+    if (hookDefines.includes('HOOK_FRAGMENT') && material.vertexColors && geometry.colors) defines.push('VERTEX_COLORS')
+  }
   return { defines, hook, cutout }
 }
 
@@ -120,8 +125,8 @@ const NORMAL_MATRIX = new Float32Array(9)
 
 /**
  * The uniforms those defines read: the clip's plane, a cut-out's opacity, threshold and map - and,
- * for a fragment hook, the normal matrix, so its normal is the picture's (what it discards by it
- * cut away from shadows, outlines and picking alike).
+ * for a fragment hook, the normal matrix, colour and opacity, so its normal and base are the
+ * picture's (what it discards by them cut away from shadows, outlines and picking alike).
  * @param {{ set: (name: string, value: any) => void, normalMatrix?: (m: ArrayLike<number>) => void }} program
  * @param {DrawItem} item @param {boolean} cutout
  * @param {(t: Texture) => WebGLTexture} texture the GL texture for a map
@@ -131,6 +136,9 @@ export function setShapeUniforms(program, item, cutout, texture) {
   if (item.material.shader?.fragment && program.normalMatrix) {
     if (!mat3.normalFromMat4(NORMAL_MATRIX, item.worldMatrix)) mat3.identity(NORMAL_MATRIX)
     program.normalMatrix(NORMAL_MATRIX)
+    // and its base colour and opacity (HOOK_BASE) - a cut-out sets the opacity below, as well
+    program.set('uColor', item.material.color)
+    program.set('uOpacity', item.material.opacity)
   }
   if (!cutout) return
   const material = item.material

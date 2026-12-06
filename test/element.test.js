@@ -201,6 +201,25 @@ describe('in the page', () => {
     expect(el.model?.find('second')).toBeTruthy()
   })
 
+  it('frees a model whose load a newer src overtook', async () => {
+    const gltf = (name) => new Response(JSON.stringify({ asset: { version: '2.0' }, scenes: [{ nodes: [0] }], scene: 0, nodes: [{ name }] }))
+    /** @type {(r: Response) => void} */
+    let slow = () => {}
+    vi.spyOn(globalThis, 'fetch').mockImplementationOnce(() => new Promise((r) => { slow = r })).mockResolvedValueOnce(gltf('second'))
+    const { Model } = await import('../src/gltf/Model.js')
+    const dispose = vi.spyOn(Model.prototype, 'dispose')
+    const el = connect(tag({ src: 'one.gltf' }))
+    const first = el.ready
+    el.setAttribute('src', 'two.gltf')
+    await el.ready
+    slow(gltf('first'))
+    await first
+    await new Promise((r) => setTimeout(r, 20))
+    expect(el.model?.find('second')).toBeTruthy()
+    expect(dispose).toHaveBeenCalledTimes(1)
+    expect(dispose.mock.contexts[0].find('first')).toBeTruthy()
+  })
+
   it('shows the material variant it names, and changes it live', async () => {
     // a triangle, red in one variant and blue in the other
     const positions = Buffer.from(new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]).buffer).toString('base64')

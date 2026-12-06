@@ -2,7 +2,7 @@
 // number, the instance, point or segment, and the depth - and read it back. One pass however many
 // instances there are, where testing rays against 100,000 instances on the CPU takes milliseconds.
 // Loaded the first time a View picks.
-import { CLIP, COMMON, CUTOUT, LINES_VERTEX, MESH_VERTEX, POINTS_VERTEX } from './shaders.js'
+import { CLIP, COMMON, CUTOUT, HOOK_BASE, HOOK_BASE_VALUE, LINES_VERTEX, MESH_VERTEX, POINTS_VERTEX } from './shaders.js'
 import { hookFor, passDefines, setHookUniforms } from './hooks.js'
 import { pointsDefines, setPlacementUniforms, setShapeUniforms, shapeDefines } from './shape.js'
 import { makeTarget } from './targets.js'
@@ -35,6 +35,7 @@ in vec3 vWorldPosition;
 in vec3 vNormal;
 in vec3 vColor;
 #endif
+${HOOK_BASE}
 //@hook uniforms
 uniform uint uPickId;
 layout(location = 0) out uvec4 pickOut;
@@ -48,7 +49,7 @@ void main() {
 #endif
 #ifdef HOOK_FRAGMENT
   {
-    vec4 base = vec4(vColor, 1.0);
+${HOOK_BASE_VALUE}
     vec3 emissive = vec3(0.0);
     vec3 normal = normalize(vNormal);
 //@hook fragment

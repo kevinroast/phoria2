@@ -5,6 +5,7 @@ import { Emitter } from '../src/particles/index.js'
 import { chart } from '../src/charts/index.js'
 import { Timeline, face } from '../src/motion/index.js'
 import { Animation } from '../src/gltf/Animation.js'
+import { History } from '../src/edit/index.js'
 import { area, triangulate } from '../src/geometry/triangulate.js'
 import { outline } from '../src/geometry/outline.js'
 import { materialFrom } from '../src/gltf/materials.js'
@@ -288,6 +289,32 @@ describe('fragment hooks in the passes that draw only shapes', () => {
     const hooked = [...live].filter((o) => o.kind === 'program' && o.uniforms.some((u) => u.name === 'uNormalMatrix') && o.shaders.some((sh) => sh.source.includes('normal.y > 0.5')))
     expect(hooked.length).toBeGreaterThan(1)
     for (const p of hooked) expect(Array.from(p.values.uNormalMatrix ?? [0]).some((v) => v !== 0)).toBe(true)
+  })
+
+  it("give a hook the picture's base - colour, vertex colours, opacity - so what it discards by colour is cut too", async () => {
+    const { gl, live } = fakeGL()
+    const renderer = new WebGLRenderer({ canvas: fakeCanvas(gl) })
+    renderer.setSize(32, 32)
+    let ready = 0
+    renderer.onReady = () => ready++
+    const scene = new Scene()
+    scene.add(new DirectionalLight({ direction: [0.3, -1, 0.2], castShadow: true }))
+    const g = box()
+    g.colors = new Float32Array(g.vertexCount * 3).fill(0.5)
+    scene.add(new Mesh({ geometry: g, castShadow: true, material: { color: '#ff0000', opacity: 0.5, vertexColors: true, shader: { fragment: 'if (base.r < 0.2) discard;' } } }))
+    const camera = new PerspectiveCamera({ position: [0, 2, 10], target: [0, 0, 0], aspect: 1 })
+    renderer.render(scene, camera)
+    await vi.waitFor(() => expect(ready).toBeGreaterThan(0))
+    renderer.render(scene, camera)
+    const programs = [...live].filter((o) => o.kind === 'program' && o.shaders.some((sh) => sh.source.includes('base.r < 0.2')))
+    // the shape passes' programs: no lighting, and the vertex colours read
+    const shapes = programs.filter((p) => !p.uniforms.some((u) => u.name === 'uRoughness'))
+    expect(shapes.length).toBeGreaterThan(0)
+    for (const p of shapes) {
+      expect(p.shaders.some((sh) => sh.source.includes('#define VERTEX_COLORS'))).toBe(true)
+      expect(Array.from(p.values.uColor ?? [0])).toEqual([1, 0, 0])
+      expect(p.values.uOpacity).toBe(0.5)
+    }
   })
 })
 
@@ -805,5 +832,64 @@ describe('timelines, batch 3', () => {
     round.update(1)
     expect(round.time).toBeCloseTo(1.5)
     expect(round.playing).toBe(true)
+  })
+})
+
+describe('picking fragment hooks, last batch', () => {
+  it("picks a mesh with a fragment hook on the GPU however small the scene - the CPU can't see its discards", () => {
+    const page = fakePage()
+    try {
+      const view = new View({ canvas: page.canvas(), camera: { position: [0, 0, 10], target: [0, 0, 0] } })
+      view.scene.add(new Mesh({ geometry: box(2), material: { shader: { fragment: 'if (vUv.x > 0.5) discard;' } } }))
+      view.render()
+      const gpu = vi.spyOn(view.renderer, 'pick')
+      view.pick(150, 75)
+      expect(gpu).toHaveBeenCalled()
+      view.dispose()
+    } finally {
+      page.restore()
+    }
+  })
+})
+
+describe('texture wrap, last batch', () => {
+  it('wraps each direction its own way - as a glTF sampler can - and keeps it through JSON', () => {
+    const image = { data: new Uint8Array(16).fill(255), width: 2, height: 2 }
+    const t = new Texture({ image, wrap: ['repeat', 'clamp'] })
+    expect(t.wrap).toEqual(['repeat', 'clamp'])
+    expect(new Texture({ image, wrap: ['mirror', 'mirror'] }).wrap).toBe('mirror')
+    expect(() => new Texture({ image, wrap: ['repeat'] })).toThrow("'wrap'")
+    expect(new Texture({ url: 'a.png', wrap: ['clamp', 'repeat'] }).toJSON()).toEqual({ url: 'a.png', wrap: ['clamp', 'repeat'] })
+
+    const fake = fakeGL()
+    /** @type {[number, number][]} */
+    const set = []
+    const gl = new Proxy(fake.gl, {
+      get: (target, key) => {
+        const v = target[key]
+        if (typeof v !== 'function') return v
+        return (/** @type {any[]} */ ...args) => {
+          if (key === 'texParameteri' && (args[1] === target.TEXTURE_WRAP_S || args[1] === target.TEXTURE_WRAP_T)) set.push([args[1], args[2]])
+          return v.apply(target, args)
+        }
+      },
+    })
+    const scene = new Scene()
+    scene.add(new Mesh({ geometry: box(), material: { map: t, unlit: true } }))
+    drawn(scene, gl)
+    expect(set).toContainEqual([fake.gl.TEXTURE_WRAP_S, fake.gl.REPEAT])
+    expect(set).toContainEqual([fake.gl.TEXTURE_WRAP_T, fake.gl.CLAMP_TO_EDGE])
+  })
+})
+
+describe('history, last batch', () => {
+  it('drops the oldest steps at once when its limit is made smaller', () => {
+    const history = new History()
+    for (let i = 0; i < 10; i++) history.push({ label: `step ${i}`, undo: () => {}, redo: () => {} })
+    history.limit = 3
+    expect(history.undoCount).toBe(3)
+    history.push({ label: 'step 10', undo: () => {}, redo: () => {} })
+    expect(history.undoCount).toBe(3)
+    expect(() => { history.limit = 0 }).toThrow("'limit'")
   })
 })

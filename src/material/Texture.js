@@ -20,7 +20,8 @@ import { checkNumber, checkOneOf, checkOptions, describe, fail } from '../valida
  *   loop, and texture.image is its <video> to pause, seek or unmute
  * @property {'srgb' | 'linear'} [colorSpace] 'srgb' for colour maps (default), 'linear' for data
  *   maps such as normal and roughness maps
- * @property {'repeat' | 'clamp' | 'mirror'} [wrap] (default 'repeat')
+ * @property {Wrap | [Wrap, Wrap]} [wrap] (default 'repeat'); [u, v] for each direction its own -
+ *   ['repeat', 'clamp'] repeats across and stops at the top and bottom
  * @property {number[]} [repeat] [u, v] (default [1, 1])
  * @property {number[]} [offset] [u, v] (default [0, 0])
  * @property {number} [rotation] turns the image on the surface, in radians, about `center` (default 0)
@@ -35,6 +36,9 @@ import { checkNumber, checkOneOf, checkOptions, describe, fail } from '../valida
  * @property {boolean} [flipY] flip on upload; false for glTF-style UVs (default false)
  */
 
+/** How a map carries on past its edges. @typedef {'repeat' | 'clamp' | 'mirror'} Wrap */
+const WRAPS = ['repeat', 'clamp', 'mirror']
+
 const OPTIONS = ['image', 'url', 'colorSpace', 'wrap', 'repeat', 'offset', 'rotation', 'center', 'uvSet', 'filter', 'mipmaps', 'anisotropy', 'flipY']
 const DEFAULTS = { colorSpace: 'srgb', wrap: 'repeat', repeat: [1, 1], offset: [0, 0], rotation: 0, center: [0, 0], uvSet: 0, filter: 'linear',
   mipmaps: true, anisotropy: 8, flipY: false }
@@ -42,7 +46,8 @@ const DEFAULTS = { colorSpace: 'srgb', wrap: 'repeat', repeat: [1, 1], offset: [
 const HINTS = {
   src: "use 'url' for the image address",
   encoding: "use colorSpace: 'srgb' | 'linear'",
-  wrapS: "use wrap: 'repeat' | 'clamp' | 'mirror' (applies to both directions)",
+  wrapS: "use wrap: 'repeat' | 'clamp' | 'mirror' for both directions, or [u, v] for each",
+  wrapT: "use wrap: 'repeat' | 'clamp' | 'mirror' for both directions, or [u, v] for each",
   maxAnisotropy: "use 'anisotropy' - samples along glancing angles, 1 for off",
   channel: "use 'uvSet' - 0 for the first UV set, 1 for the second",
   texCoord: "use 'uvSet' - 0 for the first UV set, 1 for the second",
@@ -74,7 +79,7 @@ export class Texture {
   #colorSpace = 'srgb'
   /** set by the app, rather than left to its default - a material's data slot leaves it alone then */
   #colorSpaceSet = false
-  /** @type {'repeat' | 'clamp' | 'mirror'} */
+  /** One for both directions, or [u, v]. Call needsUpdate() after changing it. @type {Wrap | [Wrap, Wrap]} */
   wrap = 'repeat'
   repeat = [1, 1]
   offset = [0, 0]
@@ -109,7 +114,7 @@ export class Texture {
     const o = { ...DEFAULTS, ...options }
     this.#colorSpace = checkOneOf('Texture', 'colorSpace', o.colorSpace, ['srgb', 'linear'])
     this.#colorSpaceSet = options.colorSpace !== undefined
-    this.wrap = checkOneOf('Texture', 'wrap', o.wrap, ['repeat', 'clamp', 'mirror'])
+    this.wrap = wrapOption(o.wrap)
     this.filter = checkOneOf('Texture', 'filter', o.filter, ['linear', 'nearest'])
     this.repeat = pair('repeat', o.repeat)
     this.offset = pair('offset', o.offset)
@@ -363,6 +368,20 @@ function loaded(video) {
  */
 export function loadTexture(url, options = {}) {
   return new Texture({ ...options, url }).ready
+}
+
+/**
+ * A texture's wrap as [u, v].
+ * @param {{ wrap: Wrap | [Wrap, Wrap] }} texture @returns {[Wrap, Wrap]}
+ */
+export const wrapsOf = (texture) => (typeof texture.wrap === 'string' ? [texture.wrap, texture.wrap] : texture.wrap)
+
+/** The wrap option: one for both, or [u, v] - one when they're the same. @param {unknown} v @returns {Wrap | [Wrap, Wrap]} */
+function wrapOption(v) {
+  if (!Array.isArray(v)) return /** @type {Wrap} */ (checkOneOf('Texture', 'wrap', v, WRAPS))
+  if (v.length !== 2) fail('Texture', `'wrap' is 'repeat', 'clamp' or 'mirror', or [u, v] of them, got ${describe(v)}`)
+  const u = /** @type {Wrap} */ (checkOneOf('Texture', 'wrap', v[0], WRAPS)), w = /** @type {Wrap} */ (checkOneOf('Texture', 'wrap', v[1], WRAPS))
+  return u === w ? u : [u, w]
 }
 
 /** @param {string} name @param {unknown} v @returns {number[]} */
