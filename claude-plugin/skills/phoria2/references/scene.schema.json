@@ -220,6 +220,10 @@
               "type": "number",
               "description": "Show the label only when zoomed in this far: CSS pixels to one world unit at its point (0, always).",
               "minimum": 0
+            },
+            "render": {
+              "enum": ["html", "gpu"],
+              "description": "'html' (default): an element over the canvas, styled by CSS. 'gpu': drawn by the GPU over the picture - for thousands of labels - in the font, colour and text-shadow (as a halo) its CSS class gives."
             }
           },
           "unevaluatedProperties": false

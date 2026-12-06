@@ -24,6 +24,7 @@ import { lightBehind, TONE_MAPPING } from './tone.js'
 /** @import { Texture } from '../material/Texture.js' */
 /** @import { Environment, Passes } from './passes.js' */
 /** @import { GPUHit } from './picking.js' */
+/** @import { TextBatch } from './text.js' */
 /** @import { ShadowMap } from './passes.js' */
 /** @import { Occlusion } from './effects.js' */
 /** @import { Target } from './targets.js' */
@@ -570,12 +571,13 @@ export class WebGLRenderer {
    * into `target`; with `linear`, in linear light into float targets and encoded to sRGB at the end
    * (where float targets can be drawn to) - the same picture, but blending in linear light.
    * With `accumulate`, a refine sample: drawn in linear light and averaged in, the average shown
-   * when it says (see Accumulate) - only where float targets can be drawn to (canRefine).
+   * when it says (see Accumulate) - only where float targets can be drawn to (canRefine). With
+   * `text`, GPU labels drawn over the finished picture, as HTML labels sit over the canvas.
    * @param {FrameDescription} frame
-   * @param {{ wait?: boolean, target?: RenderTarget | null, linear?: boolean, accumulate?: Accumulate | null }} [options]
+   * @param {{ wait?: boolean, target?: RenderTarget | null, linear?: boolean, accumulate?: Accumulate | null, text?: TextBatch | null }} [options]
    * @returns {FrameDescription}
    */
-  renderFrame(frame, { wait = false, target = null, linear = false, accumulate = null } = {}) {
+  renderFrame(frame, { wait = false, target = null, linear = false, accumulate = null, text = null } = {}) {
     const gpu = this.#gpu
     if (gpu.lost) return frame
     // what this frame touches counts as this renderer's, for freeing a shared context's copies
@@ -591,6 +593,13 @@ export class WebGLRenderer {
     this.#renderTextures(frame, wait)
     const acc = accumulate && this.canRefine ? accumulate : null
     this.#drawFrame(frame, { wait, target, linear, plain: false, accumulate: acc })
+    // GPU labels over the picture shown (their code loads the first time a frame has them, and the
+    // view draws again when it arrives)
+    if (text && (text.count || text.lineCount) && (!acc || acc.show)) {
+      const drawer = gpu.loadText()
+      const width = target ? target.width : this.canvas.width, height = target ? target.height : this.canvas.height
+      if (drawer) this.info.drawCalls += drawer.draw(text, target ? target.framebuffer : null, width, height, !!target?.srgb)
+    }
 
     // programs compiling: drawn again when they're done. (What waits for its code to load is drawn
     // when that arrives - the context hears of it.)

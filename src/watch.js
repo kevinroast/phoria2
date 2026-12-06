@@ -367,7 +367,7 @@ export class ChangeWatch {
 
   /** @param {any} label */
   #label(label) {
-    this.#strings.push(label.text, label.className, label.place, label.overlap, label.edge ?? '')
+    this.#strings.push(label.text, label.className, label.place, label.overlap, label.edge ?? '', label.render)
     // its content, by which element it is: a new one shows on the next frame
     this.#push(label.content ? contentId(label.content) : 0)
     this.#pushAll(label.offset)

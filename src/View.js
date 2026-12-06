@@ -33,6 +33,12 @@ import { isInstanced } from './scene/kinds.js'
 const loadLabels = lazy('labels', () => import('./labels.js'))
 /** Views that asked for labels while their code was still loading. @type {Set<View>} */
 const waitingForLabels = new Set()
+// GPU labels (render: 'gpu' - text/labels.js, with the glyph atlas) likewise, the first time a view has one
+const loadGpuLabels = lazy('GPU labels', () => import('./text/labels.js'))
+/** @type {typeof import('./text/labels.js') | null} */
+let gpuLabelCode = null
+/** Views that asked for GPU labels while their code was still loading. @type {Set<View>} */
+const waitingForGpuLabels = new Set()
 /** @import { ImageOptions } from './snapshot.js' */
 /** @import { Tooltip, TooltipContent } from './tooltip.js' */
 /** @import { ToneMapping, BloomOptions, AmbientOcclusionOptions, GroundShadowOptions } from './webgl/WebGLRenderer.js' */
@@ -216,6 +222,10 @@ export class View {
   /** The label layer, made on the first frame with a label or an overlay once the labels' code has loaded. @type {import('./labels.js').LabelLayer | null} */
   #labels = null
   /** @type {LabelStats | null} */ #labelStats = null
+  /** GPU labels, made on the first frame with one once their code has loaded. @type {import('./text/labels.js').GpuLabels | null} */
+  #gpuLabels = null
+  /** What the GPU draws for the labels, as last laid out - drawn on refine samples too. @type {import('./webgl/text.js').TextBatch | null} */
+  #text = null
   // pointer interaction
   /** @type {{ click: Set<ViewHandler>, hover: Set<ViewHandler> }} */ #handlers = { click: new Set(), hover: new Set() }
   // the tooltip's code loads when first asked for, so apps without one don't carry it
@@ -397,7 +407,7 @@ export class View {
     // the plain frame placed the labels: a sample draws only the picture
     const frame = this.#collect({ labels: false, lightSample: lightSample(n) })
     sampleFrame(frame, n, this.camera, this.canvas.width, this.canvas.height)
-    this.#draw(frame, { wait, accumulate: { index: n, show: show || n + 1 >= REVEAL } })
+    this.#draw(frame, { wait, accumulate: { index: n, show: show || n + 1 >= REVEAL }, text: this.#text })
     return this.renderer.info.compiling === 0
   }
 
@@ -635,6 +645,63 @@ export class View {
   }
 
   /**
+   * Lay out a frame's labels - HTML ones in their layer, GPU ones (render: 'gpu') for the renderer,
+   * together so they give way to each other - and say how it went. Leaves what the GPU draws in #text.
+   * @param {FrameDescription} frame
+   * @returns {LabelStats | null}
+   */
+  #layOutLabels(frame) {
+    const all = frame.labels
+    const gpu = all.some((l) => l.style.render === 'gpu') ? all.filter((l) => l.style.render === 'gpu') : null
+    const html = gpu ? all.filter((l) => l.style.render !== 'gpu') : all
+    const text = gpu || this.#gpuLabels ? this.#gpuLabelsOf() : null
+    const measured = text ? text.measure(gpu ?? [], this.canvas.clientHeight) : null
+    const items = measured?.items ?? []
+    const layer = html.length || frame.overlays.length || this.#labels ? this.#labelLayer() : null
+    /** @type {LabelStats | null} */
+    let stats = layer ? layer.update(html, frame.overlays, items) : html.length ? waiting(html.length) : null
+    if (text && !layer && items.length) {
+      const own = text.arrange(items, this.canvas.clientWidth, this.canvas.clientHeight)
+      stats ??= waiting(0)
+      stats.shown += own.shown
+      stats.dimmed += own.dimmed
+      stats.overlapped += own.overlapped
+    }
+    if (measured) {
+      const c = measured.counts
+      if (c.total) {
+        stats ??= waiting(0)
+        stats.total += c.total
+        stats.offscreen += c.offscreen
+        stats.zoomedOut += c.zoomedOut
+        stats.occluded += c.occluded
+      }
+    } else if (gpu) {
+      // their code still loading: none shown yet
+      stats ??= waiting(0)
+      stats.total += gpu.length
+    }
+    this.#text = text ? text.batch(items, this.canvas.clientWidth, this.canvas.clientHeight) : null
+    return stats
+  }
+
+  /**
+   * GPU labels, made on first use - or null while their code loads: asking starts it, and this view
+   * is drawn again when it arrives.
+   */
+  #gpuLabelsOf() {
+    if (this.#gpuLabels || this.#disposed) return this.#gpuLabels
+    if (gpuLabelCode) return (this.#gpuLabels = new gpuLabelCode.GpuLabels(this.canvas))
+    waitingForGpuLabels.add(this)
+    loadGpuLabels((module) => {
+      gpuLabelCode = module
+      for (const view of waitingForGpuLabels) view.invalidate()
+      waitingForGpuLabels.clear()
+    })
+    return null
+  }
+
+  /**
    * The layer of HTML labels and overlays over the canvas, made on first use - or null while their
    * code loads: asking starts it, and this view is drawn again when it arrives.
    */
@@ -757,7 +824,10 @@ export class View {
     }
     const frame = this.#collect()
     this.#occlude(frame)
-    this.#draw(frame, { wait })
+    // the labels laid out before the picture is drawn: GPU labels are drawn with it, giving way to
+    // HTML ones as those do to them
+    this.#labelStats = this.#layOutLabels(frame)
+    this.#draw(frame, { wait, text: this.#text })
     if (this.#debugDraw) {
       const now = performance.now()
       // time between frames drawn one after another, smoothed; after a pause, none
@@ -766,9 +836,6 @@ export class View {
       this.#drawnAt = now
       this.#debugDraw.stats(this.#debug?.stats ?? false, this.renderer.info, this.#frameMs, now - started)
     }
-    this.#labelStats = frame.labels.length || frame.overlays.length || this.#labels
-      ? this.#labelLayer()?.update(frame.labels, frame.overlays) ?? waiting(frame.labels.length)
-      : null
     // a node with its own tooltip needs the tooltip's code
     if (frame.tooltips && !this.#tooltip) this.#loadTooltip()
     this.lastFrame = frame
@@ -1339,6 +1406,8 @@ export class View {
     this.controls?.dispose()
     this.#labels?.dispose()
     waitingForLabels.delete(this)
+    this.#gpuLabels?.dispose()
+    waitingForGpuLabels.delete(this)
     this.#tooltip?.dispose()
     this.#keyboard?.dispose()
     this.#debugDraw?.dispose()

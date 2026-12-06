@@ -1,11 +1,22 @@
 // HTML labels over the canvas: one absolutely positioned element per label, moved each frame to its
 // projected position. Crisp at any pixel ratio, styleable with CSS, and selectable/accessible like
 // any text on the page. Overlapping labels give way by priority (see labelLayout.js).
-import { alignColumns, layoutLabels, leaderEnd, placeBox, stackColumns } from './labelLayout.js'
+import { arrange, leaderEnd } from './labelLayout.js'
 import { addStyle } from './css.js'
 import { zoomedOut } from './frame.js'
 
 /** @import { FrameLabel } from './frame.js' */
+/** @import { LabelState, PlacedBox } from './labelLayout.js' */
+
+/**
+ * A GPU label taking part in the layout beside the HTML ones (src/text/labels.js): its size in, and
+ * how it came out - its state, and its box.
+ * @typedef {object} LaidOut
+ * @property {FrameLabel & { occluded?: boolean }} label
+ * @property {number} width @property {number} height
+ * @property {boolean} sticky it showed last frame
+ * @property {LabelState} [state] @property {PlacedBox} [box] where it was put
+ */
 
 /**
  * What happened to this frame's labels.
@@ -154,17 +165,19 @@ export class LabelLayer {
 
   /**
    * Position, create, hide and remove label elements for this frame's labels, and mount the
-   * overlays of the nodes drawn.
+   * overlays of the nodes drawn. GPU labels given as `gpu` are laid out with them - each gets its
+   * state and box - and counted in the stats as shown, dimmed or overlapped.
    * @param {(FrameLabel & { occluded?: boolean })[]} labels
    * @param {HTMLElement[]} [overlays]
+   * @param {LaidOut[]} [gpu]
    * @returns {LabelStats}
    */
-  update(labels, overlays = []) {
+  update(labels, overlays = [], gpu = []) {
     /** @type {LabelStats} */
     const stats = { total: labels.length, shown: 0, overlapped: 0, dimmed: 0, occluded: 0, offscreen: 0, zoomedOut: 0 }
     this.shown = []
     this.leaders = []
-    if (!labels.length && !this.#elements.size && !overlays.length && !this.#overlays.size && !this.#root) return stats
+    if (!labels.length && !gpu.length && !this.#elements.size && !overlays.length && !this.#overlays.size && !this.#root) return stats
     const root = this.#ensureRoot()
     this.#mount(root, overlays)
     const rect = this.canvas.getBoundingClientRect()
@@ -202,18 +215,17 @@ export class LabelLayer {
       entry.height = entry.el.offsetHeight
     }
     // 3. place, resolve overlaps, and write positions
-    const boxes = active.map(({ label, entry }) => {
-      const x = (label.ndc[0] * 0.5 + 0.5) * rect.width
-      const y = (0.5 - label.ndc[1] * 0.5) * rect.height
-      const [left, top] = placeBox(x, y, entry.width, entry.height, label.style.place, label.style.offset, label.style.edge, rect.width)
-      // a label showing last frame holds its place more firmly, so labels don't flicker as the view moves
-      return { left, top, width: entry.width, height: entry.height, priority: label.style.priority, overlap: label.style.overlap,
-        depth: label.depth, sticky: entry.showing, covered: !!label.occluded, x, y, edge: label.style.edge }
+    const items = active.map(({ label, entry }) => ({ ndc: label.ndc, width: entry.width, height: entry.height, style: label.style, depth: label.depth, sticky: entry.showing, covered: !!label.occluded }))
+    for (const g of gpu) items.push({ ndc: g.label.ndc, width: g.width, height: g.height, style: g.label.style, depth: g.label.depth, sticky: g.sticky, covered: !!g.label.occluded })
+    const { boxes, states } = arrange(items, rect.width, rect.height)
+    gpu.forEach((g, j) => {
+      const i = active.length + j, state = states[i]
+      g.state = state
+      g.box = boxes[i]
+      if (state === 'hide') stats.overlapped++
+      else if (state === 'dim') stats.dimmed++
+      else stats.shown++
     })
-    // callouts in a column at an edge are lined up, and spaced out in order, never on top of each other
-    alignColumns(boxes)
-    stackColumns(boxes, rect.height)
-    const states = layoutLabels(boxes)
     // remember what shows this frame, for next frame's stickiness
     for (const entry of this.#elements.values()) entry.showing = false
     const hidden = new Set(this.#elements.values())

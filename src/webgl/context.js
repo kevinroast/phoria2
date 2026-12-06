@@ -15,6 +15,7 @@ import { TargetPool } from './targets.js'
 /** @import { Effects } from './effects.js' */
 /** @import { Ltc } from './ltc.js' */
 /** @import { Caustics } from './caustics.js' */
+/** @import { TextDrawer } from './text.js' */
 /** @import { Scene } from '../scene/Scene.js' */
 
 /**
@@ -36,6 +37,7 @@ const MODULES = {
   effects: loaded('ambient occlusion, ground shadows and FXAA', () => import('./effects.js'), ({ Effects }, c) => new Effects(c.gl, c.programs, c.targets)),
   ltc: loaded('rect-area lights', () => import('./ltc.js'), ({ Ltc }, c) => new Ltc(c.gl)),
   caustics: loaded('caustics', () => import('./caustics.js'), ({ Caustics }, c) => new Caustics(c.gl, c.programs, c.resources, c.targets)),
+  text: loaded('GPU labels', () => import('./text.js'), ({ TextDrawer }, c) => new TextDrawer(c.gl, c.programs)),
 }
 /** @typedef {keyof typeof MODULES} ModuleName */
 
@@ -77,6 +79,8 @@ export class GLContext {
   ltc = null
   /** Caustics - loaded the first time a light asks for them. @type {Caustics | null} */
   caustics = null
+  /** GPU labels' drawing - loaded the first time a frame has them. @type {TextDrawer | null} */
+  text = null
   lost = false
   /** Counts frames across every renderer, so programs know when their per-frame uniforms are stale. */
   frame = 0
@@ -282,6 +286,15 @@ export class GLContext {
    */
   loadLtc() {
     return this.#module('ltc')
+  }
+
+  /**
+   * GPU labels' drawing, once loaded; the first call starts loading it, and every renderer on this
+   * context is told when it arrives (until then, GPU labels are left out).
+   * @returns {TextDrawer | null}
+   */
+  loadText() {
+    return this.#module('text')
   }
 
   /**

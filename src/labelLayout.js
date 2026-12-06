@@ -1,7 +1,7 @@
 // Label placement and overlap resolution, as plain arithmetic on boxes - no DOM, so it is testable
 // and the label layer stays a thin writer of styles.
 
-/** @import { LabelPlace } from './scene/drawables.js' */
+/** @import { LabelPlace, LabelPlacement } from './scene/drawables.js' */
 
 // gap between a point and a label placed beside it, in CSS pixels
 const GAP = 6
@@ -126,6 +126,46 @@ export function leaderEnd(x, y, box, edge = null, rule = 0) {
  */
 
 /** @typedef {'show' | 'dim' | 'hide'} LabelState */
+
+/**
+ * A label's box as arranged, with its point (CSS pixels) and the edge column it is in, if any.
+ * @typedef {LabelBox & { x: number, y: number, edge: 'left' | 'right' | null }} PlacedBox
+ */
+
+/**
+ * A label to arrange: where its point is on screen, its size, how it is placed and how it competes.
+ * @typedef {object} Arrangeable
+ * @property {[number, number]} ndc its point, -1 to 1
+ * @property {number} width @property {number} height CSS pixels
+ * @property {Required<LabelPlacement>} style
+ * @property {number} depth
+ * @property {boolean} sticky it showed last frame
+ * @property {boolean} covered geometry is in front of its point
+ */
+
+/**
+ * Every label's box, and which to show, dim or hide - HTML labels and GPU labels together, so they
+ * give way to each other: each placed by its point, columns at the edges lined up and spaced out,
+ * then the overlaps resolved.
+ * @param {Arrangeable[]} items
+ * @param {number} width @param {number} height the view, CSS pixels
+ * @returns {{ boxes: PlacedBox[], states: LabelState[] }}
+ */
+export function arrange(items, width, height) {
+  const boxes = items.map((item) => {
+    const x = (item.ndc[0] * 0.5 + 0.5) * width
+    const y = (0.5 - item.ndc[1] * 0.5) * height
+    const s = item.style
+    const [left, top] = placeBox(x, y, item.width, item.height, s.place, s.offset, s.edge, width)
+    // a label showing last frame holds its place more firmly, so labels don't flicker as the view moves
+    return { left, top, width: item.width, height: item.height, priority: s.priority, overlap: s.overlap,
+      depth: item.depth, sticky: item.sticky, covered: item.covered, x, y, edge: s.edge }
+  })
+  // callouts in a column at an edge are lined up, and spaced out in order, never on top of each other
+  alignColumns(boxes)
+  stackColumns(boxes, height)
+  return { boxes, states: layoutLabels(boxes) }
+}
 
 /**
  * Which labels to show, dim or hide. 'show' labels go first, then higher priorities, then labels

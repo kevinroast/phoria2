@@ -49,6 +49,10 @@ import { isDeformed, localBounds, posedPositions } from './deform.js'
  *   the edge and up or down (default null: by its point)
  * @property {number} [minScale] show the label only when zoomed in this far: at least this many CSS pixels to
  *   one world unit, at the label's point - details that appear as you come closer (default 0: always)
+ * @property {'html' | 'gpu'} [render] 'html': an element over the canvas, styled by CSS (default); 'gpu': drawn by
+ *   the GPU over the picture - thousands of labels for about the cost of one mesh - in the font, colour and
+ *   text-shadow (as a halo) its CSS class gives. Placed, given way and hidden as HTML labels are; no
+ *   'content', and not clickable
  */
 /** @typedef {'center' | 'above' | 'below' | 'left' | 'right'} LabelPlace */
 
@@ -66,7 +70,7 @@ import { isDeformed, localBounds, posedPositions } from './deform.js'
  */
 
 export const LABEL_PLACES = /** @type {LabelPlace[]} */ (['center', 'above', 'below', 'left', 'right'])
-const PLACEMENT_OPTIONS = ['place', 'offset', 'className', 'priority', 'overlap', 'occlude', 'leader', 'edge', 'minScale']
+const PLACEMENT_OPTIONS = ['place', 'offset', 'className', 'priority', 'overlap', 'occlude', 'leader', 'edge', 'minScale', 'render']
 const LABEL_HINTS = {
   line: 'use leader: true - a line from the point to the label',
   callout: "use leader: true, with edge: 'left' | 'right' to line the labels up down the side",
@@ -78,6 +82,11 @@ const LABEL_HINTS = {
   minZoom: "use 'minScale': CSS pixels to one world unit at the label's point",
   lod: "use 'minScale': the label shows when zoomed in at least this far (CSS pixels to one world unit)",
   collision: "use overlap: 'hide' | 'dim' | 'show'",
+  gpu: "use render: 'gpu' - drawn by the GPU, for thousands of labels",
+  sdf: "use render: 'gpu' - drawn by the GPU from a distance-field atlas",
+  webgl: "use render: 'gpu' - drawn by the GPU, in WebGL",
+  mode: "use render: 'html' | 'gpu'",
+  renderer: "use render: 'html' | 'gpu'",
 }
 // labels per instance or point take one more: they can't be moved anywhere but by offset
 const INSTANCE_LABEL_HINTS = { ...LABEL_HINTS, position: 'labels per instance sit on their instance - offset moves them in pixels' }
@@ -102,6 +111,7 @@ function placement(owner, o) {
     leader: !!o.leader,
     edge: o.edge == null ? null : /** @type {'left' | 'right'} */ (checkOneOf(owner, 'edge', o.edge, ['left', 'right'])),
     minScale: o.minScale === undefined ? 0 : minScale(owner, o.minScale),
+    render: o.render === undefined ? 'html' : /** @type {'html' | 'gpu'} */ (checkOneOf(owner, 'render', o.render, ['html', 'gpu'])),
   }
 }
 
@@ -751,6 +761,8 @@ export class Label extends Node {
   edge = null
   /** Shown only when zoomed in this far: CSS pixels to one world unit at its point; 0 for always. */
   minScale = 0
+  /** 'html': an element over the canvas; 'gpu': drawn by the GPU over the picture. @type {'html' | 'gpu'} */
+  render = 'html'
   /** @internal How far shown, 0-1, for a label that fades in and out as it moves (a chart's ticks); 0 takes it out of the layout. */
   fade = 1
 
@@ -763,6 +775,7 @@ export class Label extends Node {
     if (!hasText && !this.#content) fail('Label', `'text' is required - or 'content', an element of your own - got ${describe(options?.text)}`)
     if (hasText) this.text = String(options.text)
     Object.assign(this, placement('Label', options))
+    if (this.render === 'gpu' && this.#content) fail('Label', "'content' (an element of your own) can't be drawn by the GPU - give it 'text', or leave render as 'html'")
   }
 
   /**
@@ -795,7 +808,7 @@ export class Label extends Node {
     // an element can only be in one place: the copy gets a copy of it
     return { ...super.cloneOptions(), text: this.text, content: this.#content ? this.#content.cloneNode(true) : null, className: this.className, place: this.place,
       offset: [...this.offset], priority: this.priority, overlap: this.overlap, occlude: this.occlude, leader: this.leader, edge: this.edge,
-      minScale: this.minScale }
+      minScale: this.minScale, render: this.render }
   }
 
   /** @internal @returns {Record<string, unknown>} */
@@ -813,6 +826,7 @@ export class Label extends Node {
     if (this.leader) json.leader = true
     if (this.edge) json.edge = this.edge
     if (this.minScale) json.minScale = this.minScale
+    if (this.render !== 'html') json.render = this.render
     return json
   }
 }
