@@ -472,18 +472,21 @@ async function textured() {
 
 // 1,000 HTML labels pinned in space while the camera moves, against three.js's CSS2DRenderer. Each
 // frame ends by asking for the page's layout, so both pay for placing the labels. phoria2 lays its
-// labels out round each other by default ('dim'); 'show' does what CSS2DRenderer does
+// labels out round each other by default ('dim'); 'show' does what CSS2DRenderer does. The same
+// labels drawn by the GPU (render: 'gpu') too
 async function labels() {
   const at = cloud(1000)
   const settle = () => stage.getBoundingClientRect() && document.body.offsetHeight
-  const labelled = (overlap) => async (c) => {
+  const labelled = (overlap, render = 'html') => async (c) => {
     const view = phoriaBare(c, { position: [0, 140, 300], target: [0, 0, 0] })
-    for (let i = 0; i < 1000; i++) view.scene.add(new P.Label({ text: `L${i}`, position: [at[i * 3], at[i * 3 + 1], at[i * 3 + 2]], overlap }))
+    for (let i = 0; i < 1000; i++) view.scene.add(new P.Label({ text: `L${i}`, position: [at[i * 3], at[i * 3 + 1], at[i * 3 + 2]], overlap, render }))
     return view
   }
   const step = phoriaOrbit(300, 140)
   const shown = await timePhoria('labels', labelled('show'), { moving: (view) => { step(view); settle() } })
   const dimmed = await timePhoria('labels-dim', labelled('dim'), { moving: (view) => { step(view); settle() } })
+  const gpu = await timePhoria('labels-gpu', labelled('show', 'gpu'), { moving: (view) => { step(view); settle() } })
+  const gpuDimmed = await timePhoria('labels-gpu-dim', labelled('dim', 'gpu'), { moving: (view) => { step(view); settle() } })
   const orbit = threeOrbit(300, 140)
   const t = await timeThree('labels', (c) => {
     const t = threeBare(c, [0, 140, 300])
@@ -509,6 +512,28 @@ async function labels() {
   record('1k labels', 'build + first frame', 'ms', shown.build, t.build)
   record('1k labels', 'frame, camera moving', 'ms', shown.moving, t.moving)
   record('1k labels', "frame, moving (phoria2's default overlap)", 'ms', dimmed.moving, null)
+  record('1k labels', 'build + first frame, GPU labels', 'ms', gpu.build, null)
+  record('1k labels', 'frame, moving, GPU labels', 'ms', gpu.moving, null)
+  record('1k labels', "frame, moving, GPU labels (default overlap)", 'ms', gpuDimmed.moving, null)
+}
+
+// 10,000 labels drawn by the GPU, one per instance of an InstancedMesh, while the camera moves - with
+// every label shown, and laid out round each other (the default)
+async function gpuLabels() {
+  const at = cloud(10000)
+  const labelled = (overlap) => async (c) => {
+    const view = phoriaBare(c, { position: [0, 140, 300], target: [0, 0, 0] })
+    const mesh = view.scene.add(new P.InstancedMesh({ geometry: P.box(0.5), count: 10000, data: Array.from({ length: 10000 }, (_, i) => i),
+      labels: { text: (i) => `N${i}`, overlap, render: 'gpu', at: 'center' } }))
+    for (let i = 0; i < 10000; i++) mesh.setInstance(i, { position: [at[i * 3], at[i * 3 + 1], at[i * 3 + 2]] })
+    return view
+  }
+  const step = phoriaOrbit(300, 140)
+  const shown = await timePhoria('gpu-labels', labelled('show'), { moving: step })
+  const dimmed = await timePhoria('gpu-labels-dim', labelled('dim'), { moving: step })
+  record('10k GPU labels', 'build + first frame', 'ms', shown.build, null)
+  record('10k GPU labels', 'frame, camera moving, all shown', 'ms', shown.moving, null)
+  record('10k GPU labels', 'frame, moving, laid out (default overlap)', 'ms', dimmed.moving, null)
 }
 
 // 5,000 cubes sharing a shape and a material, each turned a little every frame through the node's own
@@ -958,6 +983,7 @@ export const MORE_SCENES = [
   ['bloom', 'bloom + FXAA', bloomFxaa],
   ['textured', '1k textured meshes', textured],
   ['labels', '1k labels', labels],
+  ['gpulabels', '10k GPU labels', gpuLabels],
   ['lines', '10k thick lines', thickLines],
   ['section', '2k meshes, section plane', sectionPlane],
   ['particles', '50k particles', particles],

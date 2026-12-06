@@ -765,12 +765,12 @@ describe('labels that answer the pointer', () => {
     const view = viewOf()
     /** @type {any[]} */
     const clicks = [], hovers = []
-    const core = view.scene.add(new Label({ text: 'Core', position: [-2, 2, 0], onClick: (hit) => clicks.push(hit.node) }))
-    view.scene.add(new Label({ text: 'Plain', position: [2, 2, 0] }))
+    const core = view.scene.add(new Label({ text: 'Core', position: [-2.5, 2, 0], onClick: (hit) => clicks.push(hit.node) }))
+    view.scene.add(new Label({ text: 'Plain', position: [2.5, 2, 0] }))
     const bars = view.scene.add(new InstancedMesh({ geometry: box(0.5), data: [{ n: 'a' }, { n: 'b' }], labels: { text: (r) => r.n },
       onHover: (hit) => hovers.push(hit?.datum?.n ?? null) }))
-    bars.setInstance(0, { position: [-2, -2, 0] })
-    bars.setInstance(1, { position: [2, -2, 0] })
+    bars.setInstance(0, { position: [-2.5, -2, 0] })
+    bars.setInstance(1, { position: [2.5, -2, 0] })
     view.render()
     const root = /** @type {any} */ (view.overlay)
     const el = (text) => root.children.find((e) => e.textContent === text)

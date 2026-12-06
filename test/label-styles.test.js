@@ -69,7 +69,7 @@ describe('label styles', () => {
     view.render()
     expect(writes).toEqual([])
     // moved clear: shown, at its new place
-    second.position.x = 4
+    second.position.x = 5
     view.render()
     view.render()
     expect(writes.filter((w) => w === 'display')).toHaveLength(1)

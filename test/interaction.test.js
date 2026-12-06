@@ -122,17 +122,25 @@ describe('labels', () => {
     expect(layoutLabels([at(0, 0, 1, 'show'), at(10, 0, 1, 'show')])).toEqual(['show', 'show'])
   })
 
-  it('lets labels touch a little, keeps labels that were showing, and dims instead of hiding', () => {
+  it('keeps new labels apart, keeps labels that were showing, and dims instead of hiding', () => {
     const at = (left, extra = {}) => ({ left, top: 0, width: 50, height: 20, priority: 0, overlap: 'hide', depth: 1, ...extra })
-    // sharing 10% is fine
-    expect(layoutLabels([at(0), at(45)])).toEqual(['show', 'show'])
-    // a label already showing holds on at 40% shared, and wins a tie against a new one
-    expect(layoutLabels([at(0, { priority: 1 }), at(30, { sticky: true })])).toEqual(['show', 'show'])
-    expect(layoutLabels([at(0), at(30, { sticky: true })])).toEqual(['hide', 'show'])
-    // but not at 80%
-    expect(layoutLabels([at(0, { priority: 1 }), at(10, { sticky: true })])).toEqual(['show', 'hide'])
+    // a new label needs half its line height (10px) clear beside the last
+    expect(layoutLabels([at(0), at(60)])).toEqual(['show', 'show'])
+    expect(layoutLabels([at(0), at(57)])).toEqual(['show', 'hide'])
+    // above or below, it may run in by a tenth of its height
+    expect(layoutLabels([at(0), at(10, { top: 18 })])).toEqual(['show', 'show'])
+    expect(layoutLabels([at(0), at(10, { top: 17 })])).toEqual(['show', 'hide'])
+    // a label already showing holds on until it runs a tenth of its line height (2px) into one beside
+    // it, where a new one wouldn't show, and wins a tie against a new one
+    expect(layoutLabels([at(0, { priority: 1 }), at(48, { sticky: true })])).toEqual(['show', 'show'])
+    expect(layoutLabels([at(0, { priority: 1 }), at(48)])).toEqual(['show', 'hide'])
+    expect(layoutLabels([at(0), at(48, { sticky: true })])).toEqual(['hide', 'show'])
+    expect(layoutLabels([at(0, { priority: 1 }), at(46, { sticky: true })])).toEqual(['show', 'hide'])
+    // and a fifth (4px) above or below
+    expect(layoutLabels([at(0, { priority: 1 }), at(10, { top: 16, sticky: true })])).toEqual(['show', 'show'])
+    expect(layoutLabels([at(0, { priority: 1 }), at(10, { top: 15, sticky: true })])).toEqual(['show', 'hide'])
     // a dimmed label is drawn faint, and doesn't block the next one
-    expect(layoutLabels([at(0), at(30, { overlap: 'dim' }), at(55)])).toEqual(['show', 'dim', 'show'])
+    expect(layoutLabels([at(0), at(30, { overlap: 'dim' }), at(60)])).toEqual(['show', 'dim', 'show'])
     // covered by geometry: always loses, by its own rule, and blocks nothing; 'show' shows anyway
     expect(layoutLabels([at(0, { covered: true }), at(10)])).toEqual(['hide', 'show'])
     expect(layoutLabels([at(0, { covered: true, overlap: 'dim', priority: 1 }), at(10)])).toEqual(['dim', 'show'])

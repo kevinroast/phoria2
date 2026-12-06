@@ -3462,3 +3462,22 @@ button.demo-legend-item {
 .demo-ops .demo-tile {
   position: relative;
 }
+
+/* the data hall's labels - text and a text-shadow only, as GPU labels draw them (no backgrounds) */
+.hall-rack {
+  color: #dfe6f0;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 0 3px #000;
+}
+.hall-alarm {
+  color: #ff7b7b;
+  font-size: 12px;
+  font-weight: 600;
+  text-shadow: 0 0 3px #000;
+}
+.hall-detail {
+  color: #9fb0c8;
+  font-size: 10px;
+  text-shadow: 0 0 3px #000;
+}

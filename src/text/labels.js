@@ -62,6 +62,8 @@ export class GpuLabels {
   /** @type {HTMLDivElement | null} */ #probe = null
   /** @type {((className: string) => LabelLook) | null} */ #lookFor = null
   #fontLoaded = () => this.onFontLoad?.()
+  /** The style last keyed this frame, and its key. @type {object | null} */ #keyed = null
+  #styleKey = ''
   #version = 0
   #dirty = true
   /** @type {Float32Array} */ #glyphs = new Float32Array(0)
@@ -92,9 +94,11 @@ export class GpuLabels {
     /** @type {LaidOut[]} */
     const items = []
     for (const e of this.#entries.values()) e.seen = false
+    this.#keyed = null
+    // nothing to draw them with (no canvas): counted, never shown
+    c.total = labels.length
     if (!this.atlas) return { items, counts: c }
     for (const label of labels) {
-      c.total++
       const entry = this.#entry(label)
       // its font still loading: left out until it's in
       if (!entry) continue
@@ -205,7 +209,12 @@ export class GpuLabels {
    */
   #entry(label) {
     let e = this.#entries.get(label.key)
-    const lookKey = keyOf(label.style)
+    // a mesh's labels share one style: its key made once a frame
+    if (this.#keyed !== label.style) {
+      this.#keyed = label.style
+      this.#styleKey = keyOf(label.style)
+    }
+    const lookKey = this.#styleKey
     if (e && e.text === label.text && e.lookKey === lookKey) return e
     const look = this.#look(label.style, lookKey)
     const atlas = /** @type {GlyphAtlas} */ (this.atlas)

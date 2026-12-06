@@ -8,7 +8,7 @@ import { PhoriaError, checkRange, fail, warnOnce } from './validate.js'
  * @typedef {object} ImageOptions
  * @property {string} [type] 'image/png' (default), 'image/jpeg' or 'image/webp'
  * @property {number} [quality] 0-1 for jpeg and webp
- * @property {boolean} [labels] paint the visible labels into the image (default true)
+ * @property {boolean} [labels] the labels on show in the image - HTML labels painted in, GPU labels drawn (default true)
  * @property {number} [scale] draw it this many times the canvas's size - 2 for print, 0.25 for a thumbnail
  *   (default 1); lines, points and labels scale with it
  * @property {number} [width] draw it this many pixels wide, the height following the canvas's shape

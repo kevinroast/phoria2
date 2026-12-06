@@ -17,6 +17,8 @@ import { usesTime } from './watch.js'
  * @property {boolean} running
  * @property {FrameDescription} frame
  * @property {LabelStats | null} labels
+ * @property {{ texts: number, waiting: number, pages: number, glyphs: number } | null} [text] Text nodes - and those
+ *   not yet drawn, waiting for their font or the code that lays them out - and the glyph atlas they and GPU labels share
  * @property {Box3} bounds the world bounds of what the camera draws of the scene
  * @property {{ width: number, height: number } | null} [fills] the share of the view's width and height
  *   that drawn box covers on screen; null when part of it is behind the camera
@@ -136,7 +138,8 @@ export function explain(info) {
   if (invisible) warnings.push(`${plural(invisible, 'object')} with material opacity 0 - drawn but invisible`)
 
   // shader hooks: which drawn things have GLSL of their own, and what they read
-  const hooked = items.filter((i) => i.material.shader)
+  // Text's own hook (its glyphs) is how it draws, not the app's
+  const hooked = items.filter((i) => i.material.shader && !(/** @type {any} */ (i.node)).isText)
   if (hooked.length) {
     const parts = (/** @type {any} */ s) => ['vertex', 'fragment', 'lit'].filter((p) => s[p]).join(', ')
     lines.push(`Shader hooks: ${hooked.map((i) => {
@@ -150,9 +153,15 @@ export function explain(info) {
 
   if (info.labels && info.labels.total) {
     const s = info.labels
-    lines.push(`Labels: ${s.shown} shown, ${s.dimmed ? `${s.dimmed} dimmed (covered by labels or geometry), ` : ''}${s.overlapped} hidden by overlap, ${s.occluded} hidden behind geometry, ${s.offscreen} off screen${s.zoomedOut ? `, ${s.zoomedOut} waiting to be zoomed in to (minScale)` : ''}`)
+    lines.push(`Labels: ${s.shown} shown, ${s.dimmed ? `${s.dimmed} dimmed (covered by labels or geometry), ` : ''}${s.overlapped} hidden by overlap, ${s.occluded} hidden behind geometry, ${s.offscreen} off screen${s.zoomedOut ? `, ${s.zoomedOut} waiting to be zoomed in to (minScale)` : ''}${s.gpu ? ` - ${s.gpu === s.total ? 'all' : s.gpu} drawn by the GPU` : ''}`)
     if (s.overlapped > s.shown * 3) warnings.push(`${s.overlapped} labels are hidden by overlap - give the important ones a higher priority, label fewer things, or use overlap: 'dim' or 'show'`)
     if (s.offscreen === s.total) warnings.push('every label is off screen - check their positions, or call view.frame()')
+  }
+
+  const t = info.text
+  if (t) {
+    lines.push(`GPU text: ${t.texts ? `${plural(t.texts, 'Text')}${t.waiting ? ` (${t.waiting} not drawn yet - waiting for a web font, or for the code that lays text out)` : ''}, ` : ''}glyph atlas ${plural(t.glyphs, 'glyph')} on ${plural(t.pages, 'page')}`)
+    if (t.pages > 4) warnings.push(`the glyph atlas has ${t.pages} pages - Text draws from the first four; fewer fonts or characters keep it small`)
   }
 
   const ix = info.interaction

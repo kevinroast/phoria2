@@ -28,6 +28,7 @@ import { zoomedOut } from './frame.js'
  * @property {number} occluded hidden because geometry was in front (overlap: 'hide')
  * @property {number} offscreen behind the camera or outside the view
  * @property {number} zoomedOut hidden because the view isn't zoomed in to their minScale
+ * @property {number} [gpu] of the total, how many are drawn by the GPU (render: 'gpu')
  */
 
 /**

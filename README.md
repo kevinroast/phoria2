@@ -132,7 +132,8 @@ chair.onDrag = (drag) => drag.point && chair.position.copy(drag.point)
 
 A hit carries the node, the instance and its row of `data`, so a chart of 10,000 bars is one mesh
 with one handler. Labels are HTML, styled with your CSS - text, or an element of your own (KaTeX
-maths, an icon, a badge).
+maths, an icon, a badge) - or drawn by the GPU from the same CSS (`render: 'gpu'`), for thousands of
+them. `Text` puts text in the world itself: on a floor, a wall, or facing the camera.
 
 ## Charts
 

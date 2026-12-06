@@ -74,6 +74,11 @@ export class GlyphAtlas {
   /** fonts known to be in @type {Set<string>} */ #ready = new Set()
   /** fonts loading, and what to call when each is in @type {Map<string, Set<() => void>>} */ #loading = new Map()
 
+  /** How many glyphs it has made, spaces included. */
+  get size() {
+    return this.#glyphs.size
+  }
+
   /** @param {Rasteriser} rasteriser */
   constructor(rasteriser) {
     this.rasteriser = rasteriser

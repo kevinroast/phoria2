@@ -9,11 +9,13 @@ const GAP = 6
 const EDGE = 16
 // grid cell size for finding neighbours quickly
 const CELL = 64
-// how far two labels may run into each other before one gives way: a label newly showing
-// needs to be mostly clear; one already showing holds on through more, so labels don't flicker
-// in and out as the view moves
-const NEW_OVERLAP = 0.2
-const KEEP_OVERLAP = 0.5
+// how much room labels need, as shares of the smaller line height. A label newly showing needs clear
+// space beside those placed, so two names side by side never read as one, and may run into another
+// above or below only by a little (a line box has empty leading). One already showing holds on
+// through a little more - until it runs into one beside it, or further above or below - so labels
+// don't flicker in and out as the view moves
+const NEW_ROOM = { beside: 0.5, above: 0.1 }
+const KEEP_ROOM = { beside: -0.1, above: 0.2 }
 
 /**
  * Top-left corner of a label box placed relative to its point.
@@ -169,55 +171,165 @@ export function arrange(items, width, height) {
 
 /**
  * Which labels to show, dim or hide. 'show' labels go first, then higher priorities, then labels
- * already showing, then nearer ones. A label that runs into one already placed by more than it may
- * (20% of its size, or 50% if it was showing last frame) loses: hidden, or dimmed if its
- * overlap is 'dim'. A covered label always loses, unless its overlap is 'show'. Dimmed labels
+ * already showing, then nearer ones. A label that crowds one already placed loses - a new one
+ * without half its line height of space beside it, one showing last frame once it runs into
+ * it: hidden, or dimmed if its overlap is 'dim'. A covered label always loses, unless its overlap is 'show'. Dimmed labels
  * don't block others. Greedy and stable, so the same view always gives the same answer.
  * @param {LabelBox[]} boxes
  * @returns {LabelState[]} by index
  */
 export function layoutLabels(boxes) {
-  const order = boxes.map((_, i) => i).sort((a, b) => {
-    const x = boxes[a], y = boxes[b]
-    return (y.overlap === 'show' ? 1 : 0) - (x.overlap === 'show' ? 1 : 0) || y.priority - x.priority ||
-      (y.sticky ? 1 : 0) - (x.sticky ? 1 : 0) || x.depth - y.depth || a - b
-  })
+  const n = boxes.length
   /** @type {LabelState[]} */
-  const states = new Array(boxes.length).fill('hide')
-  /** @type {Map<string, LabelBox[]>} */
-  const grid = new Map()
-  const cells = (b, fn) => {
-    const x0 = Math.floor(b.left / CELL), x1 = Math.floor((b.left + b.width) / CELL)
-    const y0 = Math.floor(b.top / CELL), y1 = Math.floor((b.top + b.height) / CELL)
-    for (let cx = x0; cx <= x1; cx++) for (let cy = y0; cy <= y1; cy++) fn(`${cx},${cy}`)
-  }
-  // how far two boxes run into each other, as a share of the smaller size on the axis that parts
-  // them soonest - not shared area, which stays small for labels staggered diagonally along an
-  // axis even when their text meets
-  const shared = (a, b) => {
-    const w = Math.min(a.left + a.width, b.left + b.width) - Math.max(a.left, b.left)
-    const h = Math.min(a.top + a.height, b.top + b.height) - Math.max(a.top, b.top)
-    if (w <= 0 || h <= 0) return 0
-    return Math.min(w / Math.max(1, Math.min(a.width, b.width)), h / Math.max(1, Math.min(a.height, b.height)))
-  }
+  const states = new Array(n).fill('hide')
+  // every label shown whatever it meets: nothing to work out
+  let contested = false
+  for (let i = 0; i < n && !contested; i++) contested = boxes[i].overlap !== 'show'
+  if (!contested) return states.fill('show')
+  const order = placingOrder(boxes)
 
-  for (const i of order) {
-    const box = boxes[i]
+  // the boxes placed so far, by the grid cells they cover: each cell the head of a list of entries,
+  // each entry a box and the next entry - typed arrays, so thousands of labels make no garbage. The
+  // grid covers the boxes, its cells larger when they are spread wide
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity
+  for (let i = 0; i < n; i++) {
+    const b = boxes[i]
+    if (b.left < x0) x0 = b.left
+    if (b.top < y0) y0 = b.top
+    if (b.left + b.width > x1) x1 = b.left + b.width
+    if (b.top + b.height > y1) y1 = b.top + b.height
+  }
+  const size = Math.max(CELL, (x1 - x0) / 512, (y1 - y0) / 512)
+  const cols = Math.floor((x1 - x0) / size) + 1, rows = Math.floor((y1 - y0) / size) + 1
+  const head = grow('head', cols * rows).fill(-1, 0, cols * rows)
+  let entries = 0
+  for (let k = 0; k < n; k++) {
+    const i = order[k], box = boxes[i]
+    const cx0 = Math.floor((box.left - x0) / size), cx1 = Math.floor((box.left + box.width - x0) / size)
+    const cy0 = Math.floor((box.top - y0) / size), cy1 = Math.floor((box.top + box.height - y0) / size)
     if (box.overlap !== 'show') {
-      const allowed = box.sticky ? KEEP_OVERLAP : NEW_OVERLAP
       let blocked = !!box.covered
-      cells(box, (key) => { if (!blocked) blocked = (grid.get(key) ?? []).some((other) => shared(box, other) > allowed) })
+      // a new label looks in the cells its space beside it reaches too
+      const room = box.sticky ? KEEP_ROOM : NEW_ROOM
+      const space = Math.max(0, box.height * room.beside)
+      const sx0 = Math.max(0, Math.floor((box.left - space - x0) / size))
+      const sx1 = Math.min(cols - 1, Math.floor((box.left + box.width + space - x0) / size))
+      for (let cy = cy0; cy <= cy1 && !blocked; cy++) {
+        for (let cx = sx0; cx <= sx1 && !blocked; cx++) {
+          for (let e = head[cy * cols + cx]; e >= 0; e = pool.next[e]) {
+            const other = boxes[pool.box[e]]
+            if (crowds(box, other, room)) {
+              blocked = true
+              break
+            }
+          }
+        }
+      }
       if (blocked) {
         states[i] = box.overlap === 'dim' ? 'dim' : 'hide'
         continue
       }
     }
     states[i] = 'show'
-    cells(box, (key) => {
-      let list = grid.get(key)
-      if (!list) grid.set(key, list = [])
-      list.push(box)
-    })
+    for (let cy = cy0; cy <= cy1; cy++) {
+      for (let cx = cx0; cx <= cx1; cx++) {
+        if (entries >= pool.box.length) {
+          grow('box', entries + 1)
+          grow('next', entries + 1)
+        }
+        const c = cy * cols + cx
+        pool.box[entries] = i
+        pool.next[entries] = head[c]
+        head[c] = entries++
+      }
+    }
   }
   return states
+}
+
+/**
+ * Whether a label crowds one placed: closer beside it than the room it needs, and running into it
+ * above or below by more than it may - both shares of the smaller line height.
+ * @param {LabelBox} a @param {LabelBox} b @param {{ beside: number, above: number }} room
+ */
+function crowds(a, b, room) {
+  const line = Math.min(a.height, b.height)
+  const w = Math.min(a.left + a.width, b.left + b.width) - Math.max(a.left, b.left) + line * room.beside
+  const h = Math.min(a.top + a.height, b.top + b.height) - Math.max(a.top, b.top)
+  return w > 0 && h > line * room.above
+}
+
+// the grid's lists, kept from frame to frame and grown as needed
+const pool = { head: new Int32Array(1024), box: new Int32Array(1024), next: new Int32Array(1024) }
+
+/** One of the pool's arrays, at least this long. @param {'head' | 'box' | 'next'} name @param {number} length */
+function grow(name, length) {
+  if (pool[name].length < length) {
+    const bigger = new Int32Array(Math.max(length, pool[name].length * 2))
+    bigger.set(pool[name])
+    pool[name] = bigger
+  }
+  return pool[name]
+}
+
+/**
+ * The order labels are placed in: 'show' labels first, then higher priorities, then labels already
+ * showing, then nearer ones, then as given. Labels fall into a few groups by the first three; each
+ * group is sorted by depth as numbers - its depth, quantised, and its index packed into one - which
+ * sorts natively, with no comparing function called for every pair of thousands.
+ * @param {LabelBox[]} boxes
+ * @returns {Uint32Array}
+ */
+function placingOrder(boxes) {
+  const n = boxes.length
+  const order = new Uint32Array(n)
+  for (let i = 0; i < n; i++) order[i] = i
+  const show = (/** @type {LabelBox} */ b) => (b.overlap === 'show' ? 1 : 0)
+  // more than the packing holds (a million): compared pair by pair
+  if (n >= 1048576) {
+    return order.sort((a, b) => show(boxes[b]) - show(boxes[a]) || boxes[b].priority - boxes[a].priority ||
+      (boxes[b].sticky ? 1 : 0) - (boxes[a].sticky ? 1 : 0) || boxes[a].depth - boxes[b].depth || a - b)
+  }
+  // by priority, then four ways by show and sticky - number keys, and the last group tried first, as
+  // neighbours mostly share one
+  /** @typedef {{ show: number, priority: number, sticky: number, members: number[] }} Group */
+  /** @type {Map<number, (Group | undefined)[]>} */
+  const byPriority = new Map()
+  /** @type {Group[]} */
+  const groups = []
+  /** @type {Group | null} */
+  let last = null
+  for (let i = 0; i < n; i++) {
+    const b = boxes[i], sh = show(b), sticky = b.sticky ? 1 : 0
+    if (last && last.priority === b.priority && last.show === sh && last.sticky === sticky) {
+      last.members.push(i)
+      continue
+    }
+    let four = byPriority.get(b.priority)
+    if (!four) byPriority.set(b.priority, four = [undefined, undefined, undefined, undefined])
+    let g = four[sh * 2 + sticky]
+    if (!g) groups.push(g = four[sh * 2 + sticky] = { show: sh, priority: b.priority, sticky, members: [] })
+    g.members.push(i)
+    last = g
+  }
+  const sorted = groups.sort((a, b) => b.show - a.show || b.priority - a.priority || b.sticky - a.sticky)
+  let at = 0
+  for (const { members } of sorted) {
+    let near = Infinity, far = -Infinity
+    for (const i of members) {
+      const d = boxes[i].depth
+      if (d < near) near = d
+      if (d > far) far = d
+    }
+    // depth to 2^32 steps, the index (under 2^20) below it: exact in a double
+    const scale = far > near ? 4294967295 / (far - near) : 0
+    const packed = new Float64Array(members.length)
+    for (let j = 0; j < members.length; j++) {
+      const i = members[j]
+      packed[j] = Math.floor((boxes[i].depth - near) * scale) * 1048576 + i
+    }
+    packed.sort()
+    for (let j = 0; j < packed.length; j++) order[at++] = packed[j] % 1048576
+  }
+  return order
 }

@@ -260,3 +260,17 @@ describe('HTML and GPU labels together', () => {
     view.dispose()
   })
 })
+
+describe('explain() with GPU text', () => {
+  it('counts GPU labels and Text, and says when a Text is not drawn yet', async () => {
+    const view = new View({ canvas: page.canvas(), renderMode: 'manual', camera: { position: [0, 0, 10], target: [0, 0, 0] } })
+    view.scene.add(new Label({ text: 'gpu', position: [0, 0, 0], render: 'gpu' }), new Label({ text: 'html', position: [1, 0, 0] }))
+    const { Text } = await import('../src/index.js')
+    view.scene.add(new Text({ text: 'Hall B' }))
+    const text = await view.explain()
+    expect(text).toMatch(/Labels: .* - 1 drawn by the GPU/)
+    // the fake page has no canvas to draw glyphs with: no atlas, and the Text waits for its code
+    expect(text).toMatch(/GPU text: 1 Text \(1 not drawn yet/)
+    view.dispose()
+  })
+})

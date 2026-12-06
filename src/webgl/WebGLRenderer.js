@@ -369,9 +369,10 @@ export class WebGLRenderer {
   /**
    * Counts from the last frame and the GPU caches; renderTextures is how many were drawn for it;
    * shadowMaps how many shadow maps (a light's, or the ground shadow) were drawn, and shadowMapsKept
-   * how many were as the frame before left them - nothing in their light or casters moved.
+   * how many were as the frame before left them - nothing in their light or casters moved; glyphs the
+   * letters of GPU labels sent to be drawn over it (those of hidden labels too, which draw nothing).
    */
-  info = { drawCalls: 0, triangles: 0, programs: 0, geometries: 0, textures: 0, compiling: 0, renderTextures: 0, shadowMaps: 0, shadowMapsKept: 0 }
+  info = { drawCalls: 0, triangles: 0, programs: 0, geometries: 0, textures: 0, compiling: 0, renderTextures: 0, shadowMaps: 0, shadowMapsKept: 0, glyphs: 0 }
   /** Of info.compiling, the draws left out while their GLSL loads (parts.js) - not compiling yet. */
   #waitingForParts = 0
   // The last draw's program and material, in this run of draws. A draw with the same two sets none of
@@ -589,6 +590,7 @@ export class WebGLRenderer {
     this.info.renderTextures = 0
     this.info.shadowMaps = 0
     this.info.shadowMapsKept = 0
+    this.info.glyphs = 0
     // the render textures the frame shows, each drawn from its own camera first
     this.#renderTextures(frame, wait)
     const acc = accumulate && this.canRefine ? accumulate : null
@@ -598,7 +600,10 @@ export class WebGLRenderer {
     if (text && (text.count || text.lineCount) && (!acc || acc.show)) {
       const drawer = gpu.loadText()
       const width = target ? target.width : this.canvas.width, height = target ? target.height : this.canvas.height
-      if (drawer) this.info.drawCalls += drawer.draw(text, target ? target.framebuffer : null, width, height, !!target?.srgb)
+      if (drawer) {
+        this.info.drawCalls += drawer.draw(text, target ? target.framebuffer : null, width, height, !!target?.srgb)
+        this.info.glyphs = text.count
+      }
     }
 
     // programs compiling: drawn again when they're done. (What waits for its code to load is drawn

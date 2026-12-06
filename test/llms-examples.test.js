@@ -1,6 +1,6 @@
 // The examples in llms-full.txt that run without a page: what agents copy has to work.
 import { describe, expect, it } from 'vitest'
-import { Group, Lines, Mesh, NullRenderer, PerspectiveCamera, Raycaster, Scene, box, curve, create, ellipse, registerType } from '../src/index.js'
+import { Group, InstancedMesh, Lines, Mesh, NullRenderer, PerspectiveCamera, Raycaster, Scene, Text, box, curve, create, ellipse, registerType } from '../src/index.js'
 import { Timeline, follow, reveal, face } from '../src/motion/index.js'
 import { Emitter, Body } from '../src/particles/index.js'
 import { chart, formatValue, scaleBand, scaleLinear, tickStep } from '../src/charts/index.js'
@@ -11,6 +11,19 @@ const page = fakePage()
 afterAll(() => page.restore())
 
 describe('llms-full.txt examples', () => {
+  it('GPU labels per instance, and Text on the floor and facing the camera', () => {
+    const racks = [{ id: 'A1-001', alarm: null }, { id: 'A1-002', alarm: 'fan failure' }]
+    const mesh = new InstancedMesh({ geometry: box(1), data: racks, labels: [
+      { text: (r) => r.id, place: 'above', className: 'rack', priority: (r) => (r.alarm ? 2 : 0), minScale: 12, render: 'gpu' },
+      { text: (r) => r.alarm, place: 'above', offset: [0, -16], className: 'alarm', priority: 3, render: 'gpu' },
+    ] })
+    expect(/** @type {any[]} */ (mesh.labels).map((l) => l.render)).toEqual(['gpu', 'gpu'])
+    const scene = new Scene()
+    scene.add(new Text({ text: 'Hall B', size: 1.2, position: [0, 0.02, 4], rotation: [-Math.PI / 2, 0, 0], color: '#7f8ea6' }))
+    const pdu = scene.add(new Text({ text: 'PDU overload', size: 0.4, position: [3, 2.6, 0], facing: 'camera', color: '#ffd166', halo: '#000' }))
+    expect(pdu.halo).toEqual({ color: '#000000', width: 0.08, blur: 0.08 })
+  })
+
   it('motion: a probe follows a dashed route that draws in, on a looping timeline', () => {
     const route = curve([[0, 0, 0], [2, 3, 0], [6, 2, 1]])
     const trail = new Lines({ geometry: route.line({ dash: [0.3, 0.15] }), material: { color: 'orange', width: 2 } })

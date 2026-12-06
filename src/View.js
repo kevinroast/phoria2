@@ -214,6 +214,8 @@ export class View {
   #pixelRatio = 1
   /** While toImage() draws larger or smaller: how much, against the canvas's own buffer. */
   #imageFactor = 1
+  /** While toImage({ labels: false }) draws: GPU labels left out of the picture, as HTML ones are. */
+  #withoutLabels = false
   /** The toImage() calls made, one after another: each draws the canvas at its own size. @type {Promise<unknown>} */
   #images = Promise.resolve()
   #explicitPixelRatio = false
@@ -415,7 +417,7 @@ export class View {
     // the plain frame placed the labels: a sample draws only the picture
     const frame = this.#collect({ labels: false, lightSample: lightSample(n) })
     sampleFrame(frame, n, this.camera, this.canvas.width, this.canvas.height)
-    this.#draw(frame, { wait, accumulate: { index: n, show: show || n + 1 >= REVEAL }, text: this.#text })
+    this.#draw(frame, { wait, accumulate: { index: n, show: show || n + 1 >= REVEAL }, text: this.#withoutLabels ? null : this.#text })
     return this.renderer.info.compiling === 0
   }
 
@@ -697,6 +699,7 @@ export class View {
       stats ??= waiting(0)
       stats.total += gpu.length
     }
+    if (stats && gpu) stats.gpu = gpu.length
     this.#text = text ? text.batch(items, this.canvas.clientWidth, this.canvas.clientHeight) : null
     return stats
   }
@@ -848,7 +851,7 @@ export class View {
     // the labels laid out before the picture is drawn: GPU labels are drawn with it, giving way to
     // HTML ones as those do to them
     this.#labelStats = this.#layOutLabels(frame)
-    this.#draw(frame, { wait, text: this.#text })
+    this.#draw(frame, { wait, text: this.#withoutLabels ? null : this.#text })
     if (this.#debugDraw) {
       const now = performance.now()
       // time between frames drawn one after another, smoothed; after a pause, none
@@ -1337,6 +1340,21 @@ export class View {
    * @returns {Promise<Blob>}
    */
   async #capture(snapshot, options) {
+    // without labels: GPU labels left out of the picture too, and the view drawn again with them after
+    this.#withoutLabels = options?.labels === false
+    try {
+      return await this.#draws(snapshot, options)
+    } finally {
+      if (this.#withoutLabels) {
+        this.#withoutLabels = false
+        this.#dirty = true
+        this.#schedule()
+      }
+    }
+  }
+
+  /** @param {typeof import('./snapshot.js').snapshot} snapshot @param {ImageOptions} [options] @returns {Promise<Blob>} */
+  async #draws(snapshot, options) {
     // draw - complete, shaders and all - and read back in the same task, while the drawing
     // buffer is still there. What loads the first time it's drawn (shadows' passes, bloom, some
     // materials' GLSL) is waited for and drawn again - a load can start another, so a few rounds
@@ -1390,21 +1408,29 @@ export class View {
   async explain() {
     const { explain } = await import('./explain.js')
     const frame = this.render()
-    let nodes = 0
+    let nodes = 0, texts = 0, unmade = 0
     const notes = []
     this.scene.traverse((n) => {
       nodes++
+      const t = /** @type {any} */ (n)
+      if (t.isText) {
+        texts++
+        if (t.builtKey !== t.layoutKey()) unmade++
+      }
       // nodes that can describe themselves (charts) add a line each
       if (n !== this.scene && typeof (/** @type {any} */ (n)).explain === 'function') notes.push(/** @type {any} */ (n).explain())
     })
     // how much of the view the scene covers: what is drawn, projected - a share of each side
+    // the glyph atlas GPU labels and Text share, when there is any GPU text
+    const atlas = texts || this.#labelStats?.gpu ? (await import('./text/atlas.js')).pageAtlas() : null
+    const text = texts || atlas ? { texts, waiting: unmade, pages: atlas?.pages.length ?? 0, glyphs: atlas?.size ?? 0 } : null
     const drawn = this.scene.boundsFrom(this.camera), onScreen = this.screenBounds(this.scene)
     const fills = onScreen ? { height: onScreen.height / this.#height, width: onScreen.width / this.#width } : null
     return explain({
       notes, fills,
       width: this.#width, height: this.#height, pixelRatio: this.#pixelRatio, renderMode: this.renderMode, running: this.#running,
       sharedContext: this.renderer.shared,
-      frame, labels: this.#labelStats, bounds: drawn, nodes, autoLight: this.autoLight,
+      frame, labels: this.#labelStats, text, bounds: drawn, nodes, autoLight: this.autoLight,
       contextLost: !!this.renderer.gl?.isContextLost?.(),
       interaction: { hover: this.#handlers.hover.size, click: this.#handlers.click.size, tooltip: !!this.#tooltipContent, highlight: !!this.#highlight,
         keyboard: !!this.#keyboard, reducedMotion: this.reducedMotion, description: this.canvas.getAttribute?.('aria-label') ?? this.#description },

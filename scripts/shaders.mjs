@@ -1,9 +1,11 @@
 // npm run shaders: compile every shader variant the renderer builds on this machine's GPU, in
 // headless Chrome (shaders.html, scripts/shaders-page.js), and report each that fails with its
 // driver's log. Exits with 1 if any does, so it can gate a release - run it before one (RELEASING.md).
+// `npm run shaders -- text`: just the variants whose names have 'text'.
 import { openPage, sleep } from './headless.mjs'
 
-const page = await openPage('shaders.html', { width: 600, height: 400 })
+const only = process.argv[2]
+const page = await openPage(`shaders.html${only ? `?only=${encodeURIComponent(only)}` : ''}`, { width: 600, height: 400 })
 let report = null
 const started = Date.now()
 try {

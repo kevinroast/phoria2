@@ -297,11 +297,16 @@ Positions and quaternions also take `{ x, y, z }` and `{ x, y, z, w }`, as physi
 **Labels** are HTML elements pinned to 3D points (style them with CSS). Options: `text`, `position`,
 `className`, `place` (`'center'` | `'above'` | `'below'` | `'left'` | `'right'`), `offset` ([x, y]
 pixels), `priority` (higher wins when labels overlap), `overlap` (`'hide'` | `'dim'` | `'show'` - what
-a label does when covered), `occlude` (true: counts as covered when geometry is in front), `leader`
+a label does when covered - by geometry, or by a label it would crowd: labels keep half a line of space
+beside each other), `occlude` (true: counts as covered when geometry is in front), `leader`
 (true: a line from the point to the label, with a dot on the point - for callouts), `edge` (`'left'` |
 `'right'`: set the label at that edge of the view, level with its point - callouts in a column, with
 `leader: true`; `offset` then moves it in and up or down), `minScale` (show it only when zoomed in this
-far - below).
+far - below), `render` (`'html'` | `'gpu'` - below), and `font`, `color` and `halo` over what the class
+gives: `font` a CSS font ('600 14px Inter, sans-serif'), `color` the text's, `halo` an outline behind the
+text so it reads over anything - a colour (1px, softened over 1px more), `{ color, width, blur }` in CSS
+pixels, or false to drop the class's text-shadow. On an HTML label they are inline styles (the halo a
+text-shadow), so they mean the same either way.
 
 A label answers the pointer when it has handlers: a Label with its own `onClick` or `onHover` is
 clicked and hovered like a mesh (`new Label({ text: 'Mantle', onClick: () => show('mantle') })` - a
@@ -341,6 +346,49 @@ new InstancedMesh({ geometry: box(1), data: elements, labels: [
 
 Pick `minScale` by looking: at the zoom where the details should appear, a world unit spans that many
 pixels (a 1-unit tile drawn 60 px wide is 60). `view.explain()` counts the labels still waiting.
+
+**GPU labels**: `render: 'gpu'` draws a label with the GPU, over the picture, instead of as an HTML
+element - for thousands of labels: a thousand cost about a millisecond a frame where HTML labels cost
+several, and ten thousand stay smooth. They are placed, given way and hidden exactly as HTML labels
+are, in the same layout, so the two kinds give way to each other; `leader`, `edge`, `minScale` and
+`occlude` all work. Their look comes from their CSS class as HTML labels' does - font, size,
+line-height, colour, the first text-shadow as a halo, padding and a bottom border (an underline) - so a
+class styles both; `font`, `color` and `halo` go over it. What they don't draw: a background, borders
+other than the bottom, `content` (an element - an error), and the pointer (they aren't clicked). The
+page's fonts are used - a web font is waited for. Text needing shaping (Arabic, the Indic scripts)
+should stay HTML.
+
+```js
+new InstancedMesh({ geometry: box(1), data: racks, labels: [
+  { text: (r) => r.id, place: 'above', className: 'rack', priority: (r) => (r.alarm ? 2 : 0), minScale: 12, render: 'gpu' },
+  { text: (r) => r.alarm, place: 'above', offset: [0, -16], className: 'alarm', priority: 3, render: 'gpu' },   // null: no label
+] })
+```
+
+`toImage()` has GPU labels in the picture (`labels: false` leaves them out, as it does HTML ones);
+`view.explain()` says how many labels the GPU draws, and `renderer.info.glyphs` how many letters.
+
+**Text** is text in the world - a node sized in world units, moved and turned with it: room names on a
+floor plan, a title over a model, values on a surface. Drawn by the GPU from the same glyphs as GPU
+labels, as an unlit, see-through mesh: what is in front hides it, fog fades it, clipping cuts it. Options:
+`text` ('\n' for a new line), `size` (the font size in world units, default 1), `font` (a CSS font family
+with a style and weight if wanted - '600 Inter, sans-serif'; default 'sans-serif'), `color`, `halo` (a
+colour, or `{ color, width, blur }` as shares of the size - default 0.08 each), `align` ('left' |
+'center' | 'right' - each line, and where the text sits on its point; upright, its middle is on its
+point), `maxWidth` (wrap at spaces, world units), `lineHeight` (times the size, default 1.2), `facing`
+('plane': in the node's own x-y plane, facing +z - turn it with `rotation` to lie on a floor; 'camera':
+always square to the screen), `renderOrder`.
+
+```js
+// on the floor, a little above it - not in its plane
+view.scene.add(new Text({ text: 'Hall B', size: 1.2, position: [0, 0.02, 4], rotation: [-Math.PI / 2, 0, 0], color: '#7f8ea6' }))
+// over a rack, facing the camera, with a dark outline
+view.scene.add(new Text({ text: 'PDU overload', size: 0.4, position: [3, 2.6, 0], facing: 'camera', color: '#ffd166', halo: '#000' }))
+```
+
+Text upright in its plane seen from above leans by perspective, as a sign would; use `facing: 'camera'`
+for text that should always read square. A Text is laid out once and again only when its text or
+layout options change; `color` changes cost nothing.
 
 ## Geometry
 

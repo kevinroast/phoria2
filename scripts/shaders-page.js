@@ -9,13 +9,17 @@
 // - each in three frames: plain; full - every light and shadow, studio light, fog, a clip with its
 //   cap, an outline, ambient occlusion, the ground shadow, bloom and FXAA, and a GPU pick; and linear
 //   light with an HDR environment;
-// - shader hooks, instancing, the second UV set, and skinned and morphed meshes, each in those frames too.
+// - shader hooks, instancing, the second UV set, and skinned and morphed meshes, each in those frames too;
+// - GPU text: Text nodes (their glyph hook, facing the camera too) and GPU labels drawn over each frame.
+// `shaders.html?only=text` (`npm run shaders -- text`) draws just the variants whose names have it.
 // Every frame waits for its shaders, so each compiles now; a failure is caught, with the driver's
 // log, and the check goes on. Run from shaders.html, or headless with `npm run shaders`.
 import {
   AmbientLight, DirectionalLight, Fog, Geometry, Group, HemisphereLight, InstancedMesh, Lines, Mesh, PerspectiveCamera,
-  PointLight, Points, RectAreaLight, Scene, SpotLight, Texture, box,
+  PointLight, Points, RectAreaLight, Scene, SpotLight, Text, Texture, box,
 } from '../src/index.js'
+import { install as installText } from '../src/text/world.js'
+import { GpuLabels } from '../src/text/labels.js'
 import { FEATURES } from '../src/material/features.js'
 import { collect } from '../src/frame.js'
 import { WebGLRenderer } from '../src/webgl/WebGLRenderer.js'
@@ -37,6 +41,8 @@ addParts('shadows', SHADOW_PARTS)
 addParts('rect', RECT_PARTS)
 addParts('materials', MATERIAL_PARTS)
 addParts('hooks', HOOK_PARTS)
+// Text laid out as it would be once its code had loaded
+installText(() => {})
 
 /** @typedef {{ name: string, ok: boolean, error: string | null }} Result */
 /** @type {{ done: boolean, results: Result[], programs: number, error: string | null }} */
@@ -193,8 +199,22 @@ function dress(scene, frame) {
   scene.background = frame === 'linear' ? hdr : null
 }
 
+/**
+ * A GPU label's batch, to draw over a frame: haloed, with a leader's dot - both of the text pass's
+ * programs.
+ */
+function labelBatch() {
+  const labels = new GpuLabels(null)
+  const style = { place: 'center', offset: [0, 0], className: '', priority: 0, overlap: 'show', occlude: false, leader: true, edge: null, minScale: 0,
+    render: 'gpu', font: '', color: '#ffffff', halo: { color: '#000000', width: 1, blur: 1 } }
+  const label = /** @type {any} */ ({ key: 'label', text: 'Ag', style, ndc: [0, 0], depth: 0.5, visible: true, scale: 1, position: [0, 0, 0] })
+  const { items } = labels.measure([label], 120)
+  labels.arrange(items, 160, 120)
+  return labels.batch(items, 160, 120)
+}
+
 /** Draw one variant in one frame, every pass it has; returns the error, if any. */
-async function draw(/** @type {string} */ name, /** @type {() => any} */ make, /** @type {'plain' | 'full' | 'linear'} */ frame, /** @type {(scene: Scene) => void} */ light = () => {}) {
+async function draw(/** @type {string} */ name, /** @type {() => any} */ make, /** @type {'plain' | 'full' | 'linear'} */ frame, /** @type {(scene: Scene) => void} */ light = () => {}, /** @type {any} */ text = null) {
   const scene = new Scene()
   dress(scene, frame)
   light(scene)
@@ -210,7 +230,9 @@ async function draw(/** @type {string} */ name, /** @type {() => any} */ make, /
   try {
     scene.updateWorldTree()
     const frameDescription = collect(scene, camera)
-    renderer.renderFrame(frameDescription, { wait: true, linear: f.linear })
+    renderer.renderFrame(frameDescription, { wait: true, linear: f.linear, text })
+    // GPU labels left out (their drawing not loaded) would pass without being checked
+    if (text && !renderer.info.glyphs) throw new Error('the GPU labels were not drawn')
     if (f.effects) renderer.pick(frameDescription, 80, 60)
     if (failedHooks.length) throw new Error(failedHooks.join('\n'))
     return null
@@ -226,9 +248,11 @@ async function loadEverything() {
   const m = scene.add(new Mesh({ geometry: box(1), outline: '#00ff00', castShadow: true }))
   scene.updateWorldTree()
   Object.assign(renderer, { bloom: true, fxaa: true, ambientOcclusion: true, groundShadow: true })
+  // GPU labels' drawing loads the first time a frame has them
+  const text = labelBatch()
   for (let i = 0; i < 100; i++) {
     const frame = collect(scene, camera)
-    renderer.renderFrame(frame)
+    renderer.renderFrame(frame, { text })
     const picked = renderer.pick(frame, 80, 60)
     // passes, bloom, effects and the picker in
     if (picked !== undefined && i > 3) break
@@ -264,6 +288,11 @@ try {
   variants.push(['mesh morphed with normals', () => drawable('mesh', [], { morphs: 'normals' })])
   variants.push(['mesh skinned+morphed+everything', () => drawable('mesh', solid, { skinned: true, morphs: 'normals' })])
   variants.push(['mesh skinned+morphed+hooks+cutout', () => drawable('mesh', ['cutout'], { skinned: true, morphs: 'positions', hooks: true })])
+  // GPU text: Text's glyph hook, in its plane and facing the camera (a vertex hook too), haloed
+  variants.push(['text', () => new Text({ text: 'Ag', size: 0.5 })])
+  variants.push(['text facing camera+halo', () => new Text({ text: 'Ag', size: 0.5, facing: 'camera', halo: '#000000' })])
+  // GPU labels over the frame: the text pass's own two programs
+  const labels = labelBatch()
 
   // Lights whose code is compiled only when a scene has them - rect-area lights, soft shadows - drawn
   // once each in the full frame, with only the features their code meets, rather than added to every
@@ -293,9 +322,19 @@ try {
     ['soft shadows and rect shadow everything', () => drawable('mesh', everything, {}), (scene) => { soft(scene); rect({ castShadow: true })(scene) }],
   ]
 
-  const total = variants.length * Object.keys(FRAMES).length + lit.length
+  // just those asked for: shaders.html?only=text
+  const only = new URLSearchParams(location.search).get('only')
+  const wanted = (/** @type {string} */ name) => !only || name.includes(only)
+  const drawn = variants.filter(([name]) => wanted(name)), lights = lit.filter(([name]) => wanted(name))
+  const total = drawn.length * Object.keys(FRAMES).length + lights.length + (wanted('text labels') ? 3 : 0)
   let n = 0
-  for (const [name, make] of variants) {
+  if (wanted('text labels')) {
+    for (const frame of /** @type {const} */ (['plain', 'full', 'linear'])) {
+      const error = await draw('text labels', () => new Group(), frame, () => {}, labels)
+      out.results.push({ name: `text labels (${frame})`, ok: !error, error })
+    }
+  }
+  for (const [name, make] of drawn) {
     for (const frame of /** @type {const} */ (['plain', 'full', 'linear'])) {
       const error = await draw(name, make, frame)
       out.results.push({ name: `${name} (${frame})`, ok: !error, error })
@@ -305,7 +344,7 @@ try {
       }
     }
   }
-  for (const [name, make, light] of lit) {
+  for (const [name, make, light] of lights) {
     const error = await draw(name, make, 'full', light)
     out.results.push({ name: `${name} (full)`, ok: !error, error })
   }
