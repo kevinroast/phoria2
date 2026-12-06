@@ -22,7 +22,7 @@ export const DEMOS = [
   { name: 'network', title: 'a service dependency map - force or tiered layout, flowing traffic, failures' },
   { name: 'topology', title: 'a network topology - status colours, hover to trace links, live traffic' },
   { name: 'floorplan', title: 'a data hall floor plan - isometric or plan view, rack heat map, image export' },
-  { name: 'data hall', title: 'thousands of racks, each named by a GPU label - alarms win the space, Text on the floor, HTML to compare' },
+  { name: 'data hall', title: 'thousands of racks, each named with a GPU label - Aligned GPU text on the floor' },
   { name: 'planner', title: 'office floor planner - drag furniture in, select, move and turn it with a handle, snapping, undo' },
   { name: 'city', title: 'a city as data - up to 40,000 instanced buildings coloured by use type' },
   { name: 'warehouse', title: 'a distribution centre built from parts - up to 11,000 separate meshes, a dozen shared materials' },
