@@ -224,6 +224,8 @@ export class ChangeWatch {
     this.#count = c
     // a node that keeps its own matrix is moved by editing it
     if (!node.matrixAutoUpdate) this.#pushAll(node.matrix)
+    // Text's glyphs follow its text and options: a change lays it out again on the next frame
+    if (node.isText) this.#strings.push(node.layoutKey(), node.color)
     if (node.isDrawable) this.#drawable(node)
     else if (node.isLabel) this.#label(node)
     else if (node.lightKind) this.#light(node)
@@ -367,7 +369,8 @@ export class ChangeWatch {
 
   /** @param {any} label */
   #label(label) {
-    this.#strings.push(label.text, label.className, label.place, label.overlap, label.edge ?? '', label.render)
+    this.#strings.push(label.text, label.className, label.place, label.overlap, label.edge ?? '', label.render, label.font, label.color ?? '',
+      label.halo ? `${label.halo.color} ${label.halo.width} ${label.halo.blur}` : String(label.halo))
     // its content, by which element it is: a new one shows on the next frame
     this.#push(label.content ? contentId(label.content) : 0)
     this.#pushAll(label.offset)

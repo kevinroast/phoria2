@@ -39,6 +39,14 @@ const loadGpuLabels = lazy('GPU labels', () => import('./text/labels.js'))
 let gpuLabelCode = null
 /** Views that asked for GPU labels while their code was still loading. @type {Set<View>} */
 const waitingForGpuLabels = new Set()
+// Text's layout (text/world.js) likewise, the first time a frame has a Text: views drawn again once it's in
+const loadWorldText = lazy('Text', () => import('./text/world.js'))
+/** @type {Set<View>} */
+const waitingForText = new Set()
+const wakeText = () => {
+  for (const view of waitingForText) view.invalidate()
+  waitingForText.clear()
+}
 /** @import { ImageOptions } from './snapshot.js' */
 /** @import { Tooltip, TooltipContent } from './tooltip.js' */
 /** @import { ToneMapping, BloomOptions, AmbientOcclusionOptions, GroundShadowOptions } from './webgl/WebGLRenderer.js' */
@@ -420,6 +428,14 @@ export class View {
   #collect(options) {
     if (!this.#worldFresh) this.scene.updateWorldTree()
     const frame = collect(this.scene, this.camera, options)
+    // a Text waiting for its code, or its font: drawn again when that's in
+    if (frame.wantsText) {
+      waitingForText.add(this)
+      loadWorldText((module) => {
+        module.install(wakeText)
+        wakeText()
+      })
+    }
     if (this.autoLight && frame.lights.length === 0) this.#addAutoLights(frame)
     frame.time = this.time
     frame.highlight = this.#highlightFor(this.#hovered)
@@ -691,7 +707,12 @@ export class View {
    */
   #gpuLabelsOf() {
     if (this.#gpuLabels || this.#disposed) return this.#gpuLabels
-    if (gpuLabelCode) return (this.#gpuLabels = new gpuLabelCode.GpuLabels(this.canvas))
+    if (gpuLabelCode) {
+      this.#gpuLabels = new gpuLabelCode.GpuLabels(this.canvas)
+      // a label waiting for its web font shows once it's in
+      this.#gpuLabels.onFontLoad = () => this.invalidate()
+      return this.#gpuLabels
+    }
     waitingForGpuLabels.add(this)
     loadGpuLabels((module) => {
       gpuLabelCode = module
@@ -1408,6 +1429,7 @@ export class View {
     waitingForLabels.delete(this)
     this.#gpuLabels?.dispose()
     waitingForGpuLabels.delete(this)
+    waitingForText.delete(this)
     this.#tooltip?.dispose()
     this.#keyboard?.dispose()
     this.#debugDraw?.dispose()

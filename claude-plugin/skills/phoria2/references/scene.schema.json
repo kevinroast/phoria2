@@ -224,6 +224,95 @@
             "render": {
               "enum": ["html", "gpu"],
               "description": "'html' (default): an element over the canvas, styled by CSS. 'gpu': drawn by the GPU over the picture - for thousands of labels - in the font, colour and text-shadow (as a halo) its CSS class gives."
+            },
+            "font": {
+              "type": "string",
+              "description": "A CSS font - '600 14px Inter, sans-serif' - over the one its CSS class gives."
+            },
+            "color": {
+              "$ref": "#/$defs/color",
+              "description": "The text's colour, over its CSS class's."
+            },
+            "halo": {
+              "description": "An outline behind the text, so it reads over anything: a colour (a 1px outline, softened over 1px more), { color, width, blur } in CSS pixels, or false for none - over its CSS class's text-shadow.",
+              "anyOf": [
+                { "const": false },
+                { "$ref": "#/$defs/color" },
+                {
+                  "type": "object",
+                  "properties": {
+                    "color": { "$ref": "#/$defs/color" },
+                    "width": { "type": "number", "minimum": 0, "description": "A solid outline this wide, CSS pixels (default 1)." },
+                    "blur": { "type": "number", "minimum": 0, "description": "Then fading out over this far, CSS pixels (default 1)." }
+                  },
+                  "additionalProperties": false
+                }
+              ]
+            }
+          },
+          "unevaluatedProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["type", "text"],
+          "$ref": "#/$defs/nodeOptions",
+          "description": "Text in the world, sized in world units and moved and turned with its node - on a surface, or facing the camera. Drawn by the GPU, unlit, in the page's fonts.",
+          "properties": {
+            "type": {
+              "const": "text"
+            },
+            "text": {
+              "type": "string",
+              "description": "What it says; a newline starts a new line."
+            },
+            "size": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "description": "The font's size (an em), in world units (default 1)."
+            },
+            "font": {
+              "type": "string",
+              "description": "A CSS font family, with a style and weight if wanted - '600 Inter, sans-serif' (default 'sans-serif')."
+            },
+            "color": {
+              "$ref": "#/$defs/color",
+              "description": "Default white."
+            },
+            "halo": {
+              "description": "An outline behind the text: a colour, or { color, width, blur } as shares of the size (default none).",
+              "anyOf": [
+                { "$ref": "#/$defs/color" },
+                {
+                  "type": "object",
+                  "properties": {
+                    "color": { "$ref": "#/$defs/color" },
+                    "width": { "type": "number", "minimum": 0, "description": "A solid outline this wide, as a share of the size (default 0.08)." },
+                    "blur": { "type": "number", "minimum": 0, "description": "Then fading out over this far, as a share of the size (default 0.08)." }
+                  },
+                  "additionalProperties": false
+                }
+              ]
+            },
+            "align": {
+              "enum": ["left", "center", "right"],
+              "description": "Each line, and where the text sits on its point: its left end, middle or right end (default 'center')."
+            },
+            "maxWidth": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "description": "Wrap at spaces to this width, in world units (default: only at newlines)."
+            },
+            "lineHeight": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "description": "Times the size (default 1.2)."
+            },
+            "facing": {
+              "enum": ["plane", "camera"],
+              "description": "'plane' (default): in the node's own x-y plane, facing +z - turn it to lie on a floor. 'camera': always square to the screen."
+            },
+            "renderOrder": {
+              "type": "number"
             }
           },
           "unevaluatedProperties": false

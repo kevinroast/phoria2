@@ -2,10 +2,10 @@
 // goes, and what the GPU is given to draw them - from a stand-in atlas, so no canvas is needed. And
 // HTML and GPU labels laid out together, giving way to each other.
 import { afterAll, describe, expect, it } from 'vitest'
-import { GpuLabels, haloEdges, haloOf, lookOf } from '../src/text/labels.js'
+import { GpuLabels, fontOf, haloEdges, haloOf, lookOf } from '../src/text/labels.js'
 import { GlyphAtlas, RASTER, SPREAD } from '../src/text/atlas.js'
 import { GLYPH_FLOATS, LINE_FLOATS } from '../src/webgl/text.js'
-import { LabelLayer } from '../src/labels.js'
+import { LabelLayer, textShadow } from '../src/labels.js'
 import { Label, View } from '../src/index.js'
 import { fakePage } from './fakes.js'
 
@@ -29,7 +29,8 @@ function boxes() {
   }
 }
 
-const style = (o = {}) => ({ place: 'center', offset: [0, 0], className: '', priority: 0, overlap: 'hide', occlude: false, leader: false, edge: null, minScale: 0, render: 'gpu', ...o })
+const style = (o = {}) => ({ place: 'center', offset: [0, 0], className: '', priority: 0, overlap: 'hide', occlude: false, leader: false, edge: null, minScale: 0, render: 'gpu',
+  font: '', color: null, halo: null, ...o })
 
 /** A frame's label, at a point in the view (ndc). */
 const label = (key, text, ndc = [0, 0], o = {}) => /** @type {any} */ ({ key, node: null, index: null, text, style: style(o.style), position: [0, 0, 0], ndc, depth: o.depth ?? 0.5, visible: o.visible ?? true, scale: 1, fade: o.fade, occluded: o.occluded })
@@ -175,6 +176,63 @@ describe('GPU label looks', () => {
     expect(inner).toBe(0.5)
     expect(outer).toBeCloseTo(0.5 - 3 * RASTER / 32 / (2 * SPREAD))
     expect(haloEdges(small)[0]).toBeGreaterThan(0)
+  })
+})
+
+describe('font, color and halo options', () => {
+  const tag = () => ({ ...lookOf(/** @type {any} */ ({ fontSize: '13px', color: 'rgb(255, 255, 255)', textShadow: 'rgb(0, 0, 0) 0px 0px 3px' })) })
+  const labels = () => new GpuLabels(null, new GlyphAtlas(boxes()), tag)
+  const lookOfLabel = (/** @type {any} */ o) => {
+    const l = new Label({ text: 'ab', position: [0, 0, 0], render: 'gpu', ...o })
+    const gpu = labels()
+    const { items } = gpu.measure([label('a', 'ab', [0, 0], { style: { font: l.font, color: l.color, halo: l.halo } })], 150)
+    gpu.arrange(items, 300, 150)
+    const batch = /** @type {any} */ (gpu.batch(items, 300, 150))
+    return { item: items[0], color: Array.from(batch.glyphs.slice(8, 12)), halo: Array.from(batch.glyphs.slice(12, 16)), edges: Array.from(batch.glyphs.slice(18, 20)) }
+  }
+
+  it('are checked, and kept as given', () => {
+    const l = new Label({ text: 'a', position: [0, 0, 0], font: '600 14px Inter, sans-serif', color: 0xffcc00, halo: '#123456' })
+    expect(l).toMatchObject({ font: '600 14px Inter, sans-serif', color: '#ffcc00', halo: { color: '#123456', width: 1, blur: 1 } })
+    expect(new Label({ text: 'a', position: [0, 0, 0], halo: { width: 2 } }).halo).toEqual({ color: '#000000', width: 2, blur: 1 })
+    expect(new Label({ text: 'a', position: [0, 0, 0], halo: false }).halo).toBe(false)
+    expect(() => new Label({ text: 'a', position: [0, 0, 0], halo: /** @type {any} */ ({ size: 2 }) })).toThrow(/halo/)
+    expect(() => new Label({ text: 'a', position: [0, 0, 0], font: 'Inter' })).toThrow(/font/)
+    const json = l.toJSON()
+    expect(json).toMatchObject({ font: '600 14px Inter, sans-serif', color: '#ffcc00', halo: { color: '#123456', width: 1, blur: 1 } })
+    expect(/** @type {any} */ (l.clone())).toMatchObject({ font: l.font, color: l.color, halo: l.halo })
+  })
+
+  it('read a font without a page: style, weight, size, line height and family', () => {
+    expect(fontOf('italic 600 14px/20px Inter, sans-serif')).toEqual({ font: { style: 'italic', weight: '600', family: 'Inter, sans-serif' }, size: 14, lineHeight: 20 / 14 })
+    expect(fontOf('bold 10px serif')).toMatchObject({ font: { weight: '700', family: 'serif' }, lineHeight: 0 })
+    expect(fontOf('large serif')).toEqual({})
+  })
+
+  it('go over the class on a GPU label: its size, colour and halo', () => {
+    const plain = lookOfLabel({})
+    const big = lookOfLabel({ font: '26px sans-serif', color: '#ff0000', halo: { color: '#0000ff', width: 2, blur: 0 } })
+    expect(big.item.width).toBeCloseTo(plain.item.width * 2)
+    expect(big.color).toEqual([1, 0, 0, 1])
+    expect(big.halo).toEqual([0, 0, 1, 1])
+    // a solid outline: whole out to its width, gone just past it
+    expect(big.edges[0]).toBeCloseTo(big.edges[1])
+    expect(big.edges[1]).toBeCloseTo(0.5 - 2 * RASTER / 26 / (2 * SPREAD))
+    // the class's soft shadow, or none
+    expect(plain.halo[3]).toBeGreaterThan(0)
+    expect(lookOfLabel({ halo: false }).halo[3]).toBe(0)
+  })
+
+  it('are a text-shadow on an HTML label', () => {
+    expect(textShadow({ color: '#000000', width: 0, blur: 3 })).toBe('0 0 3px #000000')
+    const outline = textShadow({ color: '#000000', width: 1, blur: 1 }).split(', ')
+    expect(outline).toHaveLength(8)
+    expect(outline[0]).toBe('1px 0px 1px #000000')
+    const layer = new LabelLayer(page.canvas())
+    layer.update([label('a', 'a', [0, 0], { style: { render: 'html', font: '600 14px serif', color: '#ff0000', halo: false } })])
+    const el = /** @type {any} */ (layer).shown[0]
+    expect(el.style).toMatchObject({ font: '600 14px serif', color: '#ff0000', textShadow: 'none' })
+    layer.dispose()
   })
 })
 

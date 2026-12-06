@@ -53,6 +53,17 @@ import { isDeformed, localBounds, posedPositions } from './deform.js'
  *   the GPU over the picture - thousands of labels for about the cost of one mesh - in the font, colour and
  *   text-shadow (as a halo) its CSS class gives. Placed, given way and hidden as HTML labels are; no
  *   'content', and not clickable
+ * @property {string} [font] a CSS font - '600 14px Inter, sans-serif' - over the one its class gives (default: the class's)
+ * @property {ColorInput | null} [color] the text's colour, over its class's (default: the class's)
+ * @property {LabelHalo | ColorInput | false | null} [halo] an outline behind the text, so it reads over anything: a
+ *   colour (a 1px outline, softened over 1px more), { color, width, blur } in CSS pixels, or false for none - over its
+ *   class's text-shadow (default: the class's). On an HTML label it is a text-shadow
+ */
+/**
+ * @typedef {object} LabelHalo
+ * @property {ColorInput} [color] default black
+ * @property {number} [width] a solid outline this wide, CSS pixels (default 1)
+ * @property {number} [blur] then fading out over this far, CSS pixels (default 1)
  */
 /** @typedef {'center' | 'above' | 'below' | 'left' | 'right'} LabelPlace */
 
@@ -70,7 +81,7 @@ import { isDeformed, localBounds, posedPositions } from './deform.js'
  */
 
 export const LABEL_PLACES = /** @type {LabelPlace[]} */ (['center', 'above', 'below', 'left', 'right'])
-const PLACEMENT_OPTIONS = ['place', 'offset', 'className', 'priority', 'overlap', 'occlude', 'leader', 'edge', 'minScale', 'render']
+const PLACEMENT_OPTIONS = ['place', 'offset', 'className', 'priority', 'overlap', 'occlude', 'leader', 'edge', 'minScale', 'render', 'font', 'color', 'halo']
 const LABEL_HINTS = {
   line: 'use leader: true - a line from the point to the label',
   callout: "use leader: true, with edge: 'left' | 'right' to line the labels up down the side",
@@ -87,9 +98,20 @@ const LABEL_HINTS = {
   webgl: "use render: 'gpu' - drawn by the GPU, in WebGL",
   mode: "use render: 'html' | 'gpu'",
   renderer: "use render: 'html' | 'gpu'",
+  fontSize: "use font: a CSS font, '14px sans-serif' - or a CSS class (className)",
+  fontFamily: "use font: a CSS font, '14px Inter, sans-serif' - or a CSS class (className)",
+  fontWeight: "use font: a CSS font, '600 14px sans-serif' - or a CSS class (className)",
+  size: "use font: a CSS font, '14px sans-serif' - or a CSS class (className)",
+  textColor: "use 'color'",
+  fill: "use 'color'",
+  stroke: "use halo: a colour, or { color, width, blur }",
+  shadow: "use halo: a colour, or { color, width, blur } - or a text-shadow in a CSS class",
+  textShadow: "use halo: a colour, or { color, width, blur } - or a text-shadow in a CSS class",
 }
 // labels per instance or point take one more: they can't be moved anywhere but by offset
-const INSTANCE_LABEL_HINTS = { ...LABEL_HINTS, position: 'labels per instance sit on their instance - offset moves them in pixels' }
+// (a Label takes outline - every node does - so its hint is only for these)
+const INSTANCE_LABEL_HINTS = { ...LABEL_HINTS, position: 'labels per instance sit on their instance - offset moves them in pixels',
+  outline: 'use halo: a colour, or { color, width, blur }' }
 
 /**
  * Validated placement options, with defaults filled in.
@@ -112,7 +134,36 @@ function placement(owner, o) {
     edge: o.edge == null ? null : /** @type {'left' | 'right'} */ (checkOneOf(owner, 'edge', o.edge, ['left', 'right'])),
     minScale: o.minScale === undefined ? 0 : minScale(owner, o.minScale),
     render: o.render === undefined ? 'html' : /** @type {'html' | 'gpu'} */ (checkOneOf(owner, 'render', o.render, ['html', 'gpu'])),
+    font: o.font == null || o.font === '' ? '' : labelFont(owner, o.font),
+    color: o.color == null ? null : Color.fromInput(o.color, `${owner} color`).getStyle(),
+    halo: o.halo == null ? null : labelHalo(owner, o.halo),
   }
+}
+
+/** @param {string} owner @param {unknown} v @returns {string} */
+function labelFont(owner, v) {
+  // a size, then a family: '14px sans-serif', 'italic 600 1.2em/1.4 Georgia, serif'
+  if (typeof v !== 'string' || !/\d(\.\d+)?(px|pt|em|rem|%)?(\/\S+)?\s+\S/.test(v)) {
+    fail(owner, `'font' is a CSS font, a size then a family - '14px sans-serif', '600 13px Inter, sans-serif' - got ${describe(v)}`)
+  }
+  return v.trim()
+}
+
+/**
+ * A halo, checked: a colour, { color, width, blur }, or false for none.
+ * @param {string} owner @param {unknown} v
+ * @returns {{ color: string, width: number, blur: number } | false}
+ */
+function labelHalo(owner, v) {
+  if (v === false || v === 'none') return false
+  const o = /** @type {any} */ (typeof v === 'object' && !Array.isArray(v) && !(v instanceof Color) ? v : { color: v })
+  for (const key of Object.keys(o)) {
+    if (!['color', 'width', 'blur'].includes(key)) fail(owner, `'halo' takes color, width and blur, got '${key}'`)
+  }
+  const width = o.width === undefined ? 1 : checkNumber(owner, 'halo.width', o.width)
+  const blur = o.blur === undefined ? 1 : checkNumber(owner, 'halo.blur', o.blur)
+  if (!(width >= 0) || !(blur >= 0)) fail(owner, `'halo' width and blur are CSS pixels, 0 or more, got ${width} and ${blur}`)
+  return { color: Color.fromInput(o.color ?? '#000000', `${owner} halo`).getStyle(), width, blur }
 }
 
 /** @param {string} owner @param {unknown} v @returns {number} */
@@ -180,10 +231,12 @@ export class Drawable extends Node {
   constructor(options) {
     super(options)
     const owner = this.constructor.name
-    if (!options || options.geometry === undefined) {
+    // a kind that makes its own geometry (Text) starts with none
+    const makes = !!(/** @type {any} */ (new.target).makesGeometry)
+    if (!makes && (!options || options.geometry === undefined)) {
       fail(owner, `'geometry' is required, e.g. new ${owner}({ geometry: box(1), material: { color: 'orange' } })`)
     }
-    this.#geometry = resolveGeometry(options.geometry, owner)
+    this.#geometry = resolveGeometry(makes ? { positions: [] } : options.geometry, owner)
     this.#material = resolveMaterial(options.material)
     if (options.castShadow !== undefined) this.castShadow = !!options.castShadow
     if (options.receiveShadow !== undefined) this.receiveShadow = !!options.receiveShadow
@@ -763,6 +816,12 @@ export class Label extends Node {
   minScale = 0
   /** 'html': an element over the canvas; 'gpu': drawn by the GPU over the picture. @type {'html' | 'gpu'} */
   render = 'html'
+  /** A CSS font over its class's, or '' for the class's. */
+  font = ''
+  /** The text's colour, '#rrggbb', over its class's - or null for the class's. @type {string | null} */
+  color = null
+  /** An outline behind the text, over its class's text-shadow: false for none, null for the class's. @type {{ color: string, width: number, blur: number } | false | null} */
+  halo = null
   /** @internal How far shown, 0-1, for a label that fades in and out as it moves (a chart's ticks); 0 takes it out of the layout. */
   fade = 1
 
@@ -808,7 +867,7 @@ export class Label extends Node {
     // an element can only be in one place: the copy gets a copy of it
     return { ...super.cloneOptions(), text: this.text, content: this.#content ? this.#content.cloneNode(true) : null, className: this.className, place: this.place,
       offset: [...this.offset], priority: this.priority, overlap: this.overlap, occlude: this.occlude, leader: this.leader, edge: this.edge,
-      minScale: this.minScale, render: this.render }
+      minScale: this.minScale, render: this.render, font: this.font, color: this.color, halo: this.halo ? { ...this.halo } : this.halo }
   }
 
   /** @internal @returns {Record<string, unknown>} */
@@ -827,6 +886,9 @@ export class Label extends Node {
     if (this.edge) json.edge = this.edge
     if (this.minScale) json.minScale = this.minScale
     if (this.render !== 'html') json.render = this.render
+    if (this.font) json.font = this.font
+    if (this.color) json.color = this.color
+    if (this.halo !== null) json.halo = this.halo ? { ...this.halo } : false
     return json
   }
 }

@@ -8,6 +8,7 @@ import * as generators from './geometry/generators.js'
 import { Node, Group } from './scene/Node.js'
 import { Scene } from './scene/Scene.js'
 import { InstancedMesh, Label, Lines, Mesh, Points } from './scene/drawables.js'
+import { Text } from './scene/Text.js'
 import { OrthographicCamera, PerspectiveCamera } from './scene/cameras.js'
 import { AmbientLight, DirectionalLight, HemisphereLight, PointLight, RectAreaLight, SpotLight } from './scene/lights.js'
 import { registeredTypes } from './registry.js'
@@ -20,7 +21,7 @@ export const GEOMETRY_TYPES = ['box', 'roundedBox', 'sphere', 'plane', 'cylinder
 let types = null
 const typeMap = () => {
   types ??= new Map([
-    Node, Group, Scene, Mesh, InstancedMesh, Points, Lines, Label, PerspectiveCamera, OrthographicCamera,
+    Node, Group, Scene, Mesh, InstancedMesh, Points, Lines, Label, Text, PerspectiveCamera, OrthographicCamera,
     AmbientLight, HemisphereLight, DirectionalLight, PointLight, SpotLight, RectAreaLight,
   ].map((Class) => [Class.type, Class]))
   // plus types registered by sub-paths, such as 'chart' from phoria2/charts

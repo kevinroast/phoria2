@@ -34,7 +34,7 @@ import { zoomedOut } from './frame.js'
  * A label's element and what is known of it. `drawn` is what its style was last given - display,
  * opacity, place, z-index, column width and alignment - so a frame writes only what changed: a
  * thousand labels standing still write nothing, and moving ones just their place.
- * @typedef {{ el: HTMLDivElement, text: string, content: Element | null, className: string, width: number, height: number, showing: boolean, leader: SVGGElement | null, color: string, rule: number, label: FrameLabel | null, interactive: boolean,
+ * @typedef {{ el: HTMLDivElement, text: string, content: Element | null, className: string, width: number, height: number, showing: boolean, leader: SVGGElement | null, color: string, rule: number, label: FrameLabel | null, interactive: boolean, look: string,
  *   drawn: { display: string, opacity: string, left: number, top: number, z: number, minWidth: string, textAlign: string } }} Entry
  */
 
@@ -52,6 +52,18 @@ import { zoomedOut } from './frame.js'
  */
 
 const SVG = 'http://www.w3.org/2000/svg'
+
+/**
+ * A halo as a text-shadow: a solid outline of its width - shadows round the text at that distance -
+ * softened by its blur; just the blur's glow when it has no width.
+ * @param {{ color: string, width: number, blur: number }} halo
+ */
+export function textShadow({ color, width, blur }) {
+  if (!width) return `0 0 ${blur}px ${color}`
+  const d = Math.round(width * 0.7071 * 100) / 100
+  return [[width, 0], [-width, 0], [0, width], [0, -width], [d, d], [-d, d], [d, -d], [-d, -d]]
+    .map(([x, y]) => `${x}px ${y}px ${blur}px ${color}`).join(', ')
+}
 
 // how faint a covered label is drawn, with overlap: 'dim'
 const DIM_OPACITY = '0.4'
@@ -399,7 +411,7 @@ export class LabelLayer {
       // opacity eases, so dimming and brightening don't flash
       Object.assign(el.style, { position: 'absolute', left: '0', top: '0', willChange: 'transform', transition: 'opacity 0.15s' })
       root.append(el)
-      entry = { el, text: '', content: null, className: '', width: -1, height: -1, showing: false, leader: null, color: '', rule: 0, label: null, interactive: false,
+      entry = { el, text: '', content: null, className: '', width: -1, height: -1, showing: false, leader: null, color: '', rule: 0, label: null, interactive: false, look: '||',
         drawn: { display: '', opacity: '', left: NaN, top: NaN, z: -1, minWidth: '', textAlign: '' } }
       this.#elements.set(label.key, entry)
       this.#byElement.set(el, entry)
@@ -416,6 +428,17 @@ export class LabelLayer {
       entry.text = label.text
       entry.content = content
       entry.el.className = entry.className = className
+      entry.width = entry.height = -1
+      entry.color = ''
+    }
+    // the font, colour and halo options over its class's, as inline styles
+    const s = label.style
+    const halo = /** @type {{ color: string, width: number, blur: number } | false | null} */ (s.halo)
+    const shadow = halo === false ? 'none' : halo ? textShadow(halo) : ''
+    const look = `${s.font}|${s.color ?? ''}|${shadow}`
+    if (entry.look !== look) {
+      Object.assign(entry.el.style, { font: s.font, color: s.color ?? '', textShadow: shadow })
+      entry.look = look
       entry.width = entry.height = -1
       entry.color = ''
     }

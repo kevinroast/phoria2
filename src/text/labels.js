@@ -4,15 +4,16 @@
 // style changes; a frame only moves labels and fades them. Their look comes from CSS, as HTML
 // labels' does: a hidden element with the label's classes is asked for its font, colour and
 // text-shadow (the halo), once a class. Loaded the first time a view has a GPU label.
-import { GlyphAtlas, RASTER, SPREAD, canvasRasteriser } from './atlas.js'
+import { RASTER, SPREAD, pageAtlas } from './atlas.js'
 import { layoutText } from './layout.js'
 import { arrange, leaderEnd } from '../labelLayout.js'
 import { zoomedOut } from '../frame.js'
 import { GLYPH_FLOATS, LINE_FLOATS, SLOT_ROW } from '../webgl/text.js'
 
 /** @import { FrameLabel } from '../frame.js' */
+/** @import { LabelPlacement } from '../scene/drawables.js' */
 /** @import { LaidOut } from '../labels.js' */
-/** @import { FontFace } from './atlas.js' */
+/** @import { FontFace, GlyphAtlas } from './atlas.js' */
 /** @import { TextBlock } from './layout.js' */
 /** @import { TextBatch } from '../webgl/text.js' */
 
@@ -34,7 +35,7 @@ import { GLYPH_FLOATS, LINE_FLOATS, SLOT_ROW } from '../webgl/text.js'
 /**
  * A GPU label as known from frame to frame.
  * @typedef {object} Entry
- * @property {string} text @property {string} className
+ * @property {string} text @property {string} lookKey its class and the options over it
  * @property {LabelLook} look
  * @property {TextBlock} block
  * @property {number} slot its place in the batch's slots
@@ -52,14 +53,15 @@ const PLAIN = { font: { style: 'normal', weight: '400', family: 'sans-serif' }, 
 // how faint a covered label is drawn, with overlap: 'dim' - as HTML labels
 const DIM = 0.4
 
-/** One atlas for the page: glyphs drawn once, whichever view shows them. @type {GlyphAtlas | null} */
-let shared = null
 
 export class GpuLabels {
+  /** Called when a web font a label waits for has loaded - the View draws again. @type {(() => void) | null} */
+  onFontLoad = null
   /** @type {Map<any, Entry>} */ #entries = new Map()
-  /** @type {Map<string, LabelLook>} each class's look, asked once */ #looks = new Map()
+  /** @type {Map<string, LabelLook>} each class's look (with the options over it), asked once */ #looks = new Map()
   /** @type {HTMLDivElement | null} */ #probe = null
   /** @type {((className: string) => LabelLook) | null} */ #lookFor = null
+  #fontLoaded = () => this.onFontLoad?.()
   #version = 0
   #dirty = true
   /** @type {Float32Array} */ #glyphs = new Float32Array(0)
@@ -75,8 +77,7 @@ export class GpuLabels {
   constructor(canvas, atlas, look) {
     this.canvas = canvas
     this.#lookFor = look ?? null
-    const rasteriser = atlas ? null : canvasRasteriser()
-    this.atlas = atlas ?? (shared ??= rasteriser ? new GlyphAtlas(rasteriser) : null)
+    this.atlas = atlas ?? pageAtlas()
   }
 
   /**
@@ -95,6 +96,8 @@ export class GpuLabels {
     for (const label of labels) {
       c.total++
       const entry = this.#entry(label)
+      // its font still loading: left out until it's in
+      if (!entry) continue
       entry.seen = true
       if (!label.visible) c.offscreen++
       else if (zoomedOut(label, height / 2)) c.zoomedOut++
@@ -194,18 +197,24 @@ export class GpuLabels {
     this.#looks.clear()
   }
 
-  /** A label's entry: its text laid out again when the text or its class changed. @param {FrameLabel} label */
+  /**
+   * A label's entry: its text laid out again when the text or its look changed. Null while its font is
+   * still loading.
+   * @param {FrameLabel} label
+   * @returns {Entry | null}
+   */
   #entry(label) {
     let e = this.#entries.get(label.key)
-    const className = label.style.className
-    if (e && e.text === label.text && e.className === className) return e
-    const look = this.#look(className)
+    const lookKey = keyOf(label.style)
+    if (e && e.text === label.text && e.lookKey === lookKey) return e
+    const look = this.#look(label.style, lookKey)
     const atlas = /** @type {GlyphAtlas} */ (this.atlas)
+    if (!atlas.ready(look.font, this.#fontLoaded)) return null
     // line-height: normal is the font's own ascent and descent, as the browser takes it
     const m = look.lineHeight ? null : atlas.metrics(look.font)
     const block = layoutText(atlas, label.text, { font: look.font, size: look.size, lineHeight: look.lineHeight || (m ? (m.ascent + m.descent) / RASTER : 1.2) })
-    if (e) Object.assign(e, { text: label.text, className, look, block })
-    else this.#entries.set(label.key, e = { text: label.text, className, look, block, slot: 0, showing: false, seen: true })
+    if (e) Object.assign(e, { text: label.text, lookKey, look, block })
+    else this.#entries.set(label.key, e = { text: label.text, lookKey, look, block, slot: 0, showing: false, seen: true })
     this.#dirty = true
     return e
   }
@@ -241,18 +250,25 @@ export class GpuLabels {
   }
 
   /**
-   * How labels of a class look, from the page's CSS: a hidden label with the class, beside the canvas
-   * where the labels go, asked once.
-   * @param {string} className
+   * How a label looks, from the page's CSS: a hidden label with its class - and its font and colour
+   * options as inline styles, as an HTML label has them - beside the canvas where the labels go, asked
+   * once a look. Its halo option over that.
+   * @param {Required<LabelPlacement>} style @param {string} key
    * @returns {LabelLook}
    */
-  #look(className) {
-    let look = this.#looks.get(className)
+  #look(style, key) {
+    let look = this.#looks.get(key)
     if (look) return look
+    const { className, font } = style
+    // checked: '#rrggbb' or null
+    const color = /** @type {string | null} */ (style.color)
     const parent = this.canvas && 'parentElement' in this.canvas ? this.canvas.parentElement : null
-    if (this.#lookFor) look = this.#lookFor(className)
-    else if (!parent || typeof getComputedStyle === 'undefined') look = PLAIN
-    else {
+    if (this.#lookFor || !parent || typeof getComputedStyle === 'undefined') {
+      // no page to ask: the class's look (tests give one), the options over it
+      look = { ...(this.#lookFor ? this.#lookFor(className) : PLAIN) }
+      if (font) Object.assign(look, fontOf(font))
+      if (color) look.color = parseColor(color) ?? look.color
+    } else {
       if (!this.#probe) {
         this.#probe = document.createElement('div')
         Object.assign(this.#probe.style, { position: 'absolute', visibility: 'hidden', pointerEvents: 'none', left: '0', top: '0' })
@@ -260,10 +276,39 @@ export class GpuLabels {
       }
       if (this.#probe.parentElement !== parent) parent.append(this.#probe)
       this.#probe.className = `phoria-label${className ? ` ${className}` : ''}`
+      this.#probe.style.font = font
+      this.#probe.style.color = color ?? ''
       look = lookOf(getComputedStyle(this.#probe))
     }
-    this.#looks.set(className, look)
+    const halo = /** @type {{ color: string, width: number, blur: number } | false | null} */ (style.halo)
+    if (halo === false) look = { ...look, halo: [0, 0, 0, 0], haloWidth: 0, haloBlur: 0 }
+    else if (halo) look = { ...look, halo: parseColor(halo.color) ?? [0, 0, 0, 1], haloWidth: halo.width, haloBlur: halo.blur }
+    this.#looks.set(key, look)
     return look
+  }
+}
+
+/** What a label's look depends on: its class, and the options over it. @param {Required<LabelPlacement>} s */
+function keyOf(s) {
+  const halo = /** @type {{ color: string, width: number, blur: number } | false | null} */ (s.halo)
+  return `${s.className}|${s.font}|${s.color ?? ''}|${halo ? `${halo.color} ${halo.width} ${halo.blur}` : halo}`
+}
+
+/**
+ * A CSS font read without a page: its style, weight, size in pixels, line height and family - or
+ * nothing, for one it can't read (a size not in pixels), leaving the look it goes over as it was.
+ * @param {string} font
+ * @returns {Partial<LabelLook>}
+ */
+export function fontOf(font) {
+  const m = font.match(/^\s*(?:(italic|oblique|normal)\s+)?(?:(normal|bold|bolder|lighter|\d{3})\s+)?([\d.]+)px(?:\s*\/\s*([\d.]+)(px)?)?\s+(.+?)\s*$/)
+  if (!m) return {}
+  const size = +m[3]
+  const weight = m[2] === 'bold' ? '700' : m[2] && /\d/.test(m[2]) ? m[2] : '400'
+  return {
+    font: { style: m[1] ?? 'normal', weight, family: m[6] },
+    size,
+    lineHeight: m[4] ? (m[5] ? +m[4] / size : +m[4]) : 0,
   }
 }
 

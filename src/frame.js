@@ -253,6 +253,7 @@ function worldBox(i) {
  * @property {number} [spectrum] a refine sample's share of glass's dispersion, 0-2 (1 when not refining)
  * @property {any[]} overlays HTML elements carried by the nodes drawn (node.overlay)
  * @property {boolean} interactive some node has a tooltip, highlight or pointer handler
+ * @property {boolean} [wantsText] a Text is waiting for the code that lays text out
  * @property {boolean} draggable some node has an onDrag handler
  * @property {FrameOutline[]} outlines subtrees to draw an outline round, last of all
  * @property {boolean} tooltips some node has its own tooltip
@@ -344,6 +345,8 @@ export function collect(scene, camera, { display = true, labels = display, light
       if (node.tooltip) frame.interactive = frame.tooltips = true
       else if (node.highlight || node.pointerBits & 3) frame.interactive = true
     }
+    // Text lays its glyphs out first - once its code is here; until then the frame asks for it
+    if (node.isText && !node.prepare(camera)) frame.wantsText = true
     if (node.isDrawable) {
       const item = drawItem(node, view, planes, clip)
       const casts = node.castShadow && node.drawMode !== 'points' && node.drawMode !== 'lines'

@@ -12,6 +12,7 @@ export { cameraPreset, CAMERA_PRESETS } from './presets.js'
 export { Node, Group } from './scene/Node.js'
 export { Scene } from './scene/Scene.js'
 export { Drawable, Mesh, InstancedMesh, Points, Lines, Label } from './scene/drawables.js'
+export { Text } from './scene/Text.js'
 export { Camera, PerspectiveCamera, OrthographicCamera } from './scene/cameras.js'
 export { Light, AmbientLight, HemisphereLight, DirectionalLight, PointLight, SpotLight, RectAreaLight } from './scene/lights.js'
 

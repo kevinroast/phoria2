@@ -1,7 +1,7 @@
 // Option contracts for the core: every option each class and function takes - see contract.js.
 import { expect, it } from 'vitest'
 import {
-  AmbientLight, DirectionalLight, Geometry, Group, HemisphereLight, InstancedMesh, Label, Lines, Material, Mesh,
+  AmbientLight, DirectionalLight, Geometry, Group, HemisphereLight, InstancedMesh, Label, Lines, Material, Mesh, Text,
   Camera, OrthographicCamera, PerspectiveCamera, PointLight, Points, RenderTexture, Scene, SpotLight, Texture, box, create, curve, cylinder,
   ellipse, extrude, grid, icosphere, lathe, outline, plane, sphere, torus, axes,
 } from '../src/index.js'
@@ -105,6 +105,22 @@ nodeContract(Label, (o) => new Label({ text: 'label', ...o }), {
   edge: { value: 'left', read: (l) => l.edge, default: null, bad: 'top', error: 'edge' },
   minScale: { value: 40, read: (l) => l.minScale, default: 0, bad: -1, error: 'minScale' },
   render: { value: 'gpu', read: (l) => l.render, default: 'html', bad: 'canvas', error: 'render' },
+  font: { value: '600 14px Inter, sans-serif', read: (l) => l.font, default: '', bad: 'large', error: 'font' },
+  color: { value: '#ffcc00', read: (l) => l.color, default: null, bad: 'not-a-colour', error: 'color' },
+  halo: { value: { color: '#000000', width: 2, blur: 1 }, read: (l) => l.halo, default: null, bad: { width: -1 }, error: 'halo' },
+})
+
+nodeContract(Text, (o) => new Text({ text: 'Hall B', ...o }), {
+  text: { value: 'Cold aisle', read: (t) => t.text, bad: {}, error: 'text' },
+  size: { value: 0.4, read: (t) => t.size, default: 1, bad: 0, error: 'size' },
+  font: { value: '600 Inter, sans-serif', read: (t) => t.font, default: 'sans-serif', bad: '', error: 'font' },
+  color: { value: '#ffcc00', read: (t) => t.color, default: '#ffffff', bad: 'not-a-colour', error: 'color' },
+  halo: { value: { color: '#000000', width: 0.1, blur: 0.05 }, read: (t) => t.halo, default: null, bad: { width: -1 }, error: 'halo' },
+  align: { value: 'left', read: (t) => t.align, default: 'center', bad: 'middle', error: 'align' },
+  maxWidth: { value: 3, read: (t) => t.maxWidth, default: null, bad: -1, error: 'maxWidth' },
+  lineHeight: { value: 1.5, read: (t) => t.lineHeight, default: 1.2, bad: 0, error: 'lineHeight' },
+  facing: { value: 'camera', read: (t) => t.facing, default: 'plane', bad: 'screen', error: 'facing' },
+  renderOrder: { value: 2, read: (t) => t.renderOrder, default: 0, bad: 'first', error: 'renderOrder' },
 })
 
 it('points labels per instance away from position, where a Label takes it', () => {

@@ -35,6 +35,8 @@ const GAP = 1
  * @property {(char: string, font: FontFace) => Rasterised} glyph
  * @property {(text: string, font: FontFace) => number} advance the width of a run, at RASTER px - pairs, for kerning
  * @property {(font: FontFace) => { ascent: number, descent: number }} metrics the font's line, at RASTER px
+ * @property {(font: FontFace) => true | Promise<void>} [ready] true when the font can be drawn now; else the font
+ *   loading (a web font not yet in), settling when it has - or has failed, and the fallback is all there is
  */
 
 /**
@@ -69,10 +71,41 @@ export class GlyphAtlas {
   /** @type {Map<string, Glyph>} */ #glyphs = new Map()
   /** @type {Map<string, number>} */ #kerning = new Map()
   /** @type {Map<string, { ascent: number, descent: number }>} */ #metrics = new Map()
+  /** fonts known to be in @type {Set<string>} */ #ready = new Set()
+  /** fonts loading, and what to call when each is in @type {Map<string, Set<() => void>>} */ #loading = new Map()
 
   /** @param {Rasteriser} rasteriser */
   constructor(rasteriser) {
     this.rasteriser = rasteriser
+  }
+
+  /**
+   * Whether a font can be drawn now. A web font not yet loaded is asked for, and `then` called once
+   * it is in (or has failed): until then its glyphs aren't made, or they would be the fallback
+   * font's for good.
+   * @param {FontFace} font @param {() => void} [then]
+   * @returns {boolean}
+   */
+  ready(font, then) {
+    const key = faceKey(font)
+    if (this.#ready.has(key)) return true
+    const r = this.rasteriser.ready ? this.rasteriser.ready(font) : true
+    if (r === true) {
+      this.#ready.add(key)
+      return true
+    }
+    let waiting = this.#loading.get(key)
+    if (!waiting) {
+      this.#loading.set(key, waiting = new Set())
+      const done = () => {
+        this.#ready.add(key)
+        this.#loading.delete(key)
+        for (const fn of /** @type {Set<() => void>} */ (waiting)) fn()
+      }
+      r.then(done, done)
+    }
+    if (then) waiting.add(then)
+    return false
   }
 
   /**
@@ -175,7 +208,23 @@ export function canvasRasteriser() {
     const font = `${f.style} ${f.weight} ${RASTER}px ${f.family}`
     if (current !== font) ctx.font = current = font
   }
+  /** fonts loading, by their CSS font @type {Map<string, Promise<void>>} */
+  const loading = new Map()
   return {
+    ready(f) {
+      const fonts = typeof document !== 'undefined' ? document.fonts : null
+      if (!fonts || typeof fonts.check !== 'function') return true
+      const font = `${f.style} ${f.weight} ${RASTER}px ${f.family}`
+      try {
+        // true for a font the page has (or system fonts, which it has no @font-face for)
+        if (fonts.check(font)) return true
+      } catch {
+        return true
+      }
+      let p = loading.get(font)
+      if (!p) loading.set(font, p = fonts.load(font).then(() => {}, () => {}))
+      return p
+    },
     glyph(char, font) {
       use(font)
       const m = ctx.measureText(char)
@@ -212,4 +261,20 @@ export function canvasRasteriser() {
       return { ascent, descent }
     },
   }
+}
+
+/** @type {GlyphAtlas | null | undefined} */
+let shared
+
+/**
+ * The page's one atlas, made the first time it's asked for: glyphs drawn once, whichever view - and
+ * whether label or Text - shows them. Null where there is no canvas to draw them (servers, tests).
+ * @returns {GlyphAtlas | null}
+ */
+export function pageAtlas() {
+  if (shared === undefined) {
+    const rasteriser = canvasRasteriser()
+    shared = rasteriser ? new GlyphAtlas(rasteriser) : null
+  }
+  return shared
 }

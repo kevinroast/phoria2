@@ -4,7 +4,7 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import {
-  AmbientLight, DirectionalLight, Geometry, Group, HemisphereLight, InstancedMesh, Label, Lines, Material, Mesh, Node,
+  AmbientLight, DirectionalLight, Geometry, Group, HemisphereLight, InstancedMesh, Label, Lines, Material, Mesh, Node, Text,
   OrthographicCamera, PerspectiveCamera, PointLight, Points, RectAreaLight, Scene, SpotLight, Texture, box, create,
 } from '../src/index.js'
 import { GEOMETRY_TYPES } from '../src/describe.js'
@@ -60,7 +60,7 @@ describe('the scene description schema', () => {
   })
 
   it('allows exactly each node type\'s options, less its handlers', () => {
-    const classes = [Node, Group, Scene, Mesh, Points, Lines, InstancedMesh, Label, PerspectiveCamera, OrthographicCamera,
+    const classes = [Node, Group, Scene, Mesh, Points, Lines, InstancedMesh, Label, Text, PerspectiveCamera, OrthographicCamera,
       AmbientLight, HemisphereLight, DirectionalLight, PointLight, SpotLight, RectAreaLight]
     const types = defs.node.anyOf.map((v) => v.properties.type.const)
     expect(types).toEqual([...classes.map((C) => C.type), 'chart'])
