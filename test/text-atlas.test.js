@@ -68,6 +68,21 @@ describe('distance fields', () => {
     expect(Math.abs(f[15 * 30 + 9] - 128)).toBeLessThanOrEqual(2)
   })
 
+  it('makes the field from coverage drawn larger, averaged back to its size', () => {
+    // the same square drawn twice as large: the edge where it was, between columns 9 and 10
+    const big = new Uint8Array(60 * 60)
+    for (let y = 20; y < 40; y++) for (let x = 20; x < 40; x++) big[y * 60 + x] = 255
+    const f = distanceField(big, 30, 30, 8, undefined, 2), g = distanceField(square(), 30, 30, 8)
+    const at = (/** @type {Uint8Array} */ field, /** @type {number} */ x) => field[15 * 30 + x]
+    expect(Math.abs(at(f, 9) + at(f, 10) - 255)).toBeLessThanOrEqual(1)
+    // and nearer the true distance: column 9's centre is half a pixel out (119.5) - a field made
+    // centre to centre counts it a whole pixel at 1x, three quarters at 2x
+    expect(Math.abs(at(f, 9) - 119.5)).toBeLessThan(Math.abs(at(g, 9) - 119.5))
+    // a pixel partly covered at 2x moves the edge out
+    for (let y = 20; y < 40; y++) big[y * 60 + 19] = 128
+    expect(at(distanceField(big, 30, 30, 8, undefined, 2), 9)).toBeGreaterThan(at(f, 9))
+  })
+
   it('stays in range for nothing and for everything', () => {
     expect(distanceField(new Uint8Array(16), 4, 4, 4).every((v) => v === 0)).toBe(true)
     expect(distanceField(new Uint8Array(16).fill(255), 4, 4, 4).every((v) => v === 255)).toBe(true)

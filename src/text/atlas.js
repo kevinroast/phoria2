@@ -24,6 +24,7 @@ const GAP = 1
  * @typedef {object} Rasterised
  * @property {number} width @property {number} height the bitmap's size, padded by SPREAD all round (0 for a space)
  * @property {ArrayLike<number>} coverage 0-255 a pixel, rows from the top
+ * @property {number} [scale] how much larger than its width and height the coverage is drawn (default 1)
  * @property {number} left from the pen to the bitmap's left edge (negative: it starts behind the pen)
  * @property {number} top from the baseline up to the bitmap's top edge
  * @property {number} advance how far the pen moves after it
@@ -125,7 +126,7 @@ export class GlyphAtlas {
     const r = this.rasteriser.glyph(char, font)
     if (!r.width || !r.height) g = { page: -1, x: 0, y: 0, width: 0, height: 0, left: 0, top: 0, advance: r.advance }
     else {
-      const field = distanceField(r.coverage, r.width, r.height, SPREAD)
+      const field = distanceField(r.coverage, r.width, r.height, SPREAD, undefined, r.scale)
       const [page, x, y] = this.#place(r.width, r.height)
       const p = this.pages[page]
       for (let row = 0; row < r.height; row++) p.data.set(field.subarray(row * r.width, (row + 1) * r.width), (y + row) * PAGE + x)
@@ -199,6 +200,7 @@ export class GlyphAtlas {
  * @returns {Rasteriser | null}
  */
 export function canvasRasteriser() {
+  const SCALE = 2
   /** @type {OffscreenCanvas | HTMLCanvasElement | null} */
   let canvas = null
   if (typeof OffscreenCanvas !== 'undefined') canvas = new OffscreenCanvas(RASTER * 3, RASTER * 3)
@@ -208,9 +210,9 @@ export function canvasRasteriser() {
   // the font set last (the canvas reads it back normalised, so it is kept here); resizing the canvas
   // resets it
   let current = ''
-  /** @param {FontFace} f */
-  const use = (f) => {
-    const font = `${f.style} ${f.weight} ${RASTER}px ${f.family}`
+  /** @param {FontFace} f @param {number} [scale] */
+  const use = (f, scale = 1) => {
+    const font = `${f.style} ${f.weight} ${RASTER * scale}px ${f.family}`
     if (current !== font) ctx.font = current = font
   }
   /** fonts loading, by their CSS font @type {Map<string, Promise<void>>} */
@@ -238,21 +240,23 @@ export function canvasRasteriser() {
       const a = Math.ceil(m.actualBoundingBoxAscent) + 1, d = Math.ceil(m.actualBoundingBoxDescent) + 1
       if (l + r <= 2 || a + d <= 2 || !char.trim()) return { width: 0, height: 0, coverage: [], left: 0, top: 0, advance: m.width }
       const width = l + r + 2 * SPREAD, height = a + d + 2 * SPREAD
-      if (canvas.width < width || canvas.height < height) {
-        canvas.width = Math.max(canvas.width, width)
-        canvas.height = Math.max(canvas.height, height)
+      // drawn twice as large, for its field (sdf.js): measured, placed and advanced at RASTER
+      const w = width * SCALE, h = height * SCALE
+      if (canvas.width < w || canvas.height < h) {
+        canvas.width = Math.max(canvas.width, w)
+        canvas.height = Math.max(canvas.height, h)
         current = ''
-        use(font)
       }
-      ctx.clearRect(0, 0, width, height)
+      use(font, SCALE)
+      ctx.clearRect(0, 0, w, h)
       ctx.textBaseline = 'alphabetic'
       ctx.textAlign = 'left'
       ctx.fillStyle = '#fff'
-      ctx.fillText(char, SPREAD + l, SPREAD + a)
-      const pixels = ctx.getImageData(0, 0, width, height).data
-      const coverage = new Uint8Array(width * height)
+      ctx.fillText(char, (SPREAD + l) * SCALE, (SPREAD + a) * SCALE)
+      const pixels = ctx.getImageData(0, 0, w, h).data
+      const coverage = new Uint8Array(w * h)
       for (let i = 0; i < coverage.length; i++) coverage[i] = pixels[i * 4 + 3]
-      return { width, height, coverage, left: -(SPREAD + l), top: SPREAD + a, advance: m.width }
+      return { width, height, coverage, scale: SCALE, left: -(SPREAD + l), top: SPREAD + a, advance: m.width }
     },
     advance(text, font) {
       use(font)

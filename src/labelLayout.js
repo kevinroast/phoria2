@@ -12,10 +12,10 @@ const CELL = 64
 // how much room labels need, as shares of the smaller line height. A label newly showing needs clear
 // space beside those placed, so two names side by side never read as one, and may run into another
 // above or below only by a little (a line box has empty leading). One already showing holds on
-// through a little more - until it runs into one beside it, or further above or below - so labels
-// don't flicker in and out as the view moves
+// through less room - until it comes almost to touching one beside it, or runs further into one above
+// or below - so labels don't flicker in and out as the view moves, nor stay touching once it stops
 const NEW_ROOM = { beside: 0.5, above: 0.1 }
-const KEEP_ROOM = { beside: -0.1, above: 0.2 }
+const KEEP_ROOM = { beside: 0.15, above: 0.2 }
 
 /**
  * Top-left corner of a label box placed relative to its point.
@@ -172,8 +172,8 @@ export function arrange(items, width, height) {
 /**
  * Which labels to show, dim or hide. 'show' labels go first, then higher priorities, then labels
  * already showing, then nearer ones. A label that crowds one already placed loses - a new one
- * without half its line height of space beside it, one showing last frame once it runs into
- * it: hidden, or dimmed if its overlap is 'dim'. A covered label always loses, unless its overlap is 'show'. Dimmed labels
+ * without half its line height of space beside it, one showing last frame once it comes almost
+ * to touching it: hidden, or dimmed if its overlap is 'dim'. A covered label always loses, unless its overlap is 'show'. Dimmed labels
  * don't block others. Greedy and stable, so the same view always gives the same answer.
  * @param {LabelBox[]} boxes
  * @returns {LabelState[]} by index

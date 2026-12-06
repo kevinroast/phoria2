@@ -130,12 +130,12 @@ describe('labels', () => {
     // above or below, it may run in by a tenth of its height
     expect(layoutLabels([at(0), at(10, { top: 18 })])).toEqual(['show', 'show'])
     expect(layoutLabels([at(0), at(10, { top: 17 })])).toEqual(['show', 'hide'])
-    // a label already showing holds on until it runs a tenth of its line height (2px) into one beside
-    // it, where a new one wouldn't show, and wins a tie against a new one
-    expect(layoutLabels([at(0, { priority: 1 }), at(48, { sticky: true })])).toEqual(['show', 'show'])
-    expect(layoutLabels([at(0, { priority: 1 }), at(48)])).toEqual(['show', 'hide'])
-    expect(layoutLabels([at(0), at(48, { sticky: true })])).toEqual(['hide', 'show'])
-    expect(layoutLabels([at(0, { priority: 1 }), at(46, { sticky: true })])).toEqual(['show', 'hide'])
+    // a label already showing holds on while 0.15 of its line height (3px) clear of one beside it,
+    // where a new one wouldn't show, and wins a tie against a new one
+    expect(layoutLabels([at(0, { priority: 1 }), at(54, { sticky: true })])).toEqual(['show', 'show'])
+    expect(layoutLabels([at(0, { priority: 1 }), at(54)])).toEqual(['show', 'hide'])
+    expect(layoutLabels([at(0), at(54, { sticky: true })])).toEqual(['hide', 'show'])
+    expect(layoutLabels([at(0, { priority: 1 }), at(52, { sticky: true })])).toEqual(['show', 'hide'])
     // and a fifth (4px) above or below
     expect(layoutLabels([at(0, { priority: 1 }), at(10, { top: 16, sticky: true })])).toEqual(['show', 'show'])
     expect(layoutLabels([at(0, { priority: 1 }), at(10, { top: 15, sticky: true })])).toEqual(['show', 'hide'])
