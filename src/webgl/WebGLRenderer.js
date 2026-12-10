@@ -1106,9 +1106,34 @@ export class WebGLRenderer {
    * @param {DrawItem} item @param {FrameDescription} frame @param {boolean} transparent @param {FrameState} state
    * @param {'back' | 'front' | null} [side] only its back or its front faces, whatever its material says
    */
+  /**
+   * A capture's splats, blended over what is drawn - waiting for their code the first time.
+   * @param {DrawItem} item @param {FrameDescription} frame @param {FrameState} state @param {GLState} gs
+   */
+  #splats(item, frame, state, gs) {
+    const drawer = this.#gpu.loadSplats()
+    if (!drawer) {
+      this.info.compiling++
+      this.#waitingForParts++
+      return
+    }
+    const node = /** @type {any} */ (item.node)
+    const modelView = mat4.multiply(this.#modelView, frame.camera.view, item.worldMatrix)
+    this.info.drawCalls += drawer.draw(node.splats, {
+      geometry: item.geometry, modelView, projection: frame.camera.projection, width: state.width, height: state.height,
+      linear: !!state.linear, opacity: item.material.opacity, worldMatrix: item.worldMatrix, clip: item.clip?.plane ?? null,
+    }, gs)
+    this.#lastProgram = null
+  }
+
   #draw(item, frame, transparent, state, side = null) {
     const gl = this.gl, gs = /** @type {GLState} */ (this.#glState)
     const { node, geometry, material, worldMatrix, instances } = item
+    // Gaussian splats: drawn by their own code, loaded the first time a frame has them
+    if (/** @type {any} */ (node).isSplats) {
+      this.#splats(item, frame, state, gs)
+      return
+    }
     const kind = drawKind(node)
     const receives = kind === 'mesh' && node.receiveShadow && !material.unlit
     const shadows = receives ? state.shadows : NO_SHADOWS

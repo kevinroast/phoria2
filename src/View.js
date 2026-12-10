@@ -1132,7 +1132,8 @@ export class View {
         // a shader hook moves vertices where only the GPU knows, and a cut-out's holes are in its
         // texture, which the CPU can't read - as are a fragment hook's: picked there, however small
         // the scene
-        if (material.shader?.vertex || material.shader?.fragment || material.alphaTest > 0) return frame
+        // Gaussian splats: their shapes are only on the GPU
+        if (material.shader?.vertex || material.shader?.fragment || material.alphaTest > 0 || /** @type {any} */ (node).isSplats) return frame
         const mode = /** @type {any} */ (node).drawMode
         work += instances ? instances.count : mode === 'points' ? geometry.drawnVertices : mode === 'lines' ? geometry.drawnCount / 2 : geometry.drawnCount / 3
         // big enough for the GPU: no need to count the rest (a warehouse's thousands of parts)

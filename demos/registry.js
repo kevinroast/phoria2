@@ -70,6 +70,7 @@ export const DEMOS = [
   { name: 'fireworks', title: 'fireworks over a city across the water - rockets with physics, four burst shapes, reflections' },
   { name: 'explosion', title: 'a fuel tank blown up - fuel cloud first, then the flame front, a rising fireball, soot and a blast wave', hint: 'Detonate or space · drag to orbit' },
   { name: 'paint', title: 'a paint cannon - spray the wall! paint splats and drips on the canvas texture', hint: 'Drag on the wall to spray · drag floor to orbit' },
+  { name: 'captured', title: 'Gaussian splats - a photographed scene AI trained into millions of shaded ellipses', hint: 'Drag to orbit · click a hotspot · space starts or stops the turntable' },
   { name: 'tumbler', title: 'whisky tumbler - glass over glass, liquid and ice on classic checkerboard, softbox highlights, glass shadow' },
   { name: 'gears', title: 'drawing with gears - roll a toothed wheel round a ring and the pen draws a pattern', orbit: false, hint: 'Drag round the ring to draw · tap a hole to move the pen' },
 

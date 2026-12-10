@@ -755,8 +755,9 @@ function drawItem(node, view, planes, clip) {
   const hooks = material.shader?.vertex ? material.shader : null
   const pad = hooks ? hooks.bounds : 0
   if (planes && node.frustumCulled && !instances && pad !== null && !sphereInFrustum(planes, center, radius * scale + pad)) return null
-  // all of it on the cut-away side of a clip - points and lines aren't cut, so they stay
-  const cuts = clip && node.drawMode === 'triangles' ? clip : null
+  // all of it on the cut-away side of a clip - points and lines aren't cut, so they stay; Gaussian
+  // splats are, by their centres
+  const cuts = clip && (node.drawMode === 'triangles' || /** @type {any} */ (node).isSplats) ? clip : null
   if (cuts && !instances) {
     const p = cuts.plane
     if (p[0] * center[0] + p[1] * center[1] + p[2] * center[2] + p[3] > radius * scale) return null

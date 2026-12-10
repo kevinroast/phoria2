@@ -1,0 +1,232 @@
+// Gaussian splat files read to SplatData: .splat, the training's .ply and SPZ (v2 and v3 gzipped, v4
+// zstd) - each file written here as its own writer writes it - then turned the scene's way up.
+import { describe, expect, it } from 'vitest'
+import { zstdCompressSync } from 'node:zlib'
+import { decode, formatOfUrl, sniff, splatSettings } from '../src/splat/decode.js'
+import { SH_C0, orient, splatData } from '../src/splat/data.js'
+
+const OWNER = 'parseSplats'
+const round = (a, d = 3) => Array.from(a, (x) => +x.toFixed(d) + 0)
+
+// three splats: a centre, radii, a turn (x, y, z, w), an opacity, a colour - and degree-1 harmonics
+const SPLATS = [
+  { p: [0.5, -1.25, 2], s: [0.1, 0.02, 0.3], q: [0, 0, 0, 1], o: 0.9, c: [0.8, 0.2, 0.1], sh: [[0.1, 0.2, 0.3], [-0.4, 0.5, -0.1], [0.25, 0, -0.25]] },
+  { p: [-3, 0.75, -0.5], s: [0.05, 0.05, 0.05], q: [Math.SQRT1_2, 0, 0, Math.SQRT1_2], o: 0.25, c: [0.1, 0.6, 0.9], sh: [[0, 0, 0], [0.3, -0.3, 0.3], [-0.5, 0.5, 0]] },
+  { p: [1, 2, 3], s: [0.4, 0.2, 0.1], q: [0.1825742, 0.3651484, 0.5477226, 0.7302967], o: 0.5, c: [0.5, 0.5, 0.5], sh: [[0.2, -0.2, 0.2], [0, 0.1, 0], [0.4, 0.4, -0.4]] },
+]
+const sigmoidInverse = (x) => Math.log(x / (1 - x))
+const dc = (c) => (c - 0.5) / SH_C0
+
+function dotSplat(list = SPLATS) {
+  const bytes = new Uint8Array(list.length * 32), v = new DataView(bytes.buffer)
+  list.forEach((s, i) => {
+    const o = i * 32
+    s.p.forEach((x, k) => v.setFloat32(o + k * 4, x, true))
+    s.s.forEach((x, k) => v.setFloat32(o + 12 + k * 4, x, true))
+    s.c.forEach((x, k) => { bytes[o + 24 + k] = Math.round(x * 255) })
+    bytes[o + 27] = Math.round(s.o * 255)
+    const [x, y, z, w] = s.q
+    ;[w, x, y, z].forEach((c, k) => { bytes[o + 28 + k] = Math.max(0, Math.min(255, Math.round(c * 128 + 128))) })
+  })
+  return bytes
+}
+
+/** The training's .ply: f_rest channel by channel. */
+function splatPLY(list = SPLATS, { degree = 1, little = true } = {}) {
+  const k = [0, 3, 8, 15][degree]
+  const names = ['x', 'y', 'z', 'nx', 'ny', 'nz', 'f_dc_0', 'f_dc_1', 'f_dc_2', ...Array.from({ length: k * 3 }, (_, i) => `f_rest_${i}`), 'opacity', 'scale_0', 'scale_1', 'scale_2', 'rot_0', 'rot_1', 'rot_2', 'rot_3']
+  const head = `ply\nformat binary_${little ? 'little' : 'big'}_endian 1.0\nelement vertex ${list.length}\n${names.map((n) => `property float ${n}`).join('\n')}\nend_header\n`
+  const h = new TextEncoder().encode(head)
+  const bytes = new Uint8Array(h.length + list.length * names.length * 4), v = new DataView(bytes.buffer)
+  bytes.set(h)
+  list.forEach((s, i) => {
+    const rest = []
+    for (let ch = 0; ch < 3; ch++) for (let c = 0; c < k; c++) rest.push(s.sh[c]?.[ch] ?? 0)
+    const values = [...s.p, 0, 0, 0, ...s.c.map(dc), ...rest, sigmoidInverse(s.o), ...s.s.map(Math.log), s.q[3], s.q[0], s.q[1], s.q[2]]
+    values.forEach((x, j) => v.setFloat32(h.length + (i * names.length + j) * 4, x, little))
+  })
+  return bytes
+}
+
+/** SPZ's blocks, as Niantic's packer writes them: positions, alphas, colours, scales, rotations, harmonics. */
+function spzBlocks(list, { version, bits = 12, degree = 1 }) {
+  const n = list.length, k = [0, 3, 8, 15][degree]
+  const pos = new Uint8Array(n * 9), alpha = new Uint8Array(n), color = new Uint8Array(n * 3), scale = new Uint8Array(n * 3)
+  const rot = new Uint8Array(n * (version >= 3 ? 4 : 3)), sh = new Uint8Array(n * k * 3)
+  const u8 = (x) => Math.max(0, Math.min(255, Math.round(x)))
+  list.forEach((s, i) => {
+    s.p.forEach((x, a) => {
+      const f = Math.round(x * (1 << bits)) & 0xffffff
+      pos[(i * 3 + a) * 3] = f & 255
+      pos[(i * 3 + a) * 3 + 1] = (f >> 8) & 255
+      pos[(i * 3 + a) * 3 + 2] = (f >> 16) & 255
+    })
+    alpha[i] = u8(s.o * 255)
+    s.c.forEach((c, a) => { color[i * 3 + a] = u8(dc(c) * 0.15 * 255 + 127.5) })
+    s.s.forEach((x, a) => { scale[i * 3 + a] = u8((Math.log(x) + 10) * 16) })
+    let q = [...s.q]
+    if (version >= 3) {
+      let largest = 0
+      for (let c = 1; c < 4; c++) if (Math.abs(q[c]) > Math.abs(q[largest])) largest = c
+      if (q[largest] < 0) q = q.map((x) => -x)
+      let comp = largest
+      for (let c = 0; c < 4; c++) {
+        if (c === largest) continue
+        comp = (comp << 10) | ((q[c] < 0 ? 1 : 0) << 9) | Math.round((511 * Math.abs(q[c])) / Math.SQRT1_2)
+      }
+      comp >>>= 0
+      for (let b = 0; b < 4; b++) rot[i * 4 + b] = (comp >>> (b * 8)) & 255
+    } else {
+      if (q[3] < 0) q = q.map((x) => -x)
+      for (let a = 0; a < 3; a++) rot[i * 3 + a] = u8(q[a] * 127.5 + 127.5)
+    }
+    for (let c = 0; c < k; c++) for (let ch = 0; ch < 3; ch++) sh[(i * k + c) * 3 + ch] = u8(Math.round(s.sh[c][ch] * 128) + 128)
+  })
+  return [pos, alpha, color, scale, rot, ...(degree ? [sh] : [])]
+}
+
+async function spzLegacy(list = SPLATS, { version = 3, degree = 1, antialiased = false } = {}) {
+  const blocks = spzBlocks(list, { version, degree })
+  const head = new Uint8Array(16), v = new DataView(head.buffer)
+  v.setUint32(0, 0x5053474e, true)
+  v.setUint32(4, version, true)
+  v.setUint32(8, list.length, true)
+  head[12] = degree
+  head[13] = 12
+  head[14] = antialiased ? 1 : 0
+  const raw = new Blob([head, ...blocks])
+  return new Uint8Array(await new Response(raw.stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer())
+}
+
+function spzV4(list = SPLATS, { degree = 1 } = {}) {
+  const blocks = spzBlocks(list, { version: 4, degree }).map((b) => new Uint8Array(zstdCompressSync(b)))
+  const toc = 32, head = new Uint8Array(32 + blocks.length * 16), v = new DataView(head.buffer)
+  v.setUint32(0, 0x5053474e, true)
+  v.setUint32(4, 4, true)
+  v.setUint32(8, list.length, true)
+  head[12] = degree
+  head[13] = 12
+  head[15] = blocks.length
+  v.setUint32(16, toc, true)
+  blocks.forEach((b, i) => {
+    v.setBigUint64(toc + i * 16, BigInt(b.length), true)
+    v.setBigUint64(toc + i * 16 + 8, 0n, true)
+  })
+  const out = new Uint8Array(head.length + blocks.reduce((s, b) => s + b.length, 0))
+  out.set(head)
+  let at = head.length
+  for (const b of blocks) { out.set(b, at); at += b.length }
+  return out
+}
+
+const read = (bytes, format, options = {}) => decode(bytes, format, splatSettings(OWNER, options), OWNER)
+
+/** Expect the data to hold SPLATS, within the format's quantisation, as the file's own axes have them. */
+function expectSplats(d, { pos = 4, size = 2, turn = 2, colour = 2, sh = null } = {}) {
+  expect(d.count).toBe(SPLATS.length)
+  SPLATS.forEach((s, i) => {
+    s.p.forEach((x, a) => expect(d.positions[i * 3 + a]).toBeCloseTo(x, pos))
+    s.s.forEach((x, a) => expect(d.scales[i * 3 + a] / x).toBeCloseTo(1, size - 1))
+    // a turn and its negation are the same turn
+    const q = Array.from(d.rotations.subarray(i * 4, i * 4 + 4)), sign = Math.sign(q.reduce((t, x, c) => t + x * s.q[c], 0)) || 1
+    q.forEach((x, c) => expect(x * sign).toBeCloseTo(s.q[c], turn))
+    expect(d.opacities[i]).toBeCloseTo(s.o, 2)
+    s.c.forEach((x, a) => expect(d.colors[i * 3 + a]).toBeCloseTo(x, colour))
+    if (sh) s.sh.forEach((c, k) => c.forEach((x, ch) => expect(d.sh[(i * 3 + k) * 3 + ch]).toBeCloseTo(x, sh)))
+  })
+}
+
+describe('splat formats', () => {
+  it('reads .splat', async () => {
+    expectSplats(await read(dotSplat(), 'splat', { up: 'y' }), { size: 5, turn: 1 })
+  })
+
+  it("reads the training's .ply, either byte order, with its harmonics regrouped a coefficient's r, g, b together", async () => {
+    for (const little of [true, false]) {
+      const d = await read(splatPLY(SPLATS, { little }), 'ply', { up: 'y', shDegree: 3 })
+      expect(d.shDegree).toBe(1)
+      expectSplats(d, { size: 5, turn: 5, colour: 5, sh: 5 })
+    }
+    // the harmonics left out unless asked for
+    expect((await read(splatPLY(), 'ply', { up: 'y' })).sh).toBeNull()
+  })
+
+  it('reads SPZ - v2 and v3 gzipped, v4 in zstd streams - with its antialiasing flag', async () => {
+    for (const version of [2, 3]) expectSplats(await read(await spzLegacy(SPLATS, { version }), 'spz', { shDegree: 1 }), { sh: 1 })
+    expectSplats(await read(spzV4(), 'spz', { shDegree: 1 }), { sh: 1 })
+    expect((await read(await spzLegacy(SPLATS, { antialiased: true }), 'spz')).antialiased).toBe(true)
+    expect((await read(spzV4(), 'spz')).antialiased).toBe(false)
+  })
+
+  it('tells the formats apart by name or by their first bytes', async () => {
+    expect(formatOfUrl('scans/shoe.SPZ?v=2')).toBe('spz')
+    expect(formatOfUrl('a/b.splat#x')).toBe('splat')
+    expect(formatOfUrl('api/7')).toBeNull()
+    expect(sniff(splatPLY())).toBe('ply')
+    expect(sniff(await spzLegacy())).toBe('spz')
+    expect(sniff(spzV4())).toBe('spz')
+    expect(sniff(dotSplat())).toBe('splat')
+  })
+
+  it('says what is wrong with a file', async () => {
+    await expect(read(dotSplat().subarray(0, 40), 'splat')).rejects.toThrow(/32 bytes a splat - this one is 40 bytes/)
+    const ply = splatPLY()
+    await expect(read(ply.subarray(0, ply.length - 20), 'ply')).rejects.toThrow(/says it has 3 splats but has room for 2 - is it cut short/)
+    await expect(read(new TextEncoder().encode('ply\nformat binary_little_endian 1.0\nelement vertex 1\nproperty float x\nend_header\n'), 'ply')).rejects.toThrow(/no 'y'/)
+    const gz = await spzLegacy()
+    await expect(read(gz.subarray(0, gz.length - 12), 'spz')).rejects.toThrow(/cut short/)
+    await expect(read(new Uint8Array(40), 'spz')).rejects.toThrow(/isn't an .spz file/)
+  })
+
+  it('checks its options, and says what a wrong one is for', () => {
+    expect(() => splatSettings(OWNER, { upAxis: 'z' })).toThrow(/use up: 'y', '-y' or 'z'/)
+    expect(() => splatSettings(OWNER, { up: 'x' })).toThrow(/up/)
+    expect(() => splatSettings(OWNER, { shDegree: 4 })).toThrow(/shDegree/)
+    expect(() => splatSettings(OWNER, { shDegree: 1.5 })).toThrow(/whole number/)
+    expect(() => splatSettings(OWNER, { normals: 'smooth' })).toThrow(/splats have no normals/)
+  })
+})
+
+describe('turning a capture the scene’s way up', () => {
+  /** A splat's longest axis in the world: its turn applied to x. */
+  const axisX = (q) => {
+    const [x, y, z, w] = q
+    return [1 - 2 * (y * y + z * z), 2 * (x * y + z * w), 2 * (x * z - y * w)]
+  }
+  const one = (p, q) => {
+    const d = splatData(1, 1)
+    d.positions.set(p)
+    d.rotations.set(q)
+    d.scales.set([0.5, 1, 2])
+    d.sh.set([1, 1, 1, 2, 2, 2, 3, 3, 3])
+    return d
+  }
+  const q = [0.1825742, 0.3651484, 0.5477226, 0.7302967]
+
+  it("'-y' (training files): half round x - y and z negated, splat turns and odd harmonics with them", () => {
+    const d = one([1, 2, 3], q)
+    const before = axisX(q)
+    orient(d, '-y', 1)
+    expect(round(d.positions)).toEqual([1, -2, -3])
+    expect(round(axisX(d.rotations))).toEqual(round([before[0], -before[1], -before[2]]))
+    // degree 1 is y, z, x: the y and z ones negate
+    expect(round(d.sh)).toEqual([-1, -1, -1, -2, -2, -2, 3, 3, 3])
+  })
+
+  it("'z': a quarter round x, (x, y, z) to (x, z, -y) - turns too; harmonics let go for now", () => {
+    const d = one([1, 2, 3], q)
+    const before = axisX(q)
+    expect(orient(d, 'z', 2)).toBe(true)
+    expect(round(d.positions)).toEqual([2, 6, -4])
+    expect(round(axisX(d.rotations))).toEqual(round([before[0], before[2], -before[1]]))
+    expect(d.sh).toBeNull()
+    // the radii scaled with it, along the splat's own axes
+    expect(round(d.scales)).toEqual([1, 2, 4])
+  })
+
+  it('reads .ply and .splat y down by default, SPZ as it is', async () => {
+    expect(round((await read(dotSplat(), 'splat')).positions.subarray(0, 3))).toEqual([0.5, 1.25, -2])
+    expect(round((await read(splatPLY(), 'ply')).positions.subarray(0, 3))).toEqual([0.5, 1.25, -2])
+    expect(round((await read(spzV4(), 'spz')).positions.subarray(0, 3))).toEqual([0.5, -1.25, 2])
+  })
+})

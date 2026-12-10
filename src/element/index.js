@@ -4,8 +4,8 @@
 //     <script type="module" src="https://cdn.jsdelivr.net/npm/phoria2/dist/element.js"></script>
 //     <phoria-view src="chair.glb" environment="studio" orbit auto-rotate ground-shadow></phoria-view>
 //
-// src is any model phoria2/models reads - glTF, STL, 3MF, OBJ or PLY - and format says which, for a url
-// without its extension.
+// src is any model phoria2/models reads - glTF, STL, 3MF, OBJ, PLY, or a Gaussian splat capture (.splat,
+// .spz, a splat .ply) - and format says which, for a url without its extension.
 //
 // Attributes are View options, kebab-cased; the content is a glTF model (src), a scene description
 // (scene, a URL - or a <script type="application/json"> inside the tag), or both. el.view is the
@@ -158,8 +158,13 @@ function inlineDescription(el) {
 
 /** Does a description hold a chart anywhere? Then phoria2/charts is loaded first. @param {any} d @returns {boolean} */
 function hasChart(d) {
-  if (Array.isArray(d)) return d.some(hasChart)
-  return !!d && typeof d === 'object' && (d.type === 'chart' || (Array.isArray(d.children) && d.children.some(hasChart)))
+  return hasType(d, 'chart')
+}
+
+/** Does a description have a node of this type anywhere in it? @param {any} d @param {string} type @returns {boolean} */
+function hasType(d, type) {
+  if (Array.isArray(d)) return d.some((c) => hasType(c, type))
+  return !!d && typeof d === 'object' && (d.type === type || (Array.isArray(d.children) && d.children.some((/** @type {any} */ c) => hasType(c, type))))
 }
 
 // the tag is a block a page can size; until it does, a sensible height. In :where(), so any rule of
@@ -335,6 +340,8 @@ export class PhoriaView extends Base {
       if (!current()) return
       if (description) {
         if (hasChart(description)) await import('../charts/index.js')
+        // Gaussian splats: their node type comes with phoria2/splat
+        if (hasType(description, 'splats')) await import('../splat/index.js')
         if (!current()) return
         this.#show(view, description)
       }

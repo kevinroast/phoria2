@@ -5,7 +5,7 @@ import { defineConfig } from 'vite'
 const root = import.meta.dirname
 
 // The package entry points: 'phoria2' (the core), 'phoria2/particles', 'phoria2/charts', 'phoria2/gltf',
-// 'phoria2/motion', 'phoria2/edit', 'phoria2/element' and 'phoria2/models'.
+// 'phoria2/motion', 'phoria2/edit', 'phoria2/element', 'phoria2/models' and 'phoria2/splat'.
 // The library build emits one ES module per entry (dist/phoria2.js, dist/particles.js, ...).
 const ENTRIES = {
   phoria2: 'src/index.js',
@@ -16,6 +16,7 @@ const ENTRIES = {
   edit: 'src/edit/index.js',
   element: 'src/element/index.js',
   models: 'src/models/index.js',
+  splat: 'src/splat/index.js',
 }
 
 /**
@@ -97,6 +98,7 @@ export default defineConfig(({ mode }) => ({
       { find: /^phoria2\/edit$/, replacement: resolve(root, ENTRIES.edit) },
       { find: /^phoria2\/element$/, replacement: resolve(root, ENTRIES.element) },
       { find: /^phoria2\/models$/, replacement: resolve(root, ENTRIES.models) },
+      { find: /^phoria2\/splat$/, replacement: resolve(root, ENTRIES.splat) },
     ],
   },
   build: mode === 'demos'
@@ -129,11 +131,14 @@ export default defineConfig(({ mode }) => ({
             // everything the sub-paths share with the core goes in one predictable chunk; modules
             // loaded on demand (explain, toImage, the tooltip, keyboard use, the .hdr parser, the
             // renderer's environment and shadow passes, bloom, caustics, KTX2 transcoding, the product viewer's effects, GPU
-            // picking, the GLSL parts loaded on their own - webgl/parts-*.js - GPU text (text/, webgl/text.js) and HTML labels, which
+            // picking, the GLSL parts loaded on their own - webgl/parts-*.js - GPU text (text/, webgl/text.js), Gaussian
+            // splats' drawing (webgl/splat-gpu.js) and HTML labels, which
             // charts bring up front) keep chunks of their own - a new one must be named here too, or
             // it is bundled into core
-            manualChunks: (id) => (/[\\/]src[\\/](?!particles|charts|gltf|motion|edit|element|models|explain|snapshot|tooltip|keyboard|debug|hdr|ktx2|irradiance|labels\.|labelLayout|text[\\/]|webgl[\\/](?:passes|picking|bloom|effects|ltc|caustics|blue-noise|parts-|text\.))/.test(id) ? 'core' : undefined),
+            manualChunks: (id) => (/[\\/]src[\\/](?!particles|charts|gltf|motion|edit|element|models|splat[\\/]|explain|snapshot|tooltip|keyboard|debug|hdr|ktx2|irradiance|labels\.|labelLayout|text[\\/]|webgl[\\/](?:passes|picking|bloom|effects|ltc|caustics|blue-noise|parts-|text\.|splat-gpu\.))/.test(id) ? 'core' : undefined),
             chunkFileNames: '[name].js',
+            // licence comments (/*! ... */) kept: vendored code's notices ship with it (src/splat/zstd.js)
+            comments: { legal: true, annotation: true, jsdoc: false },
           },
         },
       },

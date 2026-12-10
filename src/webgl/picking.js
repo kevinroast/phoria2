@@ -93,11 +93,17 @@ export class Picker {
   /** A buffer the asynchronous read-back lands in. @type {WebGLBuffer | null} */ #pack = null
   #waiting = false
 
-  /** @param {WebGL2RenderingContext} gl @param {Programs} programs @param {Resources} resources */
-  constructor(gl, programs, resources) {
+  #modelView = new Float32Array(16)
+
+  /**
+   * @param {WebGL2RenderingContext} gl @param {Programs} programs @param {Resources} resources
+   * @param {() => import('./splat-gpu.js').SplatDrawer | null} [splats] Gaussian splats' drawing, once loaded
+   */
+  constructor(gl, programs, resources, splats = () => null) {
     this.gl = gl
     this.programs = programs
     this.resources = resources
+    this.splats = splats
   }
 
   /** Forget the GL objects - after a lost context. */
@@ -258,6 +264,16 @@ export class Picker {
   #draw(item, id, frame, height, pixelRatio) {
     const gl = this.gl
     const { node, geometry, material, worldMatrix, instances } = item
+    // Gaussian splats, by their own code - none until a frame has drawn them
+    if (/** @type {any} */ (node).isSplats) {
+      const drawer = this.splats()
+      if (!drawer) return
+      drawer.pick(/** @type {any} */ (node).splats, {
+        geometry, modelView: mat4.multiply(this.#modelView, frame.camera.view, worldMatrix), projection: this.#projection,
+        width: REGION, height: REGION, linear: false, opacity: material.opacity, worldMatrix, clip: item.clip?.plane ?? null,
+      }, id)
+      return
+    }
     const kind = drawKind(node)
     // a mesh as the picture draws its shape - instanced, clipped, cut out, moved by its hooks
     const shape = kind === 'mesh' ? shapeDefines(item, true) : null

@@ -3497,3 +3497,42 @@ body.model-files-over::after {
   pointer-events: none;
   z-index: 50;
 }
+
+/* captured: hotspots pinned to a Gaussian splat capture - a pill each, its leader in its colour */
+.splat-hotspot {
+  padding: 3px 9px 4px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  border-radius: 999px;
+  background: rgba(20, 21, 26, 0.78);
+  color: #f2efe8;
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.splat-hotspot:hover {
+  background: #f2efe8;
+  color: #17181c;
+}
+
+/* captured: the caption's first line never wraps - it sets the panel's width (with the buttons), and
+   the credit under it wraps within that */
+.captured-bar .viewer-caption {
+  width: auto;
+}
+
+.captured-bar .captured-line {
+  white-space: nowrap;
+}
+
+.captured-bar .viewer-caption small {
+  width: 0;
+  min-width: 100%;
+}
+
+/* a phone is narrower than the line: there it wraps */
+@media (max-width: 600px) {
+  .captured-bar .captured-line {
+    white-space: normal;
+  }
+}

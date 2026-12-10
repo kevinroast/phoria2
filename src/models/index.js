@@ -1,4 +1,5 @@
-// phoria2/models - load models from STL, 3MF, OBJ and PLY files, and glTF through the same call.
+// phoria2/models - load models from STL, 3MF, OBJ and PLY files, and glTF and Gaussian splats
+// (phoria2/splat) through the same call.
 // Each format's code is fetched the first time a file of that format loads, so a page that only
 // shows STL parts never downloads the others.
 import { checkOneOf, checkOptions, describe, fail, warnOnce } from '../validate.js'
@@ -17,7 +18,9 @@ const PARSERS = {
   obj: () => import('./obj.js'),
   '3mf': () => import('./threemf.js'),
 }
-const FORMATS = ['stl', '3mf', 'obj', 'ply', 'gltf', 'glb']
+const FORMATS = ['stl', '3mf', 'obj', 'ply', 'gltf', 'glb', 'splat', 'spz']
+/** Splat captures, read by phoria2/splat. */
+const SPLATS = ['splat', 'spz']
 // formats people have that phoria2 doesn't read: what to do instead
 const TO_GLTF = 'export it as glTF (.glb) - in Blender: File > Export > glTF 2.0'
 const ELSEWHERE = {
@@ -35,13 +38,12 @@ const ELSEWHERE = {
   iges: "IGES isn't read - export the part as STL or 3MF from the CAD package",
   igs: "IGES isn't read - export the part as STL or 3MF from the CAD package",
   ifc: `IFC isn't read - ${TO_GLTF}`,
-  splat: "Gaussian splats aren't read yet",
-  spz: "Gaussian splats aren't read yet",
 }
 
 /**
- * Load a model of any format phoria2 reads - STL, 3MF, OBJ, PLY, or glTF (.glb / .gltf) - picked from
- * the url's extension, or `format`. Resolves to a Model (a Group) to add to the scene, frame, and
+ * Load a model of any format phoria2 reads - STL, 3MF, OBJ, PLY, glTF (.glb / .gltf), or a Gaussian
+ * splat capture (.splat, .spz, or a .ply as splat training writes it - drawn by phoria2/splat) - picked
+ * from the url's extension, or `format`. Resolves to a Model (a Group) to add to the scene, frame, and
  * find parts in. Z-up files (STL, 3MF) are turned the scene's way up; units are the file's - most
  * are millimetres - and `scale` converts them.
  *
@@ -58,6 +60,7 @@ export async function loadModel(url, options = {}) {
   checkOptions('loadModel', options, MODEL_OPTIONS, MODEL_HINTS)
   const format = formatOf(url, options.format)
   if (format === 'gltf') return gltf(url, options)
+  if (format === 'splat' || format === 'spz') return splats(format, await fetchBytes('loadModel', url), options, nameOf(url), url)
   return load(format, url, options)
 }
 
@@ -68,13 +71,14 @@ export async function loadModel(url, options = {}) {
  *     const model = await parseModel(await file.arrayBuffer(), { format: 'stl' })
  *
  * @param {ArrayBuffer | ArrayBufferView | string} data
- * @param {ModelOptions & { format: 'stl' | '3mf' | 'obj' | 'ply' }} options
+ * @param {ModelOptions & { format: 'stl' | '3mf' | 'obj' | 'ply' | 'splat' | 'spz' }} options
  * @returns {Promise<Model>}
  */
 export async function parseModel(data, options) {
-  if (!options?.format) fail('parseModel', "needs to know the file's format: { format: 'stl' | '3mf' | 'obj' | 'ply' }")
-  const format = /** @type {MeshFormat} */ (checkOneOf('parseModel', 'format', options.format, ['stl', '3mf', 'obj', 'ply']))
-  return parse(format, data, options)
+  if (!options?.format) fail('parseModel', "needs to know the file's format: { format: 'stl' | '3mf' | 'obj' | 'ply' | 'splat' | 'spz' }")
+  const format = checkOneOf('parseModel', 'format', options.format, ['stl', '3mf', 'obj', 'ply', 'splat', 'spz'])
+  if (format === 'splat' || format === 'spz') return splats(format, bytesOf('parseModel', data), options, 'model', null)
+  return parse(/** @type {MeshFormat} */ (format), data, options)
 }
 
 /** Load an STL file - binary or ASCII. Z-up unless told otherwise. @param {string} url @param {ModelOptions} [options] @returns {Promise<Model>} */
@@ -95,23 +99,61 @@ export const loadPLY = (url, options) => load('ply', url, options)
 export const parsePLY = (data, options) => parse('ply', data, options)
 
 /**
- * Fetch a file and parse it as a format.
+ * Fetch a file and parse it as a format - a splat PLY handed to phoria2/splat.
  * @param {MeshFormat} format @param {string} url @param {ModelOptions} [options]
  */
 async function load(format, url, options = {}) {
   const s = settings(format, { ...options, baseUrl: options.baseUrl ?? folderOf(url) })
   const [bytes, parser] = await Promise.all([fetchBytes(s.owner, url), PARSERS[format]()])
+  if (format === 'ply' && await splatPLY(bytes, s.owner)) return splats('ply', bytes, options, nameOf(url), url)
   return parser.parse(bytes, s, nameOf(url))
 }
 
 /**
- * Parse bytes as a format.
+ * Parse bytes as a format - a splat PLY handed to phoria2/splat.
  * @param {MeshFormat} format @param {ArrayBuffer | ArrayBufferView | string} data @param {ModelOptions} [options]
  */
 async function parse(format, data, options = {}) {
   const s = settings(format, options)
   const parser = await PARSERS[format]()
-  return parser.parse(bytesOf(s.owner, data), s, 'model')
+  const bytes = bytesOf(s.owner, data)
+  if (format === 'ply' && await splatPLY(bytes, s.owner)) return splats('ply', bytes, options, 'model', null)
+  return parser.parse(bytes, s, 'model')
+}
+
+/**
+ * Is a PLY a Gaussian splat capture? Asked of its header's text first, so a plain PLY never loads the
+ * splat code. @param {Uint8Array} bytes @param {string} owner
+ */
+async function splatPLY(bytes, owner) {
+  const head = new TextDecoder('latin1').decode(bytes.subarray(0, Math.min(bytes.length, 65536)))
+  const end = head.indexOf('end_header')
+  if (end < 0 || !head.slice(0, end).includes('f_dc_0')) return false
+  const { isSplatPLY } = await import('../splat/plysplat.js')
+  return isSplatPLY(bytes, owner)
+}
+
+/**
+ * A splat capture as a Model holding its Splats node, read by phoria2/splat. `up` and `scale` are
+ * the capture's; the other options are for meshes (said once, then left out). Its default way up is
+ * the format's own - a .ply or .splat from training is y down, an .spz y up.
+ * @param {'splat' | 'spz' | 'ply'} format @param {Uint8Array} bytes @param {ModelOptions} options
+ * @param {string} name @param {string | null} url
+ * @returns {Promise<Model>}
+ */
+async function splats(format, bytes, options, name, url) {
+  const [{ Splats, sourceOf }, { decode, splatSettings }, { modelNamed }] = await Promise.all([import('../splat/Splats.js'), import('../splat/decode.js'), import('./common.js')])
+  const own = { format, ...(options.up !== undefined ? { up: options.up } : {}), ...(options.scale !== undefined ? { scale: options.scale } : {}) }
+  const s = splatSettings('loadModel', own)
+  const data = await decode(bytes, format, s, 'loadModel')
+  if (url) sourceOf(data, url, own)
+  const model = modelNamed(name)
+  model.add(new Splats({ splats: data, name }))
+  const ignored = Object.keys(options).filter((k) => !['format', 'up', 'scale', 'baseUrl'].includes(k) && options[/** @type {keyof ModelOptions} */ (k)] !== undefined)
+  if (ignored.length) {
+    warnOnce(model, `loadModel: ${ignored.map((k) => `'${k}'`).join(', ')} ${ignored.length > 1 ? "don't" : "doesn't"} apply to Gaussian splats, which have their own colours and no normals`)
+  }
+  return model
 }
 
 /**
@@ -134,20 +176,20 @@ async function gltf(url, options) {
 
 /**
  * The format of a url's file: as given, or from its extension.
- * @param {string} url @param {unknown} given @returns {MeshFormat | 'gltf'}
+ * @param {string} url @param {unknown} given @returns {MeshFormat | 'gltf' | 'splat' | 'spz'}
  */
 function formatOf(url, given) {
   if (given !== undefined) {
     const f = checkOneOf('loadModel', 'format', given, FORMATS)
-    return f === 'glb' ? 'gltf' : /** @type {MeshFormat | 'gltf'} */ (f)
+    return f === 'glb' ? 'gltf' : /** @type {MeshFormat | 'gltf' | 'splat' | 'spz'} */ (f)
   }
   const path = url.split(/[?#]/)[0]
   const ext = /\.([a-z0-9]+)$/i.exec(path)?.[1]?.toLowerCase()
   if (!ext || url.startsWith('blob:') || url.startsWith('data:')) {
-    return fail('loadModel', `can't tell the format of '${url.length > 80 ? `${url.slice(0, 77)}...` : url}' from its name - say which with { format: 'stl' | '3mf' | 'obj' | 'ply' | 'gltf' }`)
+    return fail('loadModel', `can't tell the format of '${url.length > 80 ? `${url.slice(0, 77)}...` : url}' from its name - say which with { format: 'stl' | '3mf' | 'obj' | 'ply' | 'gltf' | 'splat' | 'spz' }`)
   }
   if (ext === 'glb' || ext === 'gltf') return 'gltf'
-  if (ext in PARSERS) return /** @type {MeshFormat} */ (ext)
+  if (ext in PARSERS || SPLATS.includes(ext)) return /** @type {MeshFormat | 'splat' | 'spz'} */ (ext)
   const elsewhere = /** @type {Record<string, string>} */ (ELSEWHERE)[ext]
-  return fail('loadModel', elsewhere ? `'${url}': ${elsewhere}` : `'.${ext}' isn't a format it reads - it reads STL, 3MF, OBJ, PLY and glTF (.glb, .gltf); { format } says which a file is if its name doesn't`)
+  return fail('loadModel', elsewhere ? `'${url}': ${elsewhere}` : `'.${ext}' isn't a format it reads - it reads STL, 3MF, OBJ, PLY, glTF (.glb, .gltf) and Gaussian splats (.splat, .spz); { format } says which a file is if its name doesn't`)
 }

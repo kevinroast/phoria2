@@ -85,7 +85,7 @@ export async function parse(bytes, s, name) {
  * The header: format, elements with their properties, and a texture's file from a comment.
  * @param {Uint8Array} bytes @param {string} owner
  */
-function header(bytes, owner) {
+export function header(bytes, owner) {
   const head = new TextDecoder('latin1').decode(bytes.subarray(0, Math.min(bytes.length, 65536)))
   if (!/^ply\r?\n/.test(head)) fail(owner, "this isn't a PLY file - it doesn't start 'ply'")
   const end = /end_header[ \t]*\r?\n/.exec(head)
@@ -260,7 +260,7 @@ function vertexArrays(vertex, s, model) {
     const d0 = column('f_dc_0'), d1 = column('f_dc_1'), d2 = column('f_dc_2')
     if (d0 && d1 && d2) {
       // a Gaussian splat file: shown as points in each splat's base colour
-      warnOnce(model, `${s.owner}: this is a Gaussian splat file - shown as points in their base colours; splats themselves aren't drawn yet`)
+      warnOnce(model, `${s.owner}: this has Gaussian splat colours but not the opacity, size and turn a splat needs - shown as points in their base colours`)
       colors = interleave([d0, d1, d2], (c) => Math.min(Math.max(0.5 + SH_C0 * c, 0), 1))
     }
   }

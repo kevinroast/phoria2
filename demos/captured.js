@@ -1,0 +1,283 @@
+import { Box3, DirectionalLight, Group, Label, Mesh, View, Clip, plane } from 'phoria2'
+import { loadSplats } from 'phoria2/splat'
+import { slug } from './registry.js'
+
+// Gaussian splat captures - real things photographed all round and trained into hundreds of thousands
+// of soft, see-through ellipsoids - shown with phoria2/splat in a modelled studio: stood on its floor,
+// with hotspots pinned to their parts and a crop plane rising from below. Then a whole place - a train
+// yard of a million splats - looked round from inside.
+
+/** Where the captures are fetched from: the set antimatter15's splat viewer shows, on Hugging Face. */
+const HF = 'https://huggingface.co/cakewalk/splat-data/resolve/main/'
+const CREDIT = "from cakewalk/splat-data on Hugging Face (antimatter15's splat samples) - sources and licences vary, shown non-commercially"
+
+/**
+ * @typedef {object} Hotspot
+ * @property {string} text
+ * @property {[number, number, number]} at where, in the capture's own space (picked off it)
+ * @property {[number, number, number]} facing which way its part faces, stood level: it is shown
+ *   while that side is towards the camera
+ * @property {[number, number]} [offset] the label's place from its point, in pixels
+ */
+/**
+ * @typedef {object} Capture
+ * @property {string} name @property {string} file @property {string} size
+ * @property {[number, number, number]} turn degrees about x, y and z that stand it level - captures
+ *   come at whatever angle the phone that took them was held
+ * @property {string} about
+ * @property {number} [length] its longest side across, stood on the floor
+ * @property {Hotspot[]} [hotspots]
+ * @property {{ position: [number, number, number], target: [number, number, number], crop: number }} [place]
+ *   a whole place rather than an object: no studio, the camera put inside it, where the photos were
+ *   taken from (away from there it is blurred - nothing was seen from there), the crop's reach
+ */
+/** @type {Capture[]} */
+const CAPTURES = [
+  {
+    name: 'running shoe', file: 'nike.splat', size: '8.7 MB', turn: [-25, 0, 3], length: 1.15,
+    about: 'photographed all round and trained into soft ellipsoids - the knit, the foam and the print as the camera saw them',
+    // picked off the capture in the demo's front view
+    hotspots: [
+      { text: 'knit upper', at: [0.644, -1.744, -1.004], facing: [0.2, 0.4, 1] },
+      { text: 'laces', at: [0.104, -1.644, -0.861], facing: [0, 1, 0.3] },
+      { text: 'heel collar', at: [-1.222, -1.136, -1.079], facing: [-0.6, 1, 0.2] },
+      { text: 'foam midsole', at: [-1.113, -2.181, -1.203], facing: [-0.3, 0, 1], offset: [-40, 34] },
+      { text: 'rubber toe', at: [1.335, -1.983, -1.216], facing: [1, 0.2, 0.4], offset: [30, 30] },
+    ],
+  },
+  {
+    name: 'moose on a sledge', file: 'plush.splat', size: '9.0 MB', turn: [-30, 0, 0], length: 1.15,
+    about: 'felt, knitted wool and frayed rope - the soft, fine detail a scanned mesh loses',
+    hotspots: [
+      { text: 'felt antlers', at: [-0.493, -1.874, -0.45], facing: [-0.6, 0.3, 0.8], offset: [-30, 36] },
+      { text: 'knitted jumper', at: [0.082, -1.682, -0.563], facing: [0.2, 0.4, 1] },
+      { text: 'wool scarf', at: [-0.387, -1.552, -0.499], facing: [0, 0.8, 0.8], offset: [-20, -40] },
+      { text: 'rope reins', at: [0.677, -1.551, -1.111], facing: [0.4, 1, 0.4] },
+      { text: 'wooden sledge', at: [0.431, -1.98, -1.395], facing: [0.3, 0, 1], offset: [30, 34] },
+    ],
+  },
+  {
+    name: 'train yard', file: 'train.splat', size: '32.8 MB', turn: [18, 0, 0],
+    about: 'a whole place: a million splats - the locomotive, the track, the yard and the sky - drawn back to front every frame',
+    place: { position: [6.2, 1.9, 0.6], target: [0, 0.95, 0.3], crop: 6 },
+  },
+]
+
+const BG = '#17181c'
+const TURN = 0.18
+const FRONT = [2.3, 1.35, 2.9]
+
+export default function run({ canvas, gui }) {
+  const view = new View({ canvas, orbit: { autoRotate: TURN, minDistance: 0.6, maxDistance: 9, maxPitch: 1.35 }, background: BG, camera: { position: FRONT, fov: 35 } })
+  const scene = view.scene
+  scene.environment = 'studio'
+  scene.environmentIntensity = 0.55
+  // the floor's far edge lost in the background: fog past the capture (splats aren't fogged - nor near enough to be)
+  scene.fog = { color: BG, near: 5, far: 13 }
+  scene.add(new DirectionalLight({ direction: [-0.5, -1, -0.35], intensity: 1.5 }))
+
+  // the studio: a floor going off into the dark, a pool of light round what stands on it, and darker
+  // under it - splats are drawn, not lit, and cast no shadow of their own - in an ellipse the shape
+  // of its footprint
+  const spot = { uSpot: [0, 0, 0.4, 0.2], uDark: 0.7 }
+  const floor = scene.add(new Mesh({
+    geometry: plane({ width: 40, depth: 40 }),
+    material: {
+      color: '#2a2b30', roughness: 0.9,
+      shader: { uniforms: spot, fragment: 'base.rgb *= 1.0 + 1.6 * smoothstep(2.4, 0.0, length(vWorldPosition.xz)); vec2 d = (vWorldPosition.xz - uSpot.xy) / uSpot.zw; base.rgb *= 1.0 - uDark * smoothstep(1.2, 0.2, length(d));' },
+    },
+  }))
+
+  // what is shown stands in a holder: levelled and centred inside it, the holder scaled to size on
+  // the floor. The crop is the holder's clip, so its plane stays level as the capture turns
+  const holder = scene.add(new Group({ name: 'capture' }))
+  const settings = { crop: 0, hotspots: true, turntable: true }
+  /** @type {Map<string, { node: import('phoria2/splat').Splats, labels: Label[], height: number, took: number }>} */
+  const loaded = new Map()
+  /** @type {{ capture: Capture, node: import('phoria2/splat').Splats, labels: Label[], height: number } | null} */
+  let shown = null
+  let loading = 0
+
+  const el = (/** @type {string} */ tag, /** @type {string} */ className, /** @type {string} */ text = '') => Object.assign(document.createElement(tag), { className, textContent: text })
+  const bar = el('div', 'viewer-models captured-bar'), caption = el('div', 'viewer-caption'), row = el('div', 'viewer-buttons')
+  const buttons = CAPTURES.map((c, i) => {
+    const button = Object.assign(el('button', ''), { type: 'button' })
+    button.append(c.name, el('small', '', `${c.file} · ${c.size}`))
+    button.addEventListener('click', () => {
+      button.blur()
+      show(i)
+    })
+    row.append(button)
+    return button
+  })
+  bar.append(caption, row)
+  document.body.append(bar)
+  /** @param {string} name @param {string} state @param {string} small */
+  // the first line - name, count, size, time - kept on one line, the panel as wide as it needs
+  const say = (name, state, small) => {
+    const line = el('div', 'captured-line')
+    line.append(el('strong', '', name), el('span', '', state))
+    caption.replaceChildren(line, el('small', '', small))
+  }
+
+  /**
+   * A capture loaded (once - kept for coming back to), levelled, centred, and its hotspots pinned on.
+   * @param {Capture} c
+   */
+  const load = async (c) => {
+    const have = loaded.get(c.file)
+    if (have) return have
+    const start = performance.now()
+    const node = await loadSplats(HF + c.file)
+    const took = performance.now() - start
+    const [rx, ry, rz] = c.turn.map((d) => (d * Math.PI) / 180)
+    node.rotation.set(rx, ry, rz)
+    node.pickable = false
+    // its box once levelled, measured on its own - in the holder's space, whatever the holder has
+    // been scaled and moved to for the capture shown before it
+    const box = node.bounds, centre = box.getCenter()
+    // an object centred, its lowest part on the floor; a place left where it was captured
+    if (!c.place) node.position.set(-centre[0], -box.min[1], -centre[2])
+    const labels = (c.hotspots ?? []).map((h) => node.add(new Label({
+      text: h.text, position: h.at, leader: true, place: 'above', offset: h.offset ?? [0, -36],
+      className: 'splat-hotspot', overlap: 'show',
+      onClick: () => visit(h),
+    })))
+    const entry = { node, labels, height: box.max[1] - box.min[1], took }
+    loaded.set(c.file, entry)
+    return entry
+  }
+
+  /** @param {number} index */
+  const show = async (index) => {
+    const c = CAPTURES[index]
+    const address = new URL(location.href)
+    address.searchParams.set('capture', slug(c.name))
+    history.replaceState(history.state, '', address)
+    for (const b of buttons) b.setAttribute('aria-pressed', String(b === buttons[index]))
+    const id = ++loading
+    if (!loaded.has(c.file)) say(c.name, ` - loading ${c.size}...`, CREDIT)
+    let entry
+    try {
+      entry = await load(c)
+    } catch (e) {
+      if (id === loading) say(c.name, ` - couldn't load: ${/** @type {Error} */ (e).message}`, CREDIT)
+      return
+    }
+    if (id !== loading) return
+    if (shown) holder.remove(shown.node)
+    holder.add(entry.node)
+    shown = { capture: c, ...entry }
+    const box = entry.node.bounds
+    const size = box.getSize()
+    if (c.place) {
+      // a place: life size, no studio, the camera where the photos were taken
+      holder.scale.set(1, 1, 1)
+      holder.position.set(0, 0, 0)
+      floor.visible = false
+      view.camera.position.set(...c.place.position)
+      view.camera.target.set(...c.place.target)
+      settings.turntable = false
+    } else {
+      const s = /** @type {number} */ (c.length) / Math.max(size[0], size[2])
+      holder.scale.set(s, s, s)
+      holder.position.set(0, 0, 0)
+      floor.visible = true
+      // the shadow under it: its footprint, a little wider
+      spot.uSpot = [0, 0, (size[0] * s) / 2 + 0.06, (size[2] * s) / 2 + 0.06]
+      floor.material.shader.uniforms.uSpot = spot.uSpot
+      settings.turntable = true
+      overview()
+    }
+    view.controls.autoRotate = settings.turntable ? TURN : false
+    crop()
+    hotspots()
+    gui.updateDisplay()
+    const count = entry.node.count.toLocaleString()
+    say(c.name, ` - ${count} splats · ${c.size} · loaded and read in ${(entry.took / 1000).toFixed(1)} s`, `${c.about} · ${CREDIT}`)
+  }
+
+  // the capture and the floor round it, framed from the front, to the right and above - the box
+  // reaching down past them, so they sit above the bar along the bottom
+  const whole = () => {
+    const box = new Box3().union(/** @type {any} */ (shown).node.bounds)
+    box.min[1] = -0.12
+    box.min[1] -= 0.3 * (box.max[1] - box.min[1])
+    return box
+  }
+  const overview = () => {
+    if (!shown || shown.capture.place) return
+    view.frame(whole(), { padding: 0.32, direction: FRONT })
+  }
+
+  // the crop: a level plane rising from just under the capture's lowest part - at 0 it trims the
+  // table it was photographed on; higher, it slices the capture open from below
+  const cropAt = () => {
+    if (!shown) return 0
+    const reach = shown.capture.place ? shown.capture.place.crop : shown.height
+    return -0.01 * shown.height + settings.crop * reach
+  }
+  const crop = () => {
+    if (shown) holder.clip = new Clip({ normal: [0, -1, 0], offset: -cropAt() })
+  }
+
+  // hotspots shown, each only from its own side: splats write no depth, so a label can't be hidden
+  // by what is in front of it - which way its part faces says instead
+  const hotspots = () => {
+    for (const [, e] of loaded) for (const l of e.labels) l.visible = false
+    if (!shown || !settings.hotspots) return
+    for (const l of shown.labels) l.visible = true
+  }
+  holder.onUpdate(() => {
+    if (!shown || !settings.hotspots || !shown.labels.length) return
+    const cam = view.camera.position, spots = shown.capture.hotspots ?? []
+    // the crop's height in the world: what it has cut away has no hotspot
+    const cut = holder.position[1] + cropAt() * holder.scale[1]
+    shown.labels.forEach((l, i) => {
+      const p = l.worldPosition, f = spots[i].facing
+      const to = [cam[0] - p[0], cam[1] - p[1], cam[2] - p[2]]
+      // a little past side-on still counts: a part seen at a glancing angle is still seen
+      l.visible = p[1] > cut && (f[0] * to[0] + f[1] * to[1] + f[2] * to[2]) / (Math.hypot(...f) * Math.hypot(...to)) > -0.15
+    })
+  })
+
+  /**
+   * The camera flown to a hotspot: close in, from its side of the capture.
+   * @param {Hotspot} h
+   */
+  const visit = (h) => {
+    if (!shown) return
+    const node = shown.node
+    node.updateWorld()
+    const label = shown.labels[(shown.capture.hotspots ?? []).indexOf(h)]
+    const p = label.worldPosition, c = node.bounds.getCenter()
+    const r = 0.25
+    const box = new Box3()
+    box.min.set(p[0] - r, p[1] - r, p[2] - r)
+    box.max.set(p[0] + r, p[1] + r, p[2] + r)
+    settings.turntable = false
+    view.controls.autoRotate = false
+    gui.updateDisplay()
+    // from the way its part faces, leaning towards the front view and kept off straight down
+    const f = h.facing, n = Math.hypot(...f)
+    const out = [f[0] / n + (p[0] - c[0]) * 0.6 + FRONT[0] * 0.15, Math.min(f[1] / n, 0.7) + 0.25, f[2] / n + (p[2] - c[2]) * 0.6 + FRONT[2] * 0.15]
+    view.frame(box, { direction: out, duration: 1.2, padding: 0.3 })
+  }
+
+  gui.add(settings, 'crop', 0, 1, 0.01).name('crop from below').onChange(crop)
+  gui.add(settings, 'hotspots').onChange(hotspots)
+  const turntable = (/** @type {boolean} */ on) => { view.controls.autoRotate = on ? TURN : false }
+  gui.add(settings, 'turntable').onChange(turntable)
+  // space turns the turntable on and off - not while typing in a field
+  window.addEventListener('keydown', (e) => {
+    if (e.key !== ' ' || /^(INPUT|TEXTAREA|SELECT)$/.test(/** @type {HTMLElement} */ (e.target).tagName ?? '')) return
+    e.preventDefault()
+    settings.turntable = !settings.turntable
+    turntable(settings.turntable)
+    gui.updateDisplay()
+  })
+
+  const asked = new URLSearchParams(location.search).get('capture')?.toLowerCase()
+  show(Math.max(0, CAPTURES.findIndex((c) => slug(c.name) === asked)))
+  return view
+}

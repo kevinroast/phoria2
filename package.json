@@ -81,6 +81,10 @@
       "types": "./dist/types/models/index.d.ts",
       "import": "./dist/models.js"
     },
+    "./splat": {
+      "types": "./dist/types/splat/index.d.ts",
+      "import": "./dist/splat.js"
+    },
     "./schema.json": "./schema/scene.schema.json",
     "./charts/schema.json": "./schema/chart.schema.json"
   },

@@ -15,7 +15,8 @@
       "phoria2/motion": ["./src/motion/index.js"],
       "phoria2/edit": ["./src/edit/index.js"],
       "phoria2/element": ["./src/element/index.js"],
-      "phoria2/models": ["./src/models/index.js"]
+      "phoria2/models": ["./src/models/index.js"],
+      "phoria2/splat": ["./src/splat/index.js"]
     }
   }
 }

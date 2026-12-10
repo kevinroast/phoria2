@@ -37,7 +37,7 @@ const THREE_TYPES = {
   PointLight: 'point-light', SpotLight: 'spot-light', RectAreaLight: 'rect-area-light', Scene: 'scene', light: 'directional-light', camera: 'perspective-camera',
 }
 // sub-path types that aren't registered until their module is imported
-const SUBPATH_TYPES = { chart: "import { chart } from 'phoria2/charts' first, which registers 'chart'", emitter: "'emitter' descriptions aren't supported yet - use new Emitter() from 'phoria2/particles'" }
+const SUBPATH_TYPES = { chart: "import { chart } from 'phoria2/charts' first, which registers 'chart'", splats: "import anything from 'phoria2/splat' first, which registers 'splats'", emitter: "'emitter' descriptions aren't supported yet - use new Emitter() from 'phoria2/particles'" }
 
 // geometry names people reach for, and three.js geometry classes
 const GEOMETRY_ALIASES = {

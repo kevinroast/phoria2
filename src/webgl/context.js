@@ -16,6 +16,7 @@ import { TargetPool } from './targets.js'
 /** @import { Ltc } from './ltc.js' */
 /** @import { Caustics } from './caustics.js' */
 /** @import { TextDrawer } from './text.js' */
+/** @import { SplatDrawer } from './splat-gpu.js' */
 /** @import { Scene } from '../scene/Scene.js' */
 
 /**
@@ -32,12 +33,13 @@ const loaded = (feature, code, make) => ({ feature, code, make })
  */
 const MODULES = {
   passes: loaded('HDR environments, backgrounds, shadows and outlines', () => import('./passes.js'), ({ Passes }, c) => new Passes(c.gl, c.programs, c.resources, c.targets)),
-  picker: loaded('GPU picking', () => import('./picking.js'), ({ Picker }, c) => new Picker(c.gl, c.programs, c.resources)),
+  picker: loaded('GPU picking', () => import('./picking.js'), ({ Picker }, c) => new Picker(c.gl, c.programs, c.resources, () => c.splats)),
   bloom: loaded('bloom', () => import('./bloom.js'), ({ Bloom }, c) => new Bloom(c.gl, c.programs, c.targets)),
   effects: loaded('ambient occlusion, ground shadows and FXAA', () => import('./effects.js'), ({ Effects }, c) => new Effects(c.gl, c.programs, c.targets)),
   ltc: loaded('rect-area lights', () => import('./ltc.js'), ({ Ltc }, c) => new Ltc(c.gl)),
   caustics: loaded('caustics', () => import('./caustics.js'), ({ Caustics }, c) => new Caustics(c.gl, c.programs, c.resources, c.targets)),
   text: loaded('GPU labels', () => import('./text.js'), ({ TextDrawer }, c) => new TextDrawer(c.gl, c.programs)),
+  splats: loaded('Gaussian splats', () => import('./splat-gpu.js'), ({ SplatDrawer }, c) => new SplatDrawer(c.gl, c.programs, () => { for (const user of c.users) user.onReady?.() })),
 }
 /** @typedef {keyof typeof MODULES} ModuleName */
 
@@ -81,6 +83,8 @@ export class GLContext {
   caustics = null
   /** GPU labels' drawing - loaded the first time a frame has them. @type {TextDrawer | null} */
   text = null
+  /** Gaussian splats' drawing - loaded the first time a frame has them. @type {SplatDrawer | null} */
+  splats = null
   lost = false
   /** Counts frames across every renderer, so programs know when their per-frame uniforms are stale. */
   frame = 0
@@ -311,6 +315,15 @@ export class GLContext {
    */
   loadText() {
     return this.#module('text')
+  }
+
+  /**
+   * Gaussian splats' drawing, once loaded; the first call starts loading it, and every renderer on
+   * this context is told when it arrives (until then, splats are left out).
+   * @returns {SplatDrawer | null}
+   */
+  loadSplats() {
+    return this.#module('splats')
   }
 
   /**

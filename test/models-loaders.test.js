@@ -192,7 +192,7 @@ describe('loadModel', () => {
     await expect(loadModel('robot.fbx')).rejects.toThrow(/FBX isn't read - export it as glTF/)
     await expect(loadModel('part.step')).rejects.toThrow(/export the part as STL or 3MF/)
     await expect(loadModel('blob:https://example.com/1234')).rejects.toThrow(/format: 'stl'/)
-    await expect(loadModel('model.xyz')).rejects.toThrow(/reads STL, 3MF, OBJ, PLY and glTF/)
+    await expect(loadModel('model.xyz')).rejects.toThrow(/reads STL, 3MF, OBJ, PLY, glTF \(\.glb, \.gltf\) and Gaussian splats/)
     await expect(parseModel(new Uint8Array(84), {})).rejects.toThrow(/needs to know the file's format/)
   })
 
@@ -289,13 +289,13 @@ describe('PLY', () => {
     expect(round(cloud.geometry.colors.subarray(0, 3))).toEqual([0, 1, 0])
   })
 
-  it('shows a Gaussian splat file as points in their base colours, and says so', async () => {
+  it('shows a PLY with splat colours but no splat shapes as points in their base colours, and says so', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const elements = [{ name: 'vertex', properties: [...XYZ, ...['f_dc_0', 'f_dc_1', 'f_dc_2', 'opacity'].map((name) => ({ name, type: 'float' }))],
       rows: [[0, 0, 0, 1.7724538509055159, -1.7724538509055159, 0, 1]] }]
     const [cloud] = (await parsePLY(ply('binary_little_endian', elements))).children
     expect(round(cloud.geometry.colors, 3)).toEqual([1, 0, 0.5])
-    expect(warn.mock.calls.flat().join()).toMatch(/Gaussian splat file/)
+    expect(warn.mock.calls.flat().join()).toMatch(/Gaussian splat colours but not the opacity, size and turn/)
   })
 
   it("reads per-face texture coordinates, with v down the image, and loads the comment's texture", async () => {
