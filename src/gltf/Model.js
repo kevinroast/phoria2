@@ -33,6 +33,12 @@ export class Model extends Group {
    * @type {string[]}
    */
   variants = []
+  /**
+   * The file's length units, where it says (3MF does: 'millimeter', 'inch' ...) - null otherwise. The
+   * model is in them, times any 'scale' it was loaded with.
+   * @type {string | null}
+   */
+  units = null
   /** @type {string | null} */ #variant = null
 
   /**
@@ -109,6 +115,7 @@ export class Model extends Group {
    */
   clone({ deep = true } = {}) {
     const copy = super.clone({ deep })
+    copy.units = this.units
     if (!deep) return copy
     // each node and its copy: clone() copies the children in order
     /** @type {Map<Node, Node>} */

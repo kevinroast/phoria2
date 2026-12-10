@@ -16,6 +16,12 @@
   Science, licensed under CC Attribution 4.0 International. From
   https://dbarchive.biosciencedbc.jp/en/bodyparts3d/ - converted to one GLB, a node per bone and
   tooth, the jaw pivoted at its joint, ambient occlusion baked into its vertex colours.
+- `bunny.ply`, `bunny-scans.ply` - the Stanford Bunny, Stanford University Computer Graphics
+  Laboratory. From https://graphics.stanford.edu/data/3Dscanrep/ - free to redistribute, not for commercial
+  use without their permission. `bunny.ply` is the zippered reconstruction (bun_zipper.ply) as binary PLY;
+  `bunny-scans.ply` is a third of the points of its ten range scans, aligned by bun.conf, a colour each.
+- `bracket.stl`, `chess.3mf`, `lamp.obj`, `lamp.mtl` - written for phoria2 by
+  scripts/model-samples.mjs from its own geometry; no third-party material.
 - `../hdr/studio_small_09_1k.hdr` - "Studio Small 09" by Sergej Majboroda, Poly Haven. CC0.
   From https://polyhaven.com/a/studio_small_09
 - `../video/mandelbrot.mp4` - a zoom into the Mandelbrot set's Seahorse Valley, rendered for phoria2

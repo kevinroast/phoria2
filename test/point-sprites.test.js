@@ -182,3 +182,17 @@ describe('Emitter looks', () => {
     expect(() => new Emitter({ spin: 'fast' })).toThrow('spin')
   })
 })
+
+describe('points sized in the world', () => {
+  it('scale with their node - plain points and squares alike, in the picture and the pick', async () => {
+    // the size is in the node's units: a dot of 0.5 in a group scaled 2 is a dot of 1. Checked on a GPU
+    // (perf: a scale-2 dot was drawn half the size before); here, that the shader sizes by the model
+    // matrix wherever an attenuated size is used
+    const { POINTS_VERTEX } = await import('../src/webgl/shaders.js')
+    expect(POINTS_VERTEX).toMatch(/float nodeScale = pow\(abs\(determinant\(mat3\(uModel\)\)\), 1\.0 \/ 3\.0\);/)
+    expect(POINTS_VERTEX).toMatch(/viewPosition\.xy \+= turned \* across \* nodeScale \* 0\.5;/)
+    expect(POINTS_VERTEX).toMatch(/gl_PointSize = uSize \* size \* nodeScale \* uScale \/ depth;/)
+    // pixel sizes stay pixels
+    expect(POINTS_VERTEX).toMatch(/gl_PointSize = uSize \* size;/)
+  })
+})

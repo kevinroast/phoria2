@@ -53,7 +53,7 @@ A single HTML file with no build: map the imports to the CDN, pinning a version 
 inline like this: browsers won't load `<script type="module" src="./main.js">` from `file://`, and
 the page stays blank. A page that is served (a dev server, any static host) can use separate files.
 
-Entry points: `phoria2` (core), `phoria2/charts`, `phoria2/gltf`, `phoria2/motion`,
+Entry points: `phoria2` (core), `phoria2/charts`, `phoria2/gltf`, `phoria2/models`, `phoria2/motion`,
 `phoria2/particles`, `phoria2/edit` - each `dist/<name>.js` on the CDN.
 
 ## 3. Write it

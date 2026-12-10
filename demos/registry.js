@@ -51,7 +51,8 @@ export const DEMOS = [
   { name: 'vase', title: 'glass vase of flowers - glTF thickness map, thin glass and a solid part, shadow and caustics' },
   { name: 'viewer', title: 'glTF viewer - material maps, models types (Draco, meshopt, KTX2), glass, HDR, shadows, animation' },
   { name: 'viewer passes', title: 'product viewer passes - ambient occlusion, soft ground shadows, FXAA' },
- // { name: 'models', title: 'hand-made models from raw points and polygons - drawn solid, as edges and as points' },
+  { name: 'model files', title: 'STL, 3MF, OBJ and PLY files supported - including point clouds - drop in your own!', hint: 'Drop a model file on the page · drag to orbit' },
+  { name: 'models', title: 'hand-made models from raw points and polygons - drawn solid, as edges and as points' },
   
   { section: 'Showcase', name: 'guided tour', title: 'a guided tour of a data centre - cards pinned beside each stop, clickable pins, followable inspection robot', hint: 'Next and Back, the arrow keys or a numbered pin · drag to look around' },
   { name: 'solar', title: 'a solar system - nested orbits, planets painted in code, click to follow a planet' },

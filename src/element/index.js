@@ -4,6 +4,9 @@
 //     <script type="module" src="https://cdn.jsdelivr.net/npm/phoria2/dist/element.js"></script>
 //     <phoria-view src="chair.glb" environment="studio" orbit auto-rotate ground-shadow></phoria-view>
 //
+// src is any model phoria2/models reads - glTF, STL, 3MF, OBJ or PLY - and format says which, for a url
+// without its extension.
+//
 // Attributes are View options, kebab-cased; the content is a glTF model (src), a scene description
 // (scene, a URL - or a <script type="application/json"> inside the tag), or both. el.view is the
 // View, for anything the attributes don't cover. The canvas goes inside the tag, not a shadow root,
@@ -93,8 +96,9 @@ const ATTRIBUTES = {
   'auto-light': { parse: flag, option: 'autoLight' },
   'reduced-motion': { parse: (name, v) => (v.trim() === 'auto' ? 'auto' : flag(name, v)), option: 'reducedMotion' },
 }
-// what the tag loads, and what it does with the model: the animation it plays, the material variant it shows
-const CONTENT = ['src', 'scene', 'autoplay', 'variant']
+// what the tag loads (src in any format phoria2/models reads, format saying which where the url doesn't),
+// and what it does with the model: the animation it plays, the material variant it shows
+const CONTENT = ['src', 'format', 'scene', 'autoplay', 'variant']
 
 /**
  * The View options a tag's attributes ask for - every value checked on the way, so a mistake names
@@ -336,8 +340,9 @@ export class PhoriaView extends Base {
       }
       const src = this.getAttribute('src')
       if (src) {
-        const { loadGLTF } = await import('../gltf/index.js')
-        const model = await loadGLTF(src)
+        const { loadModel } = await import('../models/index.js')
+        const format = this.getAttribute('format')?.trim()
+        const model = await loadModel(src, format ? { format: /** @type {any} */ (format) } : {})
         // overtaken by a newer load (or the tag taken out): never shown, so freed here
         if (!current()) {
           model.dispose()

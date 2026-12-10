@@ -1,0 +1,21 @@
+# The desk lamp's materials - Pr and Pm are the PBR extension's roughness and metalness
+newmtl steel
+Kd 0.78 0.79 0.81
+Pm 1
+Pr 0.32
+
+newmtl black
+Kd 0.05 0.05 0.06
+Ns 60
+
+newmtl red
+Kd 0.72 0.08 0.06
+Ns 700
+
+newmtl white
+Kd 0.92 0.92 0.9
+Ns 10
+
+newmtl bulb
+Kd 1 0.95 0.85
+Ke 1 0.86 0.62

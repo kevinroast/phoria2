@@ -13,7 +13,7 @@ import { DEMOS, slug } from '../demos/registry.js'
 
 const WIDTH = 960, HEIGHT = 600, SCALE = 0.5
 // seconds to let a demo run first - longer for those that load models or build up to something
-const WAIT = { viewer: 7, 'guided-tour': 4, 'point-lights': 7, 'fog-shadows': 5, fireworks: 6, paint: 7, particles: 5, textures: 5, lights: 5, artemis: 4, cpu: 4, volcano: 5, engine: 4.5, skull: 5, 'advanced-materials': 5, glass: 6, vase: 6, 'viewer-passes': 5, 'render-textures': 4, 'custom-element': 5, maths: 5, science: 5, 'live-ops': 5 }
+const WAIT = { viewer: 7, 'guided-tour': 4, 'point-lights': 7, 'fog-shadows': 5, fireworks: 6, paint: 7, particles: 5, textures: 5, lights: 5, artemis: 4, cpu: 4, volcano: 5, engine: 4.5, skull: 5, 'advanced-materials': 5, glass: 6, vase: 6, 'viewer-passes': 5, 'render-textures': 4, 'custom-element': 5, maths: 5, science: 5, 'live-ops': 5, 'model-files': 6 }
 // several views on one page: captured from the page, not one view's toImage() - for cells, the
 // whole poster: both cells, their titles and the paper behind them
 const PAGE = ['dashboard', 'live-ops', 'chartlab', 'cells', 'colour', 'cad', 'schematic', 'custom-element', 'maths', 'science']
@@ -57,6 +57,11 @@ const PREPARE = {
   // in the dashboard's denser grid, so the picture shows more than two tiles
   chartlab: `${TILES}
     grid.classList.remove('demo-chartlab')`,
+  // the chess plate, its turntable stopped with the camera back on the line it opens on
+  'model-files': `view.controls.autoRotate = false
+    const { position: p, target: t } = view.camera, d = p.distanceTo(t), l = Math.hypot(2.4, 1.8, 3.2)
+    p.set(t[0] + 2.4 / l * d, t[1] + 1.8 / l * d, t[2] + 3.2 / l * d)
+    view.invalidate()`,
   viewer: `view.controls.autoRotate = false
     const { position: p, target: t } = view.camera, d = p.distanceTo(t), l = Math.hypot(2.4, 1.6, 3.2)
     p.set(t[0] + 2.4 / l * d, t[1] + 1.6 / l * d, t[2] + 3.2 / l * d)

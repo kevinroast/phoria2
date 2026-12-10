@@ -5,7 +5,7 @@ import { defineConfig } from 'vite'
 const root = import.meta.dirname
 
 // The package entry points: 'phoria2' (the core), 'phoria2/particles', 'phoria2/charts', 'phoria2/gltf',
-// 'phoria2/motion', 'phoria2/edit' and 'phoria2/element'.
+// 'phoria2/motion', 'phoria2/edit', 'phoria2/element' and 'phoria2/models'.
 // The library build emits one ES module per entry (dist/phoria2.js, dist/particles.js, ...).
 const ENTRIES = {
   phoria2: 'src/index.js',
@@ -15,6 +15,7 @@ const ENTRIES = {
   motion: 'src/motion/index.js',
   edit: 'src/edit/index.js',
   element: 'src/element/index.js',
+  models: 'src/models/index.js',
 }
 
 /**
@@ -95,6 +96,7 @@ export default defineConfig(({ mode }) => ({
       { find: /^phoria2\/motion$/, replacement: resolve(root, ENTRIES.motion) },
       { find: /^phoria2\/edit$/, replacement: resolve(root, ENTRIES.edit) },
       { find: /^phoria2\/element$/, replacement: resolve(root, ENTRIES.element) },
+      { find: /^phoria2\/models$/, replacement: resolve(root, ENTRIES.models) },
     ],
   },
   build: mode === 'demos'
@@ -130,7 +132,7 @@ export default defineConfig(({ mode }) => ({
             // picking, the GLSL parts loaded on their own - webgl/parts-*.js - GPU text (text/, webgl/text.js) and HTML labels, which
             // charts bring up front) keep chunks of their own - a new one must be named here too, or
             // it is bundled into core
-            manualChunks: (id) => (/[\\/]src[\\/](?!particles|charts|gltf|motion|edit|element|explain|snapshot|tooltip|keyboard|debug|hdr|ktx2|irradiance|labels\.|labelLayout|text[\\/]|webgl[\\/](?:passes|picking|bloom|effects|ltc|caustics|blue-noise|parts-|text\.))/.test(id) ? 'core' : undefined),
+            manualChunks: (id) => (/[\\/]src[\\/](?!particles|charts|gltf|motion|edit|element|models|explain|snapshot|tooltip|keyboard|debug|hdr|ktx2|irradiance|labels\.|labelLayout|text[\\/]|webgl[\\/](?:passes|picking|bloom|effects|ltc|caustics|blue-noise|parts-|text\.))/.test(id) ? 'core' : undefined),
             chunkFileNames: '[name].js',
           },
         },

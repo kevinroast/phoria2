@@ -152,7 +152,8 @@ import { MAP_SLOTS } from './maps.js'
  *   light (glows, sparks), 'multiply' darkens it as a filter does - cyan over magenta is blue (default 'normal')
  * @property {boolean} [depthWrite] (default true)
  * @property {boolean} [depthTest] (default true)
- * @property {number} [size] Points: diameter in world units, or pixels when sizeAttenuation is off (default 1)
+ * @property {number} [size] Points: diameter in the node's own units - scaled as the node and its parents
+ *   are - or pixels when sizeAttenuation is off (default 1)
  * @property {boolean} [sizeAttenuation] Points: sized in the world, so smaller with distance (default true)
  * @property {ShaderHooks | null} [shader] GLSL of your own, run at fixed points in the shader - waves,
  *   dissolves, glows (default none)

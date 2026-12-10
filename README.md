@@ -77,7 +77,7 @@ Or straight from a CDN, with no build step (the latest version):
 </script>
 ```
 
-To use more than the core - charts, particles, glTF, motion or editing - map each import to the package's own
+To use more than the core - charts, particles, glTF, model files, motion or editing - map each import to the package's own
 files, so they share one copy of the core (the CDN's ready-made `+esm` builds each bundle their
 own). Pin the version so a new release can't change your page:
 
@@ -89,6 +89,7 @@ own). Pin the version so a new release can't change your page:
     "phoria2/charts": "https://cdn.jsdelivr.net/npm/phoria2@1.15.0/dist/charts.js",
     "phoria2/particles": "https://cdn.jsdelivr.net/npm/phoria2@1.15.0/dist/particles.js",
     "phoria2/gltf": "https://cdn.jsdelivr.net/npm/phoria2@1.15.0/dist/gltf.js",
+    "phoria2/models": "https://cdn.jsdelivr.net/npm/phoria2@1.15.0/dist/models.js",
     "phoria2/motion": "https://cdn.jsdelivr.net/npm/phoria2@1.15.0/dist/motion.js",
     "phoria2/edit": "https://cdn.jsdelivr.net/npm/phoria2@1.15.0/dist/edit.js"
   }
@@ -193,6 +194,17 @@ from one clip to the next.
 
 Compressed files - Draco, meshopt, KTX2, WebP, instanced meshes - load the same way.
 
+STL, 3MF, OBJ and PLY files - from 3D printers, CAD, scanners and older tools - load through
+`phoria2/models`, turned the scene's way up, in the file's own units:
+
+```js
+import { loadModel } from 'phoria2/models'
+
+const part = await loadModel('bracket.stl')         // or .3mf, .obj (with its .mtl), .ply, .glb
+view.scene.add(part)
+view.frame(part)
+```
+
 ## As an HTML tag
 
 No script of your own: load `phoria2/element` once (here the latest version; pin it as above for a
@@ -281,9 +293,10 @@ A full example, with a chart that follows its data, is in
 | `phoria2/charts` | `chart()` - charts from a spec of mark, data and channels, or of a function in cartesian or curved coordinates, and the scales they use |
 | `phoria2/particles` | `Emitter` and `Body` |
 | `phoria2/gltf` | `loadGLTF()` - glTF 2.0 models with their materials, material variants, skins, morph targets and animations, compressed ones too (Draco, meshopt, KTX2, WebP, instancing) |
+| `phoria2/models` | `loadModel()` - STL, 3MF, OBJ with its MTL, and PLY meshes and point clouds - and glTF - through one call, or `parseModel()` for a dropped file's bytes |
 | `phoria2/motion` | `Timeline` - named steps played in order, `follow()` along a curve, `reveal()` a path as it's travelled - for explainers and guided tours |
 | `phoria2/edit` | `TransformHandle` - a move and turn handle with grid and angle snapping - and `History` for undo, for planners and layout editors |
-| `phoria2/element` | `<phoria-view>` - a model, chart or scene as an HTML tag, its attributes View options; importing it defines the tag |
+| `phoria2/element` | `<phoria-view>` - a model (any format above), chart or scene as an HTML tag, its attributes View options; importing it defines the tag |
 | `phoria2/schema.json`, `phoria2/charts/schema.json` | JSON Schemas for scene descriptions (`create()`) and chart specs |
 
 ## Versioning

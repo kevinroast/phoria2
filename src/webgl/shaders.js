@@ -1701,6 +1701,11 @@ void main() {
   vPointIndex = float(self);
 #endif
   vec4 viewPosition = uView * (uModel * vec4(local, 1.0));
+#ifdef SIZE_ATTENUATION
+  // a size in the world is in the node's own units: scaled as the node is (the cube root of the
+  // volume it scales by, for a scale that isn't the same each way)
+  float nodeScale = pow(abs(determinant(mat3(uModel))), 1.0 / 3.0);
+#endif
 #ifdef SPRITES
   // the square's corner, turned by the point's angle: the texture turns with it
   vec2 c = vec2(corner.x * 2.0 - 1.0, corner.y);
@@ -1709,7 +1714,7 @@ void main() {
   float across = uSize * size;
 #ifdef SIZE_ATTENUATION
   // world units: the square sits in the view, facing the camera
-  viewPosition.xy += turned * across * 0.5;
+  viewPosition.xy += turned * across * nodeScale * 0.5;
   gl_Position = uProjection * viewPosition;
 #else
   // pixels: the square is laid out on the screen
@@ -1729,7 +1734,7 @@ void main() {
 #elif defined(SIZE_ATTENUATION)
   // perspective shrinks with distance; an orthographic projection (w row 0, 0, 0, 1) doesn't
   float depth = uProjection[3][3] == 1.0 ? 1.0 : max(-viewPosition.z, 1e-4);
-  gl_PointSize = uSize * size * uScale / depth;
+  gl_PointSize = uSize * size * nodeScale * uScale / depth;
 #else
   gl_PointSize = uSize * size;
 #endif

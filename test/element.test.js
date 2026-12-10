@@ -201,6 +201,26 @@ describe('in the page', () => {
     expect(el.model?.find('second')).toBeTruthy()
   })
 
+  it('loads any format phoria2/models reads - from the extension, or as format says', async () => {
+    // one binary STL triangle
+    const stl = () => {
+      const bytes = new Uint8Array(84 + 50)
+      const view = new DataView(bytes.buffer)
+      view.setUint32(80, 1, true)
+      ;[0, 0, 0, 1, 0, 0, 0, 1, 0].forEach((v, k) => view.setFloat32(84 + 12 + k * 4, v, true))
+      return new Response(bytes)
+    }
+    const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => stl())
+    const el = connect(tag({ src: 'bracket.stl' }))
+    await el.ready
+    expect(el.model?.meshes).toHaveLength(1)
+    el.setAttribute('format', 'stl')
+    el.setAttribute('src', 'api/parts/7')
+    await el.ready
+    expect(fetch).toHaveBeenLastCalledWith('api/parts/7')
+    expect(el.model?.name).toBe('7')
+  })
+
   it('frees a model whose load a newer src overtook', async () => {
     const gltf = (name) => new Response(JSON.stringify({ asset: { version: '2.0' }, scenes: [{ nodes: [0] }], scene: 0, nodes: [{ name }] }))
     /** @type {(r: Response) => void} */

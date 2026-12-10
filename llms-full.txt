@@ -25,6 +25,7 @@ npm install phoria2
 import { View, Mesh, box } from 'phoria2'
 import { chart } from 'phoria2/charts'                    // 3D charts from a spec
 import { loadGLTF } from 'phoria2/gltf'                   // glTF 2.0 models
+import { loadModel } from 'phoria2/models'               // STL, 3MF, OBJ, PLY - and glTF
 import { Timeline, follow, reveal } from 'phoria2/motion' // steps on a timeline, moving along curves
 import { Emitter, Body } from 'phoria2/particles'         // particles and simple physics
 import { TransformHandle, History } from 'phoria2/edit'   // a move/turn handle, and undo
@@ -43,7 +44,7 @@ copy of the core):
 </script>
 ```
 
-The other sub-paths follow the same pattern: `dist/gltf.js`, `dist/motion.js`, `dist/particles.js`,
+The other sub-paths follow the same pattern: `dist/gltf.js`, `dist/models.js`, `dist/motion.js`, `dist/particles.js`,
 `dist/edit.js`. TypeScript types ship with the package. `dist/element.js` (the `<phoria-view>` tag)
 needs no import map: load it with a plain `<script type="module" src>`.
 
@@ -258,6 +259,7 @@ All drawables - `Mesh`, `InstancedMesh`, `Points`, `Lines`, each a `Drawable` - 
 ```js
 new Mesh({ geometry: box(1), material: { color: '#c33', roughness: 0.3 } })
 new Points({ geometry, material: { color: 'white', size: 4, sizeAttenuation: false } })  // size in pixels when not attenuated
+new Points({ geometry, material: { size: 0.05 } })                                       // attenuated: in the node's units, scaled with it
 new Lines({ geometry: edges(box(2)), material: { color: '#333', width: 2 } })            // segments: pairs of vertices; width in pixels
 new Label({ text: 'Rack A1', position: [0, 2, 0], className: 'my-label', place: 'above' })
 ```
@@ -1369,6 +1371,76 @@ view.scene.background = view.scene.environment       // the HDR as a backdrop
 view.scene.backgroundBlur = 0.5
 ```
 
+## Model files: `phoria2/models`
+
+STL, 3MF, OBJ (with its .mtl) and PLY - the files 3D printers, CAD packages, scanners and older tools
+write - and glTF, through one call. `loadModel(url, options)` resolves to a `Model` (the class
+`phoria2/gltf` returns: a `Group` with `meshes`, `find()`, `clone()`), its format from the url's
+extension or `format`; `parseModel(data, { format })` reads bytes already in hand - a dropped file's
+`arrayBuffer()`, or an OBJ's text. `loadSTL`/`parseSTL`, `load3MF`/`parse3MF`, `loadOBJ`/`parseOBJ`
+and `loadPLY`/`parsePLY` read one format each. Each format's reader loads when first needed.
+
+```js
+import { loadModel, parseModel } from 'phoria2/models'
+
+const part = await loadModel('bracket.stl', { scale: 0.001 })   // millimetres to metres
+view.scene.add(part)
+view.frame(part)
+
+const plate = await loadModel('plate.3mf')
+plate.units                                                      // 'millimeter' - 3MF says; null for the rest
+const scan = await loadModel('api/scans/7', { format: 'ply' })   // a url without its extension
+
+// a file dropped on the page
+canvas.addEventListener('drop', async (e) => {
+  e.preventDefault()
+  const file = e.dataTransfer.files[0]
+  const model = await parseModel(await file.arrayBuffer(), { format: file.name.split('.').pop().toLowerCase() })
+  view.scene.add(model)
+})
+```
+
+Options (each format takes those that apply to it; one that doesn't is an error naming those that do -
+for glTF, a warning):
+- `up` - which of the file's axes is up, `'y'` or `'z'`. STL and 3MF default to `'z'` (printing and CAD
+  are Z-up; 3MF is by its spec) and are turned the scene's way up; OBJ and PLY default to `'y'`. The turn
+  is in the vertices, not on the nodes, so turning a model yourself doesn't undo it.
+- `scale` - multiplies every position. Units stay the file's: most STL and 3MF files are millimetres,
+  so a part 60 mm long is 60 units - `scale: 0.001` for metres, or frame it as it is.
+- `normals` - for files without them (every STL, most scans): the angle in degrees under which
+  neighbouring faces are smoothed together (default 60 - curves and scans look smooth, a machined part's
+  right-angled edges stay sharp), or `'smooth'` everywhere, or `'flat'`. Normals a file gives are kept.
+- `material` - a `Material` or its options, drawn on every part in place of the file's materials and
+  colours (a CAD preview in one finish). Without it a file's own are used, and parts with none are a
+  plain light grey.
+- `baseUrl` - where the files a model names load from (an OBJ's .mtl and textures, a PLY's texture);
+  default beside the model.
+- `waitForTextures` (default true), `supports` (3MF: include the supports a slicer added; default
+  false), `decoders` (glTF).
+
+What each format brings:
+- **STL** - binary or ASCII. An ASCII file's solids are a mesh each. Binary per-triangle colours
+  (Materialise Magics' and VisCAM's) become vertex colours. STL has no units and no usable normals.
+- **3MF** - a node per build item, placed as the file places it; an object made of components is a
+  `Group` of them; an object built more than once shares its geometry. Base materials become
+  materials (named, their colour and opacity), colour groups vertex colours, texture groups a map
+  from the package. Objects in other model parts (the Production extension - slicers' project files)
+  are read. Beam lattices and slice stacks are skipped with a warning; an encrypted (Secure Content)
+  file fails.
+- **OBJ** - `v`/`vt`/`vn`/`f` with polygons of any size (concave ones too), `o` and `g` as a node
+  each, a mesh per material within one, `l` as `Lines` and `p` as `Points`, vertex colours
+  (`v x y z r g b`). Its .mtl: `Kd`, `Ke`, `d`/`Tr`, `Ns` (as roughness), `Pr`/`Pm` (PBR
+  roughness and metalness), `map_Kd`, `map_d`, `map_Ke`, `map_Pr`, `map_Pm`, `norm` and `bump` (with
+  `-bm`), and `-s`, `-o` and `-clamp` on maps. A missing .mtl is warned about, and the model drawn plain.
+- **PLY** - ASCII or binary, either byte order. Vertex colours, normals and uvs (or per-face
+  `texcoord`), and a `comment TextureFile`. With faces it is a `Mesh`; without, a scan's point cloud,
+  a `Points` sized from how far apart its points are. A Gaussian splat PLY is drawn as its points'
+  colours, with a warning.
+- **glTF** (.glb, .gltf) - handed to `phoria2/gltf`: `up` and `scale` don't apply.
+
+A format phoria2 doesn't read - FBX, USD, Collada, .blend, STEP, IGES -
+fails naming what to export instead.
+
 ## HTML tag: `phoria2/element`
 
 For pages that want a model, chart or scene without writing a render loop. Importing the module
@@ -1387,7 +1459,8 @@ the tag is a block, 300px high until the page sizes it. Its class is `PhoriaView
 </phoria-view>
 ```
 
-Content, any of: `src` - a glTF model (phoria2/gltf loads on demand), added to the scene; `scene` - a
+Content, any of: `src` - a model in any format `phoria2/models` reads (glTF, STL, 3MF, OBJ, PLY; loaded on
+demand), added to the scene, with `format` naming its format for a url without its extension; `scene` - a
 URL of a description; or a `<script type="application/json">` inside the tag. A description is what
 `create()` takes: `{ "type": "scene", ... }` replaces the scene, a node or a list of nodes is added; a
 `"type": "chart"` (a chart spec plus the type) loads phoria2/charts first. `autoplay` plays the
@@ -1397,7 +1470,7 @@ Attributes (View options, kebab-cased; a switch is on when present, `"false"` tu
 options such as `ground-shadow='{ "opacity": 0.6 }'`):
 - Changed live: `background`, `environment` ('studio', an .hdr URL), `environment-intensity`, `bloom`,
   `ambient-occlusion`, `ground-shadow`, `fxaa`, `tone-mapping`, `exposure`, `highlight`,
-  `description`, `debug`, `src`, `scene`, `autoplay`, `variant`
+  `description`, `debug`, `src`, `format`, `scene`, `autoplay`, `variant`
 - Remake the view when changed: `camera` (a preset: perspective, isometric, top, front, side - fitted
   to the content), or `camera-position` / `camera-target` ("x y z") and `fov`; `orbit` (present,
   "map", or orbit options as JSON - `orbit='{ "pan": false }'`), `auto-rotate` (present, or radians a second - turns orbit on); `keyboard`, `render-mode`,

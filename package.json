@@ -17,6 +17,10 @@
     "editor",
     "scene-graph",
     "gltf",
+    "stl",
+    "3mf",
+    "obj",
+    "ply",
     "pbr",
     "particles",
     "llms-txt"
@@ -72,6 +76,10 @@
     "./element": {
       "types": "./dist/types/element/index.d.ts",
       "import": "./dist/element.js"
+    },
+    "./models": {
+      "types": "./dist/types/models/index.d.ts",
+      "import": "./dist/models.js"
     },
     "./schema.json": "./schema/scene.schema.json",
     "./charts/schema.json": "./schema/chart.schema.json"

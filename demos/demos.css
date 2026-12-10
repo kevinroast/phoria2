@@ -3481,3 +3481,19 @@ button.demo-legend-item {
   font-size: 10px;
   text-shadow: 0 0 3px #000;
 }
+
+/* model files: a file dragged over the page */
+body.model-files-over::after {
+  content: 'Drop to read it';
+  position: fixed;
+  inset: 12px;
+  display: grid;
+  place-items: center;
+  border: 2px dashed rgb(255 255 255 / 0.6);
+  border-radius: 14px;
+  background: rgb(20 22 26 / 0.55);
+  color: #fff;
+  font: 600 20px/1 system-ui, sans-serif;
+  pointer-events: none;
+  z-index: 50;
+}
