@@ -7,9 +7,11 @@ import { slug } from './registry.js'
 // with hotspots pinned to their parts and a crop plane rising from below. Then a whole place - a train
 // yard of a million splats - looked round from inside.
 
-/** Where the captures are fetched from: the set antimatter15's splat viewer shows, on Hugging Face. */
+/** Where most captures are fetched from: the set antimatter15's splat viewer shows, on Hugging Face. */
 const HF = 'https://huggingface.co/cakewalk/splat-data/resolve/main/'
-const CREDIT = "from cakewalk/splat-data on Hugging Face (antimatter15's splat samples) - sources and licences vary, shown non-commercially"
+const CREDIT = "cakewalk/splat-data on Hugging Face"
+/** Niantic's own .spz samples, in the spz repository on GitHub. */
+const NIANTIC = 'https://raw.githubusercontent.com/nianticlabs/spz/main/samples/'
 
 /**
  * @typedef {object} Hotspot
@@ -25,29 +27,19 @@ const CREDIT = "from cakewalk/splat-data on Hugging Face (antimatter15's splat s
  * @property {[number, number, number]} turn degrees about x, y and z that stand it level - captures
  *   come at whatever angle the phone that took them was held
  * @property {string} about
+ * @property {string} [url] where it is fetched from, when not from {@link HF}
+ * @property {string} [credit] who made it and its licence, when not {@link CREDIT}
  * @property {number} [length] its longest side across, stood on the floor
  * @property {Hotspot[]} [hotspots]
- * @property {{ position: [number, number, number], target: [number, number, number], crop: number }} [place]
+ * @property {{ position: [number, number, number], target: [number, number, number], crop: number, floor?: number }} [place]
  *   a whole place rather than an object: no studio, the camera put inside it, where the photos were
  *   taken from (away from there it is blurred - nothing was seen from there), the crop's reach
  */
 /** @type {Capture[]} */
 const CAPTURES = [
   {
-    name: 'running shoe', file: 'nike.splat', size: '8.7 MB', turn: [-25, 0, 3], length: 1.15,
-    about: 'photographed all round and trained into soft ellipsoids - the knit, the foam and the print as the camera saw them',
-    // picked off the capture in the demo's front view
-    hotspots: [
-      { text: 'knit upper', at: [0.644, -1.744, -1.004], facing: [0.2, 0.4, 1] },
-      { text: 'laces', at: [0.104, -1.644, -0.861], facing: [0, 1, 0.3] },
-      { text: 'heel collar', at: [-1.222, -1.136, -1.079], facing: [-0.6, 1, 0.2] },
-      { text: 'foam midsole', at: [-1.113, -2.181, -1.203], facing: [-0.3, 0, 1], offset: [-40, 34] },
-      { text: 'rubber toe', at: [1.335, -1.983, -1.216], facing: [1, 0.2, 0.4], offset: [30, 30] },
-    ],
-  },
-  {
     name: 'moose on a sledge', file: 'plush.splat', size: '9.0 MB', turn: [-30, 0, 0], length: 1.15,
-    about: 'felt, knitted wool and frayed rope - the soft, fine detail a scanned mesh loses',
+    about: 'felt, knitted wool and frayed rope - soft, fine detail',
     hotspots: [
       { text: 'felt antlers', at: [-0.493, -1.874, -0.45], facing: [-0.6, 0.3, 0.8], offset: [-30, 36] },
       { text: 'knitted jumper', at: [0.082, -1.682, -0.563], facing: [0.2, 0.4, 1] },
@@ -58,8 +50,24 @@ const CAPTURES = [
   },
   {
     name: 'train yard', file: 'train.splat', size: '32.8 MB', turn: [18, 0, 0],
-    about: 'a whole place: a million splats - the locomotive, the track, the yard and the sky - drawn back to front every frame',
+    about: 'a million splats - locomotive, track, yard and the sky - drawn back to front',
     place: { position: [6.2, 1.9, 0.6], target: [0, 0.95, 0.3], crop: 6 },
+  },
+  {
+    name: 'horned lizard', file: 'hornedlizard.spz', size: '18.1 MB', turn: [0, 0, 0],
+    url: NIANTIC + 'hornedlizard.spz',
+    about: 'a metal sculpture on its pedestal in a garden - from an .spz file',
+    credit: "MIT licence, © 2024 Niantic Labs",
+    // its ground is at y -0.6, the sculpture's top a little above 0.2
+    place: { position: [-1.4, 1.5, 2.4], target: [0, -0.2, 0], crop: 1, floor: -0.62 },
+  },
+  {
+    name: 'racoon family', file: 'racoonfamily.spz', size: '24.2 MB', turn: [0, 0, 0],
+    url: NIANTIC + 'racoonfamily.spz',
+    about: 'racoons carved into a hollow tree stump - bark, wood grain and grass blades',
+    credit: "MIT licence, © 2024 Niantic Labs",
+    // the stump stands at about (0, -0.9, -1), on ground at y -1.08
+    place: { position: [1.25, 0.05, 0.75], target: [0.1, -0.7, -0.95], crop: 1.6, floor: -1.08 },
   },
 ]
 
@@ -128,7 +136,7 @@ export default function run({ canvas, gui }) {
     const have = loaded.get(c.file)
     if (have) return have
     const start = performance.now()
-    const node = await loadSplats(HF + c.file)
+    const node = await loadSplats(c.url ?? HF + c.file)
     const took = performance.now() - start
     const [rx, ry, rz] = c.turn.map((d) => (d * Math.PI) / 180)
     node.rotation.set(rx, ry, rz)
@@ -156,12 +164,13 @@ export default function run({ canvas, gui }) {
     history.replaceState(history.state, '', address)
     for (const b of buttons) b.setAttribute('aria-pressed', String(b === buttons[index]))
     const id = ++loading
-    if (!loaded.has(c.file)) say(c.name, ` - loading ${c.size}...`, CREDIT)
+    const credit = c.credit ?? CREDIT
+    if (!loaded.has(c.file)) say(c.name, ` - loading ${c.size}...`, credit)
     let entry
     try {
       entry = await load(c)
     } catch (e) {
-      if (id === loading) say(c.name, ` - couldn't load: ${/** @type {Error} */ (e).message}`, CREDIT)
+      if (id === loading) say(c.name, ` - couldn't load: ${/** @type {Error} */ (e).message}`, credit)
       return
     }
     if (id !== loading) return
@@ -177,7 +186,6 @@ export default function run({ canvas, gui }) {
       floor.visible = false
       view.camera.position.set(...c.place.position)
       view.camera.target.set(...c.place.target)
-      settings.turntable = false
     } else {
       const s = /** @type {number} */ (c.length) / Math.max(size[0], size[2])
       holder.scale.set(s, s, s)
@@ -186,7 +194,6 @@ export default function run({ canvas, gui }) {
       // the shadow under it: its footprint, a little wider
       spot.uSpot = [0, 0, (size[0] * s) / 2 + 0.06, (size[2] * s) / 2 + 0.06]
       floor.material.shader.uniforms.uSpot = spot.uSpot
-      settings.turntable = true
       overview()
     }
     view.controls.autoRotate = settings.turntable ? TURN : false
@@ -194,7 +201,7 @@ export default function run({ canvas, gui }) {
     hotspots()
     gui.updateDisplay()
     const count = entry.node.count.toLocaleString()
-    say(c.name, ` - ${count} splats · ${c.size} · loaded and read in ${(entry.took / 1000).toFixed(1)} s`, `${c.about} · ${CREDIT}`)
+    say(c.name, ` - ${count} splats · ${c.size} · loaded and read in ${(entry.took / 1000).toFixed(1)} s`, `${c.about} · ${credit}`)
   }
 
   // the capture and the floor round it, framed from the front, to the right and above - the box
@@ -214,8 +221,10 @@ export default function run({ canvas, gui }) {
   // table it was photographed on; higher, it slices the capture open from below
   const cropAt = () => {
     if (!shown) return 0
-    const reach = shown.capture.place ? shown.capture.place.crop : shown.height
-    return -0.01 * shown.height + settings.crop * reach
+    const place = shown.capture.place
+    const reach = place ? place.crop : shown.height
+    // from a place's own ground where it says, else just under the lowest part
+    return (place?.floor ?? -0.01 * shown.height) + settings.crop * reach
   }
   const crop = () => {
     if (shown) holder.clip = new Clip({ normal: [0, -1, 0], offset: -cropAt() })
