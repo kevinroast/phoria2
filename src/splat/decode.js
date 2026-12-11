@@ -14,8 +14,10 @@ import { orient } from './data.js'
  * @property {'y' | '-y' | 'z'} [up] which way up the file is: 'y' as the scene is (SPZ's own axes); '-y'
  *   y down and z forward, as Gaussian splat training writes .ply and .splat files (their default); 'z' Z up
  * @property {number} [scale] multiplies every position and size (default 1)
- * @property {number} [shDegree] how many bands of view-dependent colour to keep, 0-3 (default 0: the
- *   colour seen straight on)
+ * @property {number} [shDegree] the most bands of view-dependent colour to keep, 0-3: the shine that
+ *   moves over a surface as it is turned, where the file has it (.ply and .spz can; .splat can't). 0
+ *   keeps only the colour seen straight on; 1 adds a soft change with direction, 2 and 3 sharper
+ *   highlights - at 45 bytes a splat more for all 3, in memory and on the GPU (default 3: all a file has)
  */
 
 export const SPLAT_OPTIONS = ['format', 'up', 'scale', 'shDegree']
@@ -51,7 +53,7 @@ export function splatSettings(owner, options = {}) {
   if (options.format !== undefined) checkOneOf(owner, 'format', options.format, ['splat', 'ply', 'spz'])
   if (options.up !== undefined) checkOneOf(owner, 'up', options.up, ['y', '-y', 'z'])
   const scale = options.scale === undefined ? 1 : checkRange(owner, 'scale', options.scale, 0, Infinity, { above: true })
-  let shDegree = 0
+  let shDegree = 3
   if (options.shDegree !== undefined) {
     if (!Number.isInteger(options.shDegree)) fail(owner, `'shDegree' is a whole number 0-3, got ${describe(options.shDegree)}`)
     shDegree = checkRange(owner, 'shDegree', options.shDegree, 0, 3)
@@ -71,7 +73,7 @@ export async function decode(bytes, format, s, owner, warnAbout = {}) {
   else if (format === 'ply') d = (await import('./plysplat.js')).read(bytes, owner, s.shDegree)
   else d = await (await import('./spz.js')).read(bytes, owner, s.shDegree)
   const up = s.up ?? UP[format]
-  if (orient(d, up, s.scale)) warnOnce(warnAbout, `${owner}: its view-dependent colour isn't kept with up: 'z' yet - it shows the colour seen straight on`)
+  if (orient(d, up, s.scale)) warnOnce(warnAbout, `${owner}: its view-dependent colour isn't kept with up: 'z' yet - it shows the colour seen straight on (shDegree: 0 says that's wanted)`)
   return d
 }
 

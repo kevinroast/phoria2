@@ -12,8 +12,9 @@
  * @property {Float32Array} opacities 0-1
  * @property {Float32Array} colors the colour seen straight on - 0.5 + C0 x its first harmonic - sRGB as
  *   trained, which can stray a little outside 0-1, 3 a splat
- * @property {Float32Array | null} sh the higher harmonics, when kept: (degree + 1)² - 1 coefficients a
- *   splat, each r, g, b
+ * @property {Uint8Array | null} sh the higher harmonics, when kept: (degree + 1)² - 1 coefficients a
+ *   splat, each r, g, b - a byte each, as SPZ stores them: the coefficient is (byte - 128) / 128 (see
+ *   {@link shByte}). A quarter of the memory floats take, with no difference to see
  * @property {number} shDegree 0-3: how many bands of them are kept
  * @property {boolean} antialiased trained with the mip-splatting filter (SPZ says so)
  */
@@ -23,6 +24,9 @@ export const SH_C0 = 0.28209479177387814
 
 /** Coefficients a splat has, each r, g, b, beyond the first band, for a degree. @param {number} degree */
 export const shCoefficients = (degree) => (degree + 1) ** 2 - 1
+
+/** A higher harmonic's coefficient as the byte it is kept as: 128 + 128 x it, held to 0-255. @param {number} v */
+export const shByte = (v) => Math.max(0, Math.min(255, Math.round(v * 128) + 128))
 
 /**
  * Arrays for this many splats.
@@ -36,7 +40,7 @@ export function splatData(count, shDegree = 0) {
     rotations: new Float32Array(count * 4),
     opacities: new Float32Array(count),
     colors: new Float32Array(count * 3),
-    sh: shDegree > 0 ? new Float32Array(count * shCoefficients(shDegree) * 3) : null,
+    sh: shDegree > 0 ? new Uint8Array(count * shCoefficients(shDegree) * 3) : null,
     shDegree,
     antialiased: false,
   }
@@ -73,10 +77,11 @@ export function orient(d, up, scale) {
       for (let i = 0; i < count; i++) {
         for (let c = 0; c < k; c++) {
           if (signs[c] > 0) continue
+          // negated as a byte: 128 - (b - 128)
           const o = (i * k + c) * 3
-          d.sh[o] = -d.sh[o]
-          d.sh[o + 1] = -d.sh[o + 1]
-          d.sh[o + 2] = -d.sh[o + 2]
+          d.sh[o] = Math.min(255, 256 - d.sh[o])
+          d.sh[o + 1] = Math.min(255, 256 - d.sh[o + 1])
+          d.sh[o + 2] = Math.min(255, 256 - d.sh[o + 2])
         }
       }
     }

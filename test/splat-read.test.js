@@ -132,7 +132,8 @@ function expectSplats(d, { pos = 4, size = 2, turn = 2, colour = 2, sh = null } 
     q.forEach((x, c) => expect(x * sign).toBeCloseTo(s.q[c], turn))
     expect(d.opacities[i]).toBeCloseTo(s.o, 2)
     s.c.forEach((x, a) => expect(d.colors[i * 3 + a]).toBeCloseTo(x, colour))
-    if (sh) s.sh.forEach((c, k) => c.forEach((x, ch) => expect(d.sh[(i * 3 + k) * 3 + ch]).toBeCloseTo(x, sh)))
+    // kept a byte each: (b - 128) / 128, to within half a step
+    if (sh) s.sh.forEach((c, k) => c.forEach((x, ch) => expect(Math.abs((d.sh[(i * 3 + k) * 3 + ch] - 128) / 128 - x)).toBeLessThanOrEqual(0.5 / 128 + 1e-6)))
   })
 }
 
@@ -147,8 +148,9 @@ describe('splat formats', () => {
       expect(d.shDegree).toBe(1)
       expectSplats(d, { size: 5, turn: 5, colour: 5, sh: 5 })
     }
-    // the harmonics left out unless asked for
-    expect((await read(splatPLY(), 'ply', { up: 'y' })).sh).toBeNull()
+    // all a file has by default (up to 3); none when shDegree is 0
+    expect((await read(splatPLY(), 'ply', { up: 'y' })).shDegree).toBe(1)
+    expect((await read(splatPLY(), 'ply', { up: 'y', shDegree: 0 })).sh).toBeNull()
   })
 
   it('reads SPZ - v2 and v3 gzipped, v4 in zstd streams - with its antialiasing flag', async () => {
@@ -198,7 +200,8 @@ describe('turning a capture the scene’s way up', () => {
     d.positions.set(p)
     d.rotations.set(q)
     d.scales.set([0.5, 1, 2])
-    d.sh.set([1, 1, 1, 2, 2, 2, 3, 3, 3])
+    // 0.125, 0.25, 0.375 as bytes
+    d.sh.set([144, 144, 144, 160, 160, 160, 176, 176, 176])
     return d
   }
   const q = [0.1825742, 0.3651484, 0.5477226, 0.7302967]
@@ -210,7 +213,12 @@ describe('turning a capture the scene’s way up', () => {
     expect(round(d.positions)).toEqual([1, -2, -3])
     expect(round(axisX(d.rotations))).toEqual(round([before[0], -before[1], -before[2]]))
     // degree 1 is y, z, x: the y and z ones negate
-    expect(round(d.sh)).toEqual([-1, -1, -1, -2, -2, -2, 3, 3, 3])
+    expect(Array.from(d.sh)).toEqual([112, 112, 112, 96, 96, 96, 176, 176, 176])
+    // -1 negates to the top byte, 0.992
+    const e = one([0, 0, 0], q)
+    e.sh.fill(0)
+    orient(e, '-y', 1)
+    expect(e.sh[0]).toBe(255)
   })
 
   it("'z': a quarter round x, (x, y, z) to (x, z, -y) - turns too; harmonics let go for now", () => {

@@ -1,7 +1,9 @@
 // Gaussian splats drawn: each splat a quad on the screen, shaped to the ellipse its ellipsoid makes
 // there, with a gaussian falloff, blended back to front. A capture's splats are sent once, packed two
-// texels a splat into an unsigned-integer texture; a frame sends only the order to draw them in, sorted
-// again when the view has turned enough to change it. Loaded the first time a frame has splats.
+// texels a splat into an unsigned-integer texture - and, for a capture with view-dependent colour, its
+// harmonics a byte each into a second, read only by the shaders that add them. A frame sends only the
+// order to draw them in, sorted again when the view has turned enough to change it. Loaded the first
+// time a frame has splats.
 
 import { warnOnce } from '../validate.js'
 
@@ -38,8 +40,11 @@ export function planeInModel(plane, m, out = new Float32Array(4)) {
   return out
 }
 
-/** Splats a texture row holds (two texels each). */
+/** Splats a texture row holds (two texels each in the first texture, up to three in the second). */
 const ROW = 1024
+
+/** Texels a splat's harmonics take, by degree: 9, 24 or 45 bytes, in 16-byte texels. */
+const SH_TEXELS = [0, 1, 2, 3]
 
 const VERTEX = /* glsl */ `
 precision highp float;
@@ -54,6 +59,47 @@ uniform float uOpacity;
 uniform bool uAntialiased;  // trained with the mip-splatting filter: its opacity is kept as the filter widens it
 uniform vec4 uClip;         // a section plane in the capture's space: a splat whose centre is past it isn't drawn
 out vec4 vColor;
+#if SH_DEGREE > 0
+uniform usampler2D uSH;     // its higher harmonics, a byte each r, g, b: (byte - 128) / 128
+uniform vec3 uEye;          // the camera, in the capture's space
+uniform vec3 uLook;         // which way an orthographic camera looks there - from everywhere
+uniform bool uOrtho;
+
+// a coefficient's byte k, and coefficient c's r, g, b, from the words fetched
+#define SH_BYTE(k) (float((w[(k) >> 2] >> uint(((k) & 3) * 8)) & 255u) / 128.0 - 1.0)
+#define SH(c) vec3(SH_BYTE((c) * 3), SH_BYTE((c) * 3 + 1), SH_BYTE((c) * 3 + 2))
+
+// the colour the higher harmonics add, seen along dir (a unit vector from the camera to the splat):
+// the bands the training fitted, in its own constants and order
+vec3 viewColour(int i, vec3 dir) {
+  ivec2 at = ivec2((i % ${ROW}) * SH_TEXELS, i / ${ROW});
+  uint w[SH_TEXELS * 4];
+  uvec4 t = texelFetch(uSH, at, 0);
+  w[0] = t.x; w[1] = t.y; w[2] = t.z; w[3] = t.w;
+#if SH_DEGREE > 1
+  t = texelFetch(uSH, at + ivec2(1, 0), 0);
+  w[4] = t.x; w[5] = t.y; w[6] = t.z; w[7] = t.w;
+#endif
+#if SH_DEGREE > 2
+  t = texelFetch(uSH, at + ivec2(2, 0), 0);
+  w[8] = t.x; w[9] = t.y; w[10] = t.z; w[11] = t.w;
+#endif
+  float x = dir.x, y = dir.y, z = dir.z;
+  vec3 c = 0.48860251 * (-y * SH(0) + z * SH(1) - x * SH(2));
+#if SH_DEGREE > 1
+  float xx = x * x, yy = y * y, zz = z * z, xy = x * y, yz = y * z, xz = x * z;
+  c += 1.09254843 * xy * SH(3) - 1.09254843 * yz * SH(4) + 0.31539157 * (2.0 * zz - xx - yy) * SH(5)
+     - 1.09254843 * xz * SH(6) + 0.54627422 * (xx - yy) * SH(7);
+#endif
+#if SH_DEGREE > 2
+  c += -0.59004359 * y * (3.0 * xx - yy) * SH(8) + 2.89061144 * xy * z * SH(9)
+     - 0.45704580 * y * (4.0 * zz - xx - yy) * SH(10) + 0.37317633 * z * (2.0 * zz - 3.0 * xx - 3.0 * yy) * SH(11)
+     - 0.45704580 * x * (4.0 * zz - xx - yy) * SH(12) + 1.44530572 * z * (xx - yy) * SH(13)
+     - 0.59004359 * x * (xx - 3.0 * yy) * SH(14);
+#endif
+  return c;
+}
+#endif
 out vec2 vPosition;         // where in the gaussian, in standard deviations along its axes
 #ifdef PICK
 flat out uint vIndex;
@@ -123,6 +169,9 @@ void main() {
   gl_Position = vec4(clip.xy / clip.w + offset, clip.z / clip.w, 1.0);
   uint rgba = a.w;
   vColor = vec4(float(rgba & 255u), float((rgba >> 8u) & 255u), float((rgba >> 16u) & 255u), 255.0) / 255.0;
+#if SH_DEGREE > 0
+  vColor.rgb = max(vColor.rgb + viewColour(i, uOrtho ? uLook : normalize(centre - uEye)), 0.0);
+#endif
   vColor.a = opacity;
 #ifdef PICK
   vIndex = aIndex;
@@ -168,7 +217,8 @@ void main() {
 /**
  * A capture's GPU copies, and the order last sorted.
  * @typedef {object} Copies
- * @property {WebGLTexture} texture @property {WebGLVertexArrayObject} vao @property {WebGLBuffer} order
+ * @property {WebGLTexture} texture @property {WebGLTexture | null} sh its harmonics, where it has them
+ * @property {WebGLVertexArrayObject} vao @property {WebGLBuffer} order
  * @property {Uint32Array} indices @property {Float32Array} depths @property {Uint32Array} counts
  * @property {Float64Array} row the depth row last sorted by, or asked to be
  * @property {boolean} sorted
@@ -231,6 +281,44 @@ export function pack(d) {
 }
 
 /**
+ * The higher harmonics packed for the GPU: each splat's bytes as they are, in its own run of 16-byte
+ * texels (the last part-filled). Null for a capture without them.
+ * @param {SplatData} d @returns {Uint32Array | null}
+ */
+export function packSH(d) {
+  if (!d.sh || !d.shDegree) return null
+  const texels = SH_TEXELS[d.shDegree], bytes = d.sh.length / d.count
+  const out = new Uint32Array(Math.ceil(d.count / ROW) * ROW * texels * 4)
+  const u8 = new Uint8Array(out.buffer)
+  if (bytes === texels * 16) u8.set(d.sh)
+  else for (let i = 0; i < d.count; i++) u8.set(d.sh.subarray(i * bytes, (i + 1) * bytes), i * texels * 16)
+  return out
+}
+
+/**
+ * Where the camera is, in a node's own space - and which way it looks there, for an orthographic one -
+ * from its model-view matrix (the inverse of its upper 3x3, applied to the way back from the view).
+ * @param {ArrayLike<number>} m @param {Float32Array} eye @param {Float32Array} look
+ */
+export function eyeIn(m, eye, look) {
+  const a = m[0], b = m[1], c = m[2], d = m[4], e = m[5], f = m[6], g = m[8], h = m[9], k = m[10]
+  // the inverse's rows, by cofactors (column-major m: column j is m[4j..4j+2])
+  const A = e * k - f * h, B = -(b * k - c * h), C = b * f - c * e
+  const D = -(d * k - f * g), E = a * k - c * g, F = -(a * f - c * d)
+  const G = d * h - e * g, H = -(a * h - b * g), K = a * e - b * d
+  const det = a * A + d * B + g * C || 1
+  const tx = m[12], ty = m[13], tz = m[14]
+  eye[0] = -(A * tx + D * ty + G * tz) / det
+  eye[1] = -(B * tx + E * ty + H * tz) / det
+  eye[2] = -(C * tx + F * ty + K * tz) / det
+  // the view's -z, back in the node's space
+  const lx = -G / det, ly = -H / det, lz = -K / det, len = Math.hypot(lx, ly, lz) || 1
+  look[0] = lx / len
+  look[1] = ly / len
+  look[2] = lz / len
+}
+
+/**
  * The splats' order back to front - furthest first - by their depth along a model-view matrix's z row,
  * in a 16-bit counting sort.
  * @param {Float32Array} positions @param {number} count @param {ArrayLike<number>} row the z row: m[2], m[6], m[10], m[14]
@@ -285,6 +373,8 @@ export class SplatDrawer {
     this.programs = programs
     this.onSorted = onSorted
     this.plane = new Float32Array(4)
+    this.eye = new Float32Array(3)
+    this.look = new Float32Array(3)
     /** @type {WeakMap<SplatData, Copies>} */
     this.copies = new WeakMap()
     /** Every capture's copies, for dispose(). @type {Set<Copies>} */
@@ -332,10 +422,20 @@ export class SplatDrawer {
         gl.bufferSubData(gl.ARRAY_BUFFER, 0, c.indices)
       }
     }
-    const program = this.programs.ready('splats', linear ? ['LINEAR_OUTPUT'] : [], [VERTEX, FRAGMENT])
+    // with its view-dependent colour: a shader of its own for each degree
+    const defines = [`SH_DEGREE ${c.sh ? data.shDegree : 0}`, `SH_TEXELS ${SH_TEXELS[c.sh ? data.shDegree : 0]}`]
+    if (linear) defines.push('LINEAR_OUTPUT')
+    const program = this.programs.ready('splats', defines, [VERTEX, FRAGMENT])
     if (program.failed) throw new Error(`phoria2: ${program.failed}`)
     gs.useProgram(program.program)
     this.#setUniforms(program, data, c, how, opacity)
+    if (c.sh) {
+      eyeIn(modelView, this.eye, this.look)
+      program.set('uSH', c.sh)
+      program.set('uEye', this.eye)
+      program.set('uLook', this.look)
+      program.set('uOrtho', how.projection[15] === 1 ? 1 : 0)
+    }
     gs.depthMask(false)
     gs.set(gl.DEPTH_TEST, true)
     gs.set(gl.CULL_FACE, false)
@@ -363,7 +463,8 @@ export class SplatDrawer {
       gl.bindBuffer(gl.ARRAY_BUFFER, c.order)
       gl.bufferSubData(gl.ARRAY_BUFFER, 0, c.indices)
     }
-    const program = this.programs.ready('splats-pick', ['PICK', `PICK_ALPHA ${PICK_ALPHA.toFixed(3)}`], [VERTEX, FRAGMENT])
+    // its colour doesn't matter: never its harmonics
+    const program = this.programs.ready('splats-pick', ['PICK', `PICK_ALPHA ${PICK_ALPHA.toFixed(3)}`, 'SH_DEGREE 0', 'SH_TEXELS 0'], [VERTEX, FRAGMENT])
     if (program.failed) return
     this.programs.bound.useProgram(program.program)
     this.#setUniforms(program, data, c, how, how.opacity)
@@ -434,6 +535,19 @@ export class SplatDrawer {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32UI, ROW * 2, rows, 0, gl.RGBA_INTEGER, gl.UNSIGNED_INT, pack(data))
+    // its harmonics, only where it has them
+    const shPacked = packSH(data)
+    /** @type {WebGLTexture | null} */
+    let sh = null
+    if (shPacked) {
+      sh = /** @type {WebGLTexture} */ (gl.createTexture())
+      gl.bindTexture(gl.TEXTURE_2D, sh)
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST)
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST)
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32UI, ROW * SH_TEXELS[data.shDegree], rows, 0, gl.RGBA_INTEGER, gl.UNSIGNED_INT, shPacked)
+    }
     gl.bindTexture(gl.TEXTURE_2D, null)
     const indices = new Uint32Array(data.count)
     const order = /** @type {WebGLBuffer} */ (gl.createBuffer())
@@ -445,7 +559,7 @@ export class SplatDrawer {
     gl.vertexAttribIPointer(0, 1, gl.UNSIGNED_INT, 4, 0)
     gl.vertexAttribDivisor(0, 1)
     this.programs.bound.bindVertexArray(null)
-    c = { texture, vao, order, indices, depths: new Float32Array(data.count), counts: new Uint32Array(65536), row: new Float64Array(4), sorted: false, worker: null, pending: false, fresh: null, spare: null, unwatch: () => {} }
+    c = { texture, sh, vao, order, indices, depths: new Float32Array(data.count), counts: new Uint32Array(65536), row: new Float64Array(4), sorted: false, worker: null, pending: false, fresh: null, spare: null, unwatch: () => {} }
     const copies = c
     // freed with its geometry - node.dispose() - or once the capture is collected
     c.unwatch = geometry.onDispose(() => {
@@ -468,6 +582,7 @@ export class SplatDrawer {
     c.worker?.terminate()
     this.programs.bound.forget(c.vao)
     gl.deleteTexture(c.texture)
+    if (c.sh) gl.deleteTexture(c.sh)
     gl.deleteBuffer(c.order)
     gl.deleteVertexArray(c.vao)
   }

@@ -4,7 +4,7 @@
 // z forward, as COLMAP has it.
 import { fail } from '../validate.js'
 import { header } from '../models/ply.js'
-import { SH_C0, shCoefficients, sigmoid, splatData } from './data.js'
+import { SH_C0, shByte, shCoefficients, sigmoid, splatData } from './data.js'
 
 /** @import { SplatData } from './data.js' */
 
@@ -101,7 +101,7 @@ export function read(bytes, owner, maxDegree) {
     d.rotations[i * 4 + 3] = w / len
     if (d.sh) {
       // the file's channel by channel, kept a coefficient's r, g, b together
-      for (let c = 0; c < k; c++) for (let ch = 0; ch < 3; ch++) d.sh[(i * k + c) * 3 + ch] = restOf[ch * fileK + c](i)
+      for (let c = 0; c < k; c++) for (let ch = 0; ch < 3; ch++) d.sh[(i * k + c) * 3 + ch] = shByte(restOf[ch * fileK + c](i))
     }
   }
   return d

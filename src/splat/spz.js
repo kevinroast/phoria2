@@ -135,9 +135,9 @@ function unpack(h, blocks, owner, maxDegree) {
   }
   if (d.sh && shBlock) {
     const k = shCoefficients(degree), fileK = [0, 3, 8, 15, 24][h.degree]
-    for (let i = 0; i < count; i++) {
-      for (let c = 0; c < k; c++) for (let ch = 0; ch < 3; ch++) d.sh[(i * k + c) * 3 + ch] = (shBlock[(i * fileK + c) * 3 + ch] - 128) / 128
-    }
+    // kept as the bytes they are - the first k of each splat's
+    if (k === fileK) d.sh.set(shBlock)
+    else for (let i = 0; i < count; i++) d.sh.set(shBlock.subarray(i * fileK * 3, (i * fileK + k) * 3), i * k * 3)
   }
   return d
 }

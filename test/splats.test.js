@@ -8,7 +8,7 @@ import { Splats, loadSplats, parseSplats } from '../src/splat/index.js'
 import { loadModel, parseModel } from '../src/models/index.js'
 import { splatData } from '../src/splat/data.js'
 import { coreBox } from '../src/splat/Splats.js'
-import { pack, planeInModel, sortSplats } from '../src/webgl/splat-gpu.js'
+import { eyeIn, pack, packSH, planeInModel, sortSplats } from '../src/webgl/splat-gpu.js'
 import { fakeCanvas, fakeGL } from './fakes.js'
 
 /** A capture of n splats along x, from 0 to n - 1. */
@@ -130,6 +130,75 @@ describe('splats on the GPU', () => {
     camera.lookAt([150, 0, 0])
     renderer.render(scene, camera)
     expect(calls).toHaveLength(2)
+  })
+
+  it('packs view-dependent colour only for a capture that has it: its bytes in whole texels a splat', () => {
+    expect(packSH(line(4))).toBeNull()
+    for (const [degree, texels] of [[1, 1], [2, 2], [3, 3]]) {
+      const d = splatData(3, degree)
+      for (let k = 0; k < d.sh.length; k++) d.sh[k] = k % 251
+      const out = new Uint8Array(packSH(d).buffer)
+      const bytes = d.sh.length / 3
+      // a row of 1024 splats, so the texture's rows stay whole
+      expect(out.length).toBe(1024 * texels * 16)
+      for (let i = 0; i < 3; i++) expect(Array.from(out.subarray(i * texels * 16, i * texels * 16 + bytes))).toEqual(Array.from(d.sh.subarray(i * bytes, (i + 1) * bytes)))
+    }
+  })
+
+  it("finds the camera in a capture's own space, and an orthographic camera's look there", () => {
+    const node = new Splats({ splats: line(2), position: [1, 2, 3], rotation: [0, Math.PI / 2, 0], scale: [2, 2, 2] })
+    const camera = new PerspectiveCamera({ position: [5, 6, 20], target: [5, 6, 0], aspect: 1 })
+    node.updateWorld()
+    camera.updateWorld()
+    const mv = new Float32Array(16)
+    // model-view = view x world, column-major
+    const v = camera.viewMatrix, w = node.worldMatrix
+    for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) mv[c * 4 + r] = v[r] * w[c * 4] + v[4 + r] * w[c * 4 + 1] + v[8 + r] * w[c * 4 + 2] + v[12 + r] * w[c * 4 + 3]
+    const eye = new Float32Array(3), look = new Float32Array(3)
+    eyeIn(mv, eye, look)
+    // the camera at (5, 6, 20): back through the node's move, turn and scale
+    const p = [(5 - 1) / 2, (6 - 2) / 2, (20 - 3) / 2]
+    // a quarter turn about y takes the node's (x, y, z) to (z, y, -x): back is (x, y, z) to (-z, y, x)
+    expect(Array.from(eye).map((x) => +x.toFixed(4))).toEqual([-p[2], p[1], p[0]].map((x) => +x.toFixed(4)))
+    // looking down world -z: in the node's space, +x
+    expect(Array.from(look).map((x) => +x.toFixed(4) || 0)).toEqual([1, 0, 0])
+  })
+
+  it('draws view-dependent colour with a shader and texture of its own, freed with it - and none for a capture without', async () => {
+    const { gl, live } = fakeGL()
+    const renderer = new WebGLRenderer({ canvas: fakeCanvas(gl) })
+    renderer.setSize(64, 64)
+    let loaded = 0
+    renderer.onReady = () => loaded++
+    const scene = new Scene()
+    const shiny = splatData(10, 2)
+    shiny.positions.set(line(10).positions)
+    shiny.opacities.fill(1)
+    shiny.rotations.set(line(10).rotations)
+    shiny.scales.fill(0.1)
+    const node = scene.add(new Splats({ splats: shiny }))
+    const camera = new PerspectiveCamera({ position: [5, 0, 30], target: [5, 0, 0], aspect: 1 })
+    renderer.render(scene, camera)
+    await vi.waitFor(() => expect(loaded).toBeGreaterThan(0))
+    renderer.render(scene, camera)
+    const textures = () => [...live].filter((o) => o.kind === 'texture').length
+    const withSH = [...live].find((o) => o.kind === 'program' && o.values.uSH)
+    expect(withSH).toBeTruthy()
+    // the camera in its own space - here the same as the scene's
+    expect(Array.from(withSH.values.uEye).map((x) => +x.toFixed(3))).toEqual([5, 0, 30])
+    const before = textures()
+    scene.remove(node)
+    node.dispose()
+    expect(textures()).toBe(before - 2)
+    // a plain capture: the plain shader, one texture
+    const plain = scene.add(new Splats({ splats: line(10) }))
+    const programs = [...live].filter((o) => o.kind === 'program').length
+    renderer.render(scene, camera)
+    renderer.render(scene, camera)
+    expect(textures()).toBe(before - 1)
+    expect([...live].filter((o) => o.kind === 'program').length).toBe(programs + 1)
+    expect([...live].filter((o) => o.kind === 'program' && o.values.uSH)).toHaveLength(1)
+    plain.dispose()
   })
 })
 
