@@ -2,7 +2,7 @@
 // zstd) - each file written here as its own writer writes it - then turned the scene's way up.
 import { describe, expect, it } from 'vitest'
 import { zstdCompressSync } from 'node:zlib'
-import { decode, formatOfUrl, sniff, splatSettings } from '../src/splat/decode.js'
+import { decode, formatOfUrl, keepMost, sniff, splatSettings } from '../src/splat/decode.js'
 import { SH_C0, orient, splatData } from '../src/splat/data.js'
 
 const OWNER = 'parseSplats'
@@ -186,6 +186,56 @@ describe('splat formats', () => {
     expect(() => splatSettings(OWNER, { shDegree: 4 })).toThrow(/shDegree/)
     expect(() => splatSettings(OWNER, { shDegree: 1.5 })).toThrow(/whole number/)
     expect(() => splatSettings(OWNER, { normals: 'smooth' })).toThrow(/splats have no normals/)
+  })
+})
+
+describe('maxSplats: a capture cut to a budget', () => {
+  /** n splats at x = 0, 1, ..., each its opacity and radii as given, with degree-1 harmonics marking which it is. */
+  const capture = (splats) => {
+    const d = splatData(splats.length, 1)
+    splats.forEach(({ o, s }, i) => {
+      d.positions[i * 3] = i
+      d.scales.set(s, i * 3)
+      d.rotations[i * 4 + 3] = 1
+      d.opacities[i] = o
+      d.colors.set([i / 10, 0, 0], i * 3)
+      d.sh.fill(i, i * 9, i * 9 + 9)
+    })
+    d.antialiased = true
+    return d
+  }
+
+  it('keeps those that show most - opaque, broad - in the order they came, with all that is theirs', () => {
+    const d = capture([
+      { o: 0.9, s: [1, 1, 0.01] }, // 0: solid and broad, if thin - kept
+      { o: 0.02, s: [1, 1, 1] }, // 1: big but nearly clear - goes
+      { o: 1, s: [0.01, 0.01, 0.01] }, // 2: solid but a speck - goes
+      { o: 0.5, s: [0.5, 2, 0.1] }, // 3: kept
+      { o: 0.3, s: [0.4, 0.4, 0.4] }, // 4: kept
+    ])
+    const kept = keepMost(d, 3)
+    expect(kept.count).toBe(3)
+    expect(Array.from(kept.positions.filter((_, k) => k % 3 === 0))).toEqual([0, 3, 4])
+    expect(round(kept.opacities)).toEqual([0.9, 0.5, 0.3])
+    expect(round(kept.scales.subarray(3, 6))).toEqual([0.5, 2, 0.1])
+    expect(round(kept.colors.filter((_, k) => k % 3 === 0))).toEqual([0, 0.3, 0.4])
+    expect(Array.from(kept.sh.filter((_, k) => k % 9 === 0))).toEqual([0, 3, 4])
+    expect(kept.shDegree).toBe(1)
+    expect(kept.antialiased).toBe(true)
+  })
+
+  it('keeps exactly as many as asked when some score alike - the first of them', () => {
+    const d = capture(Array.from({ length: 6 }, () => ({ o: 0.5, s: [1, 1, 1] })))
+    const kept = keepMost(d, 4)
+    expect(Array.from(kept.positions.filter((_, k) => k % 3 === 0))).toEqual([0, 1, 2, 3])
+  })
+
+  it('is applied as a file is read - every splat kept when it has no more than that', async () => {
+    const bytes = await spzLegacy(SPLATS, { version: 3 })
+    expect((await read(bytes, 'spz', { maxSplats: 2 })).count).toBe(2)
+    expect((await read(bytes, 'spz', { maxSplats: 3 })).count).toBe(3)
+    expect((await read(bytes, 'spz')).count).toBe(3)
+    for (const bad of [0, 1.5, -1, '2', Infinity]) expect(() => splatSettings(OWNER, { maxSplats: bad })).toThrow(/'maxSplats' is a whole number of splats/)
   })
 })
 

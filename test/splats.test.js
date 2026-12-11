@@ -250,6 +250,13 @@ describe('Splats in the scene', () => {
     expect(node.name).toBe('plant')
     expect(node.splats.positions[3]).toBe(2)
     expect(node.toJSON()).toMatchObject({ src: 'a/plant.splat?v=2', scale: [2, 6, 2] })
+    // a budget is kept with it, and read the same way again
+    const cut = await loadSplats('a/plant.splat', { maxSplats: 1 })
+    expect(cut.count).toBe(1)
+    expect(cut.toJSON()).toMatchObject({ src: 'a/plant.splat', maxSplats: 1 })
+    const again = create(cut.toJSON())
+    await again.ready
+    expect(again.count).toBe(1)
     vi.restoreAllMocks()
   })
 

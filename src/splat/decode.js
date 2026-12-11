@@ -1,7 +1,7 @@
 // A splat file's bytes to SplatData: its format from the name or the bytes themselves, each format's
 // reader loaded when first needed, then turned the scene's way up and scaled.
 import { checkOneOf, checkOptions, checkRange, describe, fail, warnOnce } from '../validate.js'
-import { orient } from './data.js'
+import { orient, splatData } from './data.js'
 
 /** @import { SplatData } from './data.js' */
 
@@ -18,9 +18,12 @@ import { orient } from './data.js'
  *   moves over a surface as it is turned, where the file has it (.ply and .spz can; .splat can't). 0
  *   keeps only the colour seen straight on; 1 adds a soft change with direction, 2 and 3 sharper
  *   highlights - at 45 bytes a splat more for all 3, in memory and on the GPU (default 3: all a file has)
+ * @property {number} [maxSplats] the most splats to keep: a capture with more loses those that show
+ *   least - the faintest and smallest - so it is quicker to sort and draw, and lighter in memory, for
+ *   the detail they added (default: every one). Kept in the order the file has them
  */
 
-export const SPLAT_OPTIONS = ['format', 'up', 'scale', 'shDegree']
+export const SPLAT_OPTIONS = ['format', 'up', 'scale', 'shDegree', 'maxSplats']
 const HINTS = {
   upAxis: "use up: 'y', '-y' or 'z'",
   sh: "use 'shDegree' (0-3)",
@@ -58,7 +61,12 @@ export function splatSettings(owner, options = {}) {
     if (!Number.isInteger(options.shDegree)) fail(owner, `'shDegree' is a whole number 0-3, got ${describe(options.shDegree)}`)
     shDegree = checkRange(owner, 'shDegree', options.shDegree, 0, 3)
   }
-  return { format: options.format ?? null, up: /** @type {'y' | '-y' | 'z' | null} */ (options.up ?? null), scale, shDegree }
+  let maxSplats = Infinity
+  if (options.maxSplats !== undefined) {
+    if (!Number.isInteger(options.maxSplats) || options.maxSplats < 1) fail(owner, `'maxSplats' is a whole number of splats, 1 or more, got ${describe(options.maxSplats)}`)
+    maxSplats = options.maxSplats
+  }
+  return { format: options.format ?? null, up: /** @type {'y' | '-y' | 'z' | null} */ (options.up ?? null), scale, shDegree, maxSplats }
 }
 
 /**
@@ -72,9 +80,47 @@ export async function decode(bytes, format, s, owner, warnAbout = {}) {
   if (format === 'splat') d = (await import('./dotsplat.js')).read(bytes, owner)
   else if (format === 'ply') d = (await import('./plysplat.js')).read(bytes, owner, s.shDegree)
   else d = await (await import('./spz.js')).read(bytes, owner, s.shDegree)
+  if (d.count > s.maxSplats) d = keepMost(d, s.maxSplats)
   const up = s.up ?? UP[format]
   if (orient(d, up, s.scale)) warnOnce(warnAbout, `${owner}: its view-dependent colour isn't kept with up: 'z' yet - it shows the colour seen straight on (shDegree: 0 says that's wanted)`)
   return d
+}
+
+/**
+ * The n splats of a capture that show most, in the order they came: each scored by its opacity times its
+ * largest cross-section (its two largest radii multiplied) - how much colour it lays down, seen at its
+ * broadest. Faint and small splats go first; the big, solid ones that make its shape stay.
+ * @param {SplatData} d @param {number} n fewer than it has
+ * @returns {SplatData}
+ */
+export function keepMost(d, n) {
+  const { count, scales: s } = d
+  const score = new Float32Array(count)
+  for (let i = 0; i < count; i++) {
+    const a = s[i * 3], b = s[i * 3 + 1], c = s[i * 3 + 2]
+    // the two largest of three: the product of all over the smallest
+    const least = Math.min(a, b, c)
+    score[i] = d.opacities[i] * (least > 0 ? (a * b * c) / least : Math.max(a * b, b * c, a * c))
+  }
+  // the nth best: those above it all kept, then as many level with it as still fit
+  const cut = Float32Array.from(score).sort()[count - n]
+  let level = n
+  for (let i = 0; i < count; i++) if (score[i] > cut) level--
+  const out = splatData(n, d.sh ? d.shDegree : 0)
+  out.antialiased = d.antialiased
+  const k = d.sh ? d.sh.length / count : 0
+  let j = 0
+  for (let i = 0; i < count && j < n; i++) {
+    if (score[i] < cut || (score[i] === cut && level-- <= 0)) continue
+    out.positions.set(d.positions.subarray(i * 3, i * 3 + 3), j * 3)
+    out.scales.set(s.subarray(i * 3, i * 3 + 3), j * 3)
+    out.rotations.set(d.rotations.subarray(i * 4, i * 4 + 4), j * 4)
+    out.opacities[j] = d.opacities[i]
+    out.colors.set(d.colors.subarray(i * 3, i * 3 + 3), j * 3)
+    if (k) /** @type {Uint8Array} */ (out.sh).set(/** @type {Uint8Array} */ (d.sh).subarray(i * k, (i + 1) * k), j * k)
+    j++
+  }
+  return out
 }
 
 /**

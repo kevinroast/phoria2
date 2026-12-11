@@ -62,6 +62,15 @@ const PREPARE = {
     const { position: p, target: t } = view.camera, d = p.distanceTo(t), l = Math.hypot(2.4, 1.8, 3.2)
     p.set(t[0] + 2.4 / l * d, t[1] + 1.8 / l * d, t[2] + 3.2 / l * d)
     view.invalidate()`,
+  // the horned lizard, its polished steel shining with its view-dependent colour - loaded, and its
+  // turntable stopped on the line it opens on
+  captured: `(async () => {
+    ;[...document.querySelectorAll('.viewer-buttons button')].find((b) => b.textContent.includes('horned lizard')).click()
+    for (let i = 0; i < 150 && !/horned lizard - [\\d,]+ splats/.test(document.querySelector('.viewer-caption')?.textContent ?? ''); i++) await new Promise((r) => setTimeout(r, 200))
+    view.controls.autoRotate = false
+    await new Promise((r) => setTimeout(r, 2500))
+    view.invalidate()
+  })()`,
   viewer: `view.controls.autoRotate = false
     const { position: p, target: t } = view.camera, d = p.distanceTo(t), l = Math.hypot(2.4, 1.6, 3.2)
     p.set(t[0] + 2.4 / l * d, t[1] + 1.6 / l * d, t[2] + 3.2 / l * d)

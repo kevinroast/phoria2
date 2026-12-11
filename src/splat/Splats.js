@@ -55,7 +55,7 @@ export function sourceOf(d, src, options) {
 export class Splats extends Points {
   static type = 'splats'
   // geometry and material are its own, made from the capture - refused when given
-  static get OPTIONS() { return [...NODE_OPTIONS, 'geometry', 'material', 'renderOrder', 'frustumCulled', 'splats', 'src', 'format', 'up', 'shDegree', 'opacity'] }
+  static get OPTIONS() { return [...NODE_OPTIONS, 'geometry', 'material', 'renderOrder', 'frustumCulled', 'splats', 'src', 'format', 'up', 'shDegree', 'maxSplats', 'opacity'] }
 
   /** The capture: its centres, shapes, colours and opacities. @type {SplatData} */
   #splats
@@ -76,8 +76,8 @@ export class Splats extends Points {
     if (given.geometry !== undefined || given.material !== undefined) {
       fail('Splats', "its geometry and material come from the capture - use 'opacity' to fade it")
     }
-    const { splats: d, src, opacity, format, up, shDegree, ...rest } = options
-    const load = { format, up, shDegree }
+    const { splats: d, src, opacity, format, up, shDegree, maxSplats, ...rest } = options
+    const load = { format, up, shDegree, maxSplats }
     const loadGiven = Object.values(load).some((v) => v !== undefined)
     /** @type {ReturnType<typeof splatSettings> | null} */
     let s = null
