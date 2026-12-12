@@ -30,6 +30,7 @@ const NIANTIC = 'https://raw.githubusercontent.com/nianticlabs/spz/main/samples/
  * @property {string} [url] where it is fetched from, when not from {@link HF}
  * @property {string} [credit] who made it and its licence, when not {@link CREDIT}
  * @property {number} [length] its longest side across, stood on the floor
+ * @property {number} [padding] the margin round it when framed, as a fraction of its size (0.32)
  * @property {Hotspot[]} [hotspots]
  * @property {{ position: [number, number, number], target: [number, number, number], crop: number, floor?: number }} [place]
  *   a whole place rather than an object: no studio, the camera put inside it, where the photos were
@@ -38,7 +39,7 @@ const NIANTIC = 'https://raw.githubusercontent.com/nianticlabs/spz/main/samples/
 /** @type {Capture[]} */
 const CAPTURES = [
   {
-    name: 'moose on a sledge', file: 'plush.splat', size: '9.0 MB', turn: [-30, 0, 0], length: 1.15,
+    name: 'moose on a sledge', file: 'plush.splat', size: '9.0 MB', turn: [-30, 0, 0], length: 1.15, padding: 0.056,
     about: 'felt, knitted wool and frayed rope - soft, fine detail',
     hotspots: [
       { text: 'felt antlers', at: [-0.493, -1.874, -0.45], facing: [-0.6, 0.3, 0.8], offset: [-30, 36] },
@@ -47,11 +48,6 @@ const CAPTURES = [
       { text: 'rope reins', at: [0.677, -1.551, -1.111], facing: [0.4, 1, 0.4] },
       { text: 'wooden sledge', at: [0.431, -1.98, -1.395], facing: [0.3, 0, 1], offset: [30, 34] },
     ],
-  },
-  {
-    name: 'train yard', file: 'train.splat', size: '32.8 MB', turn: [18, 0, 0],
-    about: 'a million splats - locomotive, track, yard and the sky - drawn back to front',
-    place: { position: [6.2, 1.9, 0.6], target: [0, 0.95, 0.3], crop: 6 },
   },
   {
     name: 'horned lizard', file: 'hornedlizard.spz', size: '18.1 MB', turn: [0, 0, 0],
@@ -67,7 +63,12 @@ const CAPTURES = [
     about: 'racoons carved into a hollow tree stump - bark, wood grain and grass blades',
     credit: "MIT licence, © 2024 Niantic Labs",
     // the stump stands at about (0, -0.9, -1), on ground at y -1.08
-    place: { position: [1.25, 0.05, 0.75], target: [0.1, -0.7, -0.95], crop: 1.6, floor: -1.08 },
+    place: { position: [1.48, 0.2, 1.09], target: [0.1, -0.7, -0.95], crop: 1.6, floor: -1.08 },
+  },
+  {
+    name: 'train yard', file: 'train.splat', size: '32.8 MB', turn: [18, 0, 0],
+    about: 'a million splats - locomotive, track, yard and the sky - drawn back to front',
+    place: { position: [6.2, 1.9, 0.6], target: [0, 0.95, 0.3], crop: 6 },
   },
 ]
 
@@ -214,7 +215,7 @@ export default function run({ canvas, gui }) {
   }
   const overview = () => {
     if (!shown || shown.capture.place) return
-    view.frame(whole(), { padding: 0.32, direction: FRONT })
+    view.frame(whole(), { padding: shown.capture.padding ?? 0.32, direction: FRONT })
   }
 
   // the crop: a level plane rising from just under the capture's lowest part - at 0 it trims the

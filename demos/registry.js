@@ -50,8 +50,9 @@ export const DEMOS = [
   { name: 'prism', title: 'prism - a beam of white light split into a rainbow - caustics with dispersion' },
   { name: 'vase', title: 'glass vase of flowers - glTF thickness map, thin glass and a solid part, shadow and caustics' },
   { name: 'viewer', title: 'glTF viewer - material maps, models types (Draco, meshopt, KTX2), glass, HDR, shadows, animation' },
-  { name: 'viewer passes', title: 'product viewer passes - ambient occlusion, soft ground shadows, FXAA' },
   { name: 'model files', title: 'STL, 3MF, OBJ and PLY files supported - including point clouds - drop in your own!', hint: 'Drop a model file on the page · drag to orbit' },
+  { name: 'captured', title: 'Gaussian splats - a photographed scene AI trained into millions of shaded ellipses', hint: 'Drag to orbit · click a hotspot · space starts or stops the turntable' },
+  { name: 'viewer passes', title: 'product viewer passes - ambient occlusion, soft ground shadows, FXAA' },
   { name: 'models', title: 'hand-made models from raw points and polygons - drawn solid, as edges and as points' },
   
   { section: 'Showcase', name: 'guided tour', title: 'a guided tour of a data centre - cards pinned beside each stop, clickable pins, followable inspection robot', hint: 'Next and Back, the arrow keys or a numbered pin · drag to look around' },
@@ -70,7 +71,6 @@ export const DEMOS = [
   { name: 'fireworks', title: 'fireworks over a city across the water - rockets with physics, four burst shapes, reflections' },
   { name: 'explosion', title: 'a fuel tank blown up - fuel cloud first, then the flame front, a rising fireball, soot and a blast wave', hint: 'Detonate or space · drag to orbit' },
   { name: 'paint', title: 'a paint cannon - spray the wall! paint splats and drips on the canvas texture', hint: 'Drag on the wall to spray · drag floor to orbit' },
-  { name: 'captured', title: 'Gaussian splats - a photographed scene AI trained into millions of shaded ellipses', hint: 'Drag to orbit · click a hotspot · space starts or stops the turntable' },
   { name: 'tumbler', title: 'whisky tumbler - glass over glass, liquid and ice on classic checkerboard, softbox highlights, glass shadow' },
   { name: 'gears', title: 'drawing with gears - roll a toothed wheel round a ring and the pen draws a pattern', orbit: false, hint: 'Drag round the ring to draw · tap a hole to move the pen' },
 
