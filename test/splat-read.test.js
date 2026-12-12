@@ -153,6 +153,25 @@ describe('splat formats', () => {
     expect((await read(splatPLY(), 'ply', { up: 'y', shDegree: 0 })).sh).toBeNull()
   })
 
+  it('reads a .ply the same however its floats are reached: in place, a chunk copied at a time, or a value at a time', async () => {
+    // more splats than a chunk, so a copied file's are read across the join
+    const many = Array.from({ length: 20000 }, (_, i) => ({ ...SPLATS[i % SPLATS.length], p: [i, -i / 2, i % 7] }))
+    const file = splatPLY(many)
+    // the same file from each byte of a buffer: its floats on a 4-byte boundary in one, off it in three
+    const shifted = [1, 2, 3].map((k) => {
+      const b = new Uint8Array(file.length + k)
+      b.set(file, k)
+      return b.subarray(k)
+    })
+    // and the other byte order, which is read a value at a time
+    const [first, ...rest] = await Promise.all([file, ...shifted, splatPLY(many, { little: false })].map((b) => read(b, 'ply', { up: 'y' })))
+    expect(first.count).toBe(20000)
+    expect(Array.from(first.positions.subarray(19999 * 3))).toEqual([19999, -9999.5, 0])
+    for (const d of rest) {
+      for (const key of ['positions', 'scales', 'rotations', 'opacities', 'colors', 'sh']) expect(d[key]).toEqual(first[key])
+    }
+  })
+
   it('reads SPZ - v2 and v3 gzipped, v4 in zstd streams - with its antialiasing flag', async () => {
     for (const version of [2, 3]) expectSplats(await read(await spzLegacy(SPLATS, { version }), 'spz', { shDegree: 1 }), { sh: 1 })
     expectSplats(await read(spzV4(), 'spz', { shDegree: 1 }), { sh: 1 })

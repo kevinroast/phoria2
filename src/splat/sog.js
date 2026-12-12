@@ -71,6 +71,18 @@ export async function read(bytes, owner, maxDegree, beside) {
     wantSH ? file(meta.shN.files[0]).then((b) => decodeWebP(b, owner)) : null,
     wantSH ? image(meta.shN, 1) : null,
   ])
+  return unpack(meta, { low, high, scales, quats, sh0, palette, labels }, maxDegree, owner)
+}
+
+/**
+ * A capture from its images' pixels, a pixel a splat.
+ * @param {any} meta its meta.json
+ * @param {{ low: Uint8Array, high: Uint8Array, scales: Uint8Array, quats: Uint8Array, sh0: Uint8Array, palette: { width: number, data: Uint8Array } | null, labels: Uint8Array | null }} images
+ * @param {number} maxDegree @param {string} owner
+ * @returns {SplatData}
+ */
+export function unpack(meta, { low, high, scales, quats, sh0, palette, labels }, maxDegree, owner) {
+  const count = meta.count, v3 = meta.version === 3
   // the bands it has, from the palette's width: 64 entries a row, each its coefficients side by side
   const bands = palette ? COEFFICIENTS.indexOf(palette.width / 64) : 0
   if (bands < 1 && palette) fail(owner, `its harmonics palette is ${palette.width} wide - not 64 entries of 3, 8, 15 or 24 coefficients`)
@@ -78,22 +90,37 @@ export async function read(bytes, owner, maxDegree, beside) {
 
   const d = splatData(count, degree)
   d.antialiased = meta.model === 'antialiased'
-  const { mins, maxs } = meta.means, scaleBook = meta.scales.codebook, colourBook = meta.sh0.codebook
-  for (let i = 0, o = 0; i < count; i++, o += 4) {
-    for (let a = 0; a < 3; a++) {
-      // 16 bits across the two images, along the range, then out of its log
-      const n = mins[a] + ((maxs[a] - mins[a]) * ((high[o + a] << 8) | low[o + a])) / 65535
-      d.positions[i * 3 + a] = Math.sign(n) * (Math.exp(Math.abs(n)) - 1)
-      d.scales[i * 3 + a] = Math.exp(scaleBook[scales[o + a]])
-      d.colors[i * 3 + a] = 0.5 + colourBook[sh0[o + a]] * SH_C0
+  const { mins, maxs } = meta.means
+  // every value is one of a few: worked out once each, then looked up - a centre's 16 bits along its
+  // axis's range and out of its log (65,536 an axis), and a byte's radius, colour and opacity
+  const place = new Float32Array(3 * 65536)
+  for (let a = 0, t = 0; a < 3; a++) {
+    for (let v = 0; v < 65536; v++, t++) {
+      const n = mins[a] + ((maxs[a] - mins[a]) * v) / 65535
+      place[t] = Math.sign(n) * (Math.exp(Math.abs(n)) - 1)
     }
-    const alpha = sh0[o + 3]
-    d.opacities[i] = v3 ? Math.min(1, (alpha / 204) ** 2) : alpha / 255
-    turn(d.rotations, i * 4, quats, o, v3, owner)
+  }
+  const radius = Float32Array.from({ length: 256 }, (_, b) => Math.exp(meta.scales.codebook[b]))
+  const colour = Float32Array.from({ length: 256 }, (_, b) => 0.5 + meta.sh0.codebook[b] * SH_C0)
+  const opacity = Float32Array.from({ length: 256 }, (_, b) => (v3 ? Math.min(1, (b / 204) ** 2) : b / 255))
+  const { positions, colors, opacities, rotations } = d, radii = d.scales
+  for (let i = 0, o = 0, i3 = 0; i < count; i++, o += 4, i3 += 3) {
+    positions[i3] = place[(high[o] << 8) | low[o]]
+    positions[i3 + 1] = place[65536 + ((high[o + 1] << 8) | low[o + 1])]
+    positions[i3 + 2] = place[131072 + ((high[o + 2] << 8) | low[o + 2])]
+    radii[i3] = radius[scales[o]]
+    radii[i3 + 1] = radius[scales[o + 1]]
+    radii[i3 + 2] = radius[scales[o + 2]]
+    colors[i3] = colour[sh0[o]]
+    colors[i3 + 1] = colour[sh0[o + 1]]
+    colors[i3 + 2] = colour[sh0[o + 2]]
+    opacities[i] = opacity[sh0[o + 3]]
+    turn(rotations, o, quats, o, v3, owner)
   }
   if (degree) harmonics(d, meta.shN.codebook, /** @type {{ width: number, data: Uint8Array }} */ (palette), /** @type {Uint8Array} */ (labels), bands, v3, owner)
   return d
 }
+
 
 /** @param {Uint8Array} bytes @param {string} owner */
 function json(bytes, owner) {
@@ -113,15 +140,19 @@ function turn(out, at, q, o, v3, owner) {
   let w, x, y, z
   if (v3) {
     const px = (q[o] - 128) / 127, py = (q[o + 1] - 128) / 127, pz = (q[o + 2] - 128) / 127
-    const r = Math.hypot(px, py, pz), half = (Math.PI / 2) * r, k = r > 0 ? Math.sin(half) / r : 0
-    ;[w, x, y, z] = [Math.cos(half), px * k, py * k, pz * k]
+    const r = Math.sqrt(px * px + py * py + pz * pz), half = (Math.PI / 2) * r, k = r > 0 ? Math.sin(half) / r : 0
+    w = Math.cos(half)
+    x = px * k
+    y = py * k
+    z = pz * k
   } else {
     const a = (q[o] / 255 - 0.5) * Math.SQRT2, b = (q[o + 1] / 255 - 0.5) * Math.SQRT2, c = (q[o + 2] / 255 - 0.5) * Math.SQRT2
     const left = Math.sqrt(Math.max(0, 1 - a * a - b * b - c * c)), mode = q[o + 3] - 252
-    if (mode === 0) [w, x, y, z] = [left, a, b, c]
-    else if (mode === 1) [w, x, y, z] = [a, left, b, c]
-    else if (mode === 2) [w, x, y, z] = [a, b, left, c]
-    else if (mode === 3) [w, x, y, z] = [a, b, c, left]
+    // w, x, y, z in turn, the one left out put back where the mode says
+    if (mode === 0) { w = left; x = a; y = b; z = c }
+    else if (mode === 1) { w = a; x = left; y = b; z = c }
+    else if (mode === 2) { w = a; x = b; y = left; z = c }
+    else if (mode === 3) { w = a; x = b; y = c; z = left }
     else return fail(owner, `a splat's turn is marked ${q[o + 3]} - the SOG is damaged`)
   }
   out[at] = x
@@ -141,15 +172,23 @@ function harmonics(d, codebook, palette, labels, bands, v3, owner) {
   const own = COEFFICIENTS[bands], keep = shCoefficients(d.shDegree), sh = /** @type {Uint8Array} */ (d.sh)
   const asByte = Uint8Array.from(codebook, shByte)
   const entries = (64 * palette.data.length) / 4 / palette.width
-  for (let i = 0, o = 0; i < d.count; i++, o += 4) {
-    const n = labels[o] | (labels[o + 1] << 8) | (v3 ? labels[o + 2] << 16 : 0)
-    if (n >= entries) fail(owner, `a splat's harmonics are palette entry ${n}, past the palette's end - the SOG is damaged`)
+  // each palette entry's kept coefficients as the bytes a splat holds, made once: then a splat's are a run copied
+  const run = keep * 3, data = palette.data, table = new Uint8Array(entries * run)
+  for (let n = 0, t = 0; n < entries; n++) {
     const row = (Math.floor(n / 64) * palette.width + (n % 64) * own) * 4
     for (let c = 0; c < keep; c++) {
-      const p = row + c * 4, s = (i * keep + c) * 3
-      sh[s] = asByte[palette.data[p]]
-      sh[s + 1] = asByte[palette.data[p + 1]]
-      sh[s + 2] = asByte[palette.data[p + 2]]
+      const p = row + c * 4
+      table[t++] = asByte[data[p]]
+      table[t++] = asByte[data[p + 1]]
+      table[t++] = asByte[data[p + 2]]
     }
+  }
+  for (let i = 0, o = 0, s = 0; i < d.count; i++, o += 4, s += run) {
+    const n = labels[o] | (labels[o + 1] << 8) | (v3 ? labels[o + 2] << 16 : 0)
+    if (n >= entries) fail(owner, `a splat's harmonics are palette entry ${n}, past the palette's end - the SOG is damaged`)
+    const from = n * run
+    // a short run a byte at a time; a long one is quicker through a view
+    if (run < 24) for (let k = 0; k < run; k++) sh[s + k] = table[from + k]
+    else sh.set(table.subarray(from, from + run), s)
   }
 }

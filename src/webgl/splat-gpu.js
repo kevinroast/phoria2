@@ -260,25 +260,28 @@ const PICK_ALPHA = 0.3
 /** A capture this big is sorted in a worker - below it, sorting is quicker than asking. */
 const WORKER_FROM = 50000
 
-// a float's 16-bit half, rounded to nearest
-const F32 = new Float32Array(1), U32 = new Uint32Array(F32.buffer)
-/** @param {number} v */
-function half(v) {
-  F32[0] = v
-  const x = U32[0], sign = (x >>> 16) & 0x8000
-  let exp = ((x >>> 23) & 0xff) - 127 + 15
-  let mant = x & 0x7fffff
+/**
+ * A float's 16-bit half, rounded to nearest, from the float's own bits - so nothing goes by way of
+ * memory to get at them.
+ * @param {number} x a float32's bits
+ */
+function half(x) {
+  const sign = (x >>> 16) & 0x8000, exp = ((x >>> 23) & 0xff) - 112, mant = x & 0x7fffff
   if (exp >= 31) return sign | 0x7c00
   if (exp <= 0) {
     if (exp < -10) return sign
-    mant |= 0x800000
     const shift = 14 - exp
-    return sign | ((mant + (1 << (shift - 1))) >>> shift)
+    return sign | (((mant | 0x800000) + (1 << (shift - 1))) >>> shift)
   }
-  const h = sign | (exp << 10) | (mant >>> 13)
   // round: a carry into the exponent is right
-  return mant & 0x1000 ? h + 1 : h
+  return (sign | (exp << 10) | (mant >>> 13)) + ((mant >>> 12) & 1)
 }
+/** 0-1 as a byte. @param {number} v */
+const byte = (v) => (v >= 1 ? 255 : v > 0 ? (v * 255 + 0.5) | 0 : 0)
+/** A colour as ten bits: 255 steps to 1, from -1 up to 3. @param {number} v */
+const ten = (v) => (v >= 3 ? 1023 : v > -1 ? ((v + 1) * 255 + 0.5) | 0 : 0)
+/** A float array's bits. @param {Float32Array} a */
+const bitsOf = (a) => (a instanceof Float32Array ? new Uint32Array(a.buffer, a.byteOffset, a.length) : new Uint32Array(Float32Array.from(a).buffer))
 
 /**
  * The splats packed, two texels a splat: x, y, z as float bits and r, g, b in ten bits each - 255 steps
@@ -288,22 +291,18 @@ function half(v) {
  * @param {SplatData} d @returns {Uint32Array}
  */
 export function pack(d) {
-  const rows = Math.ceil(d.count / ROW)
-  const out = new Uint32Array(rows * ROW * 8)
-  const f = new Float32Array(out.buffer)
-  const byte = (/** @type {number} */ v) => Math.max(0, Math.min(255, Math.round(v * 255)))
-  const ten = (/** @type {number} */ v) => Math.max(0, Math.min(1023, Math.round((v + 1) * 255)))
-  for (let i = 0; i < d.count; i++) {
-    const o = i * 8
-    f[o] = d.positions[i * 3]
-    f[o + 1] = d.positions[i * 3 + 1]
-    f[o + 2] = d.positions[i * 3 + 2]
-    out[o + 3] = (ten(d.colors[i * 3]) | (ten(d.colors[i * 3 + 1]) << 10) | (ten(d.colors[i * 3 + 2]) << 20)) >>> 0
-    const q = d.rotations, s = d.scales
-    out[o + 4] = (half(q[i * 4]) | (half(q[i * 4 + 1]) << 16)) >>> 0
-    out[o + 5] = (half(q[i * 4 + 2]) | (half(q[i * 4 + 3]) << 16)) >>> 0
-    out[o + 6] = (half(s[i * 3]) | (half(s[i * 3 + 1]) << 16)) >>> 0
-    out[o + 7] = (half(s[i * 3 + 2]) | (byte(d.opacities[i]) << 16)) >>> 0
+  const count = d.count
+  const out = new Uint32Array(Math.ceil(count / ROW) * ROW * 8)
+  const p = bitsOf(d.positions), q = bitsOf(d.rotations), s = bitsOf(d.scales), c = d.colors, opacities = d.opacities
+  for (let i = 0, o = 0, i3 = 0, i4 = 0; i < count; i++, o += 8, i3 += 3, i4 += 4) {
+    out[o] = p[i3]
+    out[o + 1] = p[i3 + 1]
+    out[o + 2] = p[i3 + 2]
+    out[o + 3] = ten(c[i3]) | (ten(c[i3 + 1]) << 10) | (ten(c[i3 + 2]) << 20)
+    out[o + 4] = half(q[i4]) | (half(q[i4 + 1]) << 16)
+    out[o + 5] = half(q[i4 + 2]) | (half(q[i4 + 3]) << 16)
+    out[o + 6] = half(s[i3]) | (half(s[i3 + 1]) << 16)
+    out[o + 7] = half(s[i3 + 2]) | (byte(opacities[i]) << 16)
   }
   return out
 }
@@ -315,11 +314,17 @@ export function pack(d) {
  */
 export function packSH(d) {
   if (!d.sh || !d.shDegree) return null
-  const texels = SH_TEXELS[d.shDegree], bytes = d.sh.length / d.count
-  const out = new Uint32Array(Math.ceil(d.count / ROW) * ROW * texels * 4)
+  const sh = d.sh, count = d.count, texels = SH_TEXELS[d.shDegree], bytes = sh.length / count, wide = texels * 16
+  const out = new Uint32Array(Math.ceil(count / ROW) * ROW * texels * 4)
   const u8 = new Uint8Array(out.buffer)
-  if (bytes === texels * 16) u8.set(d.sh)
-  else for (let i = 0; i < d.count; i++) u8.set(d.sh.subarray(i * bytes, (i + 1) * bytes), i * texels * 16)
+  if (bytes < 24) {
+    // a few bytes each (degree 1's nine): quicker a byte at a time than through a view of each splat's
+    for (let i = 0, from = 0, to = 0; i < count; i++, to += wide) {
+      for (let k = 0; k < bytes; k++) u8[to + k] = sh[from++]
+    }
+  } else {
+    for (let i = 0; i < count; i++) u8.set(sh.subarray(i * bytes, (i + 1) * bytes), i * wide)
+  }
   return out
 }
 

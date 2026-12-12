@@ -20,8 +20,11 @@ const DISTANCE_MAP = [
   -6, 7, 7, 6, -7, 6, 8, 5, 7, 7, -7, 7, 8, 6, 8, 7,
 ]
 const CODE_LENGTH_ORDER = [17, 18, 0, 1, 2, 3, 4, 5, 16, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
-const ROOT = 8 // bits looked up at once; longer codes go on to a second table
+const ROOT = 9 // bits looked up at once; longer codes go on to a second table
+const ROOT_MASK = (1 << ROOT) - 1
 const DAMAGED = 'the WebP image is damaged'
+/** Does this machine keep a number's low byte first? (Every browser's does.) */
+const LITTLE_ENDIAN = new Uint8Array(new Uint32Array([1]).buffer)[0] === 1
 
 /**
  * A lossless WebP file's pixels.
@@ -44,6 +47,14 @@ export function decodeWebP(bytes, owner) {
   const br = new Bits(bytes, at + 13, Math.min(bytes.length, at + 8 + view.getUint32(at + 4, true)), owner)
   const argb = image(br, width, height, true)
   if (br.overrun()) fail(owner, `${DAMAGED} - it is cut short`)
+  if (LITTLE_ENDIAN) {
+    // red and blue change places, in place: each pixel's own four bytes are then r, g, b, a
+    for (let i = 0; i < argb.length; i++) {
+      const p = argb[i]
+      argb[i] = (p & 0xff00ff00) | ((p & 255) << 16) | ((p >>> 16) & 255)
+    }
+    return { width, height, data: new Uint8Array(argb.buffer, argb.byteOffset, width * height * 4) }
+  }
   const data = new Uint8Array(width * height * 4)
   for (let i = 0, o = 0; i < argb.length; i++, o += 4) {
     const p = argb[i]
@@ -291,36 +302,102 @@ function pixelsOf(br, w, h, groups, groupOf, groupBits, groupWidth, cacheBits) {
   const total = w * h, out = new Uint32Array(total)
   const cache = cacheBits ? new Uint32Array(1 << cacheBits) : null, shift = 32 - cacheBits
   const mask = groupOf ? (1 << groupBits) - 1 : -1
+  // The reader's window is kept in variables of this function while pixels are read - four symbols a
+  // pixel, each a table lookup - and handed back to the reader for the few things it reads itself (a
+  // copy's length and distance). `v` stays a 32-bit integer: bits are taken from it with >>>.
+  const bytes = br.bytes, end = br.end
+  let v = br.v | 0, n = br.n, at = br.at
   let group = groups[0]
+  let green = group[0].t, red = group[1].t, blue = group[2].t, alpha = group[3].t
+  // a block may have another group of codes: picked at each block's first pixel, and after a copy
+  let pick = groupOf !== null
   for (let pos = 0, x = 0, y = 0; pos < total; ) {
-    if (groupOf && (x & mask) === 0) group = groups[groupOf[(y >> groupBits) * groupWidth + (x >> groupBits)]]
-    const g = symbol(br, group[0])
+    if (groupOf !== null && (pick || (x & mask) === 0)) {
+      pick = false
+      const next = groups[groupOf[(y >> groupBits) * groupWidth + (x >> groupBits)]]
+      if (next !== group) {
+        group = next
+        green = group[0].t
+        red = group[1].t
+        blue = group[2].t
+        alpha = group[3].t
+      }
+    }
+    // each symbol as symbol() reads it: at least 15 bits in the window, the table's first ROOT bits
+    // looked up, a longer code's the rest in its second table
+    let g = group[0].s
+    if (green !== null) {
+      if (n < 15) do { v |= (at < end ? bytes[at] : 0) << n; at++; n += 8 } while (n <= 24)
+      let e = green[v & ROOT_MASK]
+      if (e < 0) e = green[(e & 0xffffff) + ((v >>> ROOT) & ((1 << ((e >>> 24) & 0x7f)) - 1))]
+      v >>>= e >>> 16
+      n -= e >>> 16
+      g = e & 0xffff
+    }
     if (g < 256) {
-      const r = symbol(br, group[1]), b = symbol(br, group[2]), a = symbol(br, group[3])
-      out[pos] = ((a << 24) | (r << 16) | (g << 8) | b) >>> 0
-      if (cache) cache[Math.imul(0x1e35a7bd, out[pos]) >>> shift] = out[pos]
-      pos++
+      let r = group[1].s, b = group[2].s, a = group[3].s
+      if (red !== null) {
+        if (n < 15) do { v |= (at < end ? bytes[at] : 0) << n; at++; n += 8 } while (n <= 24)
+        let e = red[v & ROOT_MASK]
+        if (e < 0) e = red[(e & 0xffffff) + ((v >>> ROOT) & ((1 << ((e >>> 24) & 0x7f)) - 1))]
+        v >>>= e >>> 16
+        n -= e >>> 16
+        r = e & 0xffff
+      }
+      if (blue !== null) {
+        if (n < 15) do { v |= (at < end ? bytes[at] : 0) << n; at++; n += 8 } while (n <= 24)
+        let e = blue[v & ROOT_MASK]
+        if (e < 0) e = blue[(e & 0xffffff) + ((v >>> ROOT) & ((1 << ((e >>> 24) & 0x7f)) - 1))]
+        v >>>= e >>> 16
+        n -= e >>> 16
+        b = e & 0xffff
+      }
+      if (alpha !== null) {
+        if (n < 15) do { v |= (at < end ? bytes[at] : 0) << n; at++; n += 8 } while (n <= 24)
+        let e = alpha[v & ROOT_MASK]
+        if (e < 0) e = alpha[(e & 0xffffff) + ((v >>> ROOT) & ((1 << ((e >>> 24) & 0x7f)) - 1))]
+        v >>>= e >>> 16
+        n -= e >>> 16
+        a = e & 0xffff
+      }
+      const pixel = (a << 24) | (r << 16) | (g << 8) | b
+      out[pos++] = pixel
+      if (cache !== null) cache[Math.imul(0x1e35a7bd, pixel) >>> shift] = pixel
       if (++x === w) (x = 0), y++
     } else if (g < 280) {
+      // a run copied from earlier pixels: its length and distance are the reader's to read
+      br.v = v >>> 0
+      br.n = n
+      br.at = at
       const length = lz77(br, g - 256)
       const code = lz77(br, symbol(br, group[4]))
+      v = br.v | 0
+      n = br.n
+      at = br.at
       let distance = code - 120
       if (code <= 120) distance = Math.max(1, DISTANCE_MAP[code * 2 - 2] + DISTANCE_MAP[code * 2 - 1] * w)
       if (distance > pos || pos + length > total) fail(br.owner, `${DAMAGED} - a copy reaches outside the image`)
-      for (let i = 0; i < length; i++, pos++) {
-        out[pos] = out[pos - distance]
-        if (cache) cache[Math.imul(0x1e35a7bd, out[pos]) >>> shift] = out[pos]
+      if (cache !== null) {
+        for (let i = 0; i < length; i++, pos++) {
+          const pixel = out[pos - distance]
+          out[pos] = pixel
+          cache[Math.imul(0x1e35a7bd, pixel) >>> shift] = pixel
+        }
+      } else {
+        for (let i = 0; i < length; i++, pos++) out[pos] = out[pos - distance]
       }
       x += length
       while (x >= w) (x -= w), y++
-      if (groupOf && pos < total) group = groups[groupOf[(y >> groupBits) * groupWidth + (x >> groupBits)]]
+      pick = groupOf !== null && pos < total
     } else {
-      if (!cache) fail(br.owner, `${DAMAGED} - it uses a colour cache it doesn't have`)
-      out[pos] = /** @type {Uint32Array} */ (cache)[g - 280]
-      pos++
+      if (cache === null) return fail(br.owner, `${DAMAGED} - it uses a colour cache it doesn't have`)
+      out[pos++] = cache[g - 280]
       if (++x === w) (x = 0), y++
     }
   }
+  br.v = v >>> 0
+  br.n = n
+  br.at = at
   return out
 }
 

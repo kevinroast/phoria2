@@ -336,6 +336,10 @@ describe('PLY', () => {
     faces[faces.length - 17] = 200
     await expect(parsePLY(faces)).rejects.toThrow(/ends part way through its 'face' elements \(0 of 1\)/)
     await expect(parsePLY('ply\nformat ascii 1.0\nelement vertex lots\nproperty float x\nend_header\n')).rejects.toThrow(/an element's count isn't a whole number: 'element vertex lots'/)
+    // a face naming a vertex that isn't there, and a text file whose list says it is longer than the file
+    const stray = [...elements, { name: 'face', properties: [{ name: 'vertex_indices', list: 'uchar', type: 'int' }], rows: [[[0, 1, 9]]] }]
+    for (const format of ['ascii', 'binary_little_endian']) await expect(parsePLY(ply(format, stray))).rejects.toThrow(/a face names vertex 9, but the file has 4 \(0 to 3\)/)
+    await expect(parsePLY('ply\nformat ascii 1.0\nelement vertex 1\nproperty float x\nproperty float y\nproperty float z\nelement face 1\nproperty list uchar int vertex_indices\nend_header\n0 0 0\n900000000 0 0 0\n')).rejects.toThrow(/ends before its elements do/)
   })
 
   it('turns a scan with y down - COLMAP\'s axes - the scene\'s way up', async () => {

@@ -32,13 +32,19 @@ export function creaseGeometry(positions, angle, data = {}) {
     const ax = positions[o + 3] - positions[o], ay = positions[o + 4] - positions[o + 1], az = positions[o + 5] - positions[o + 2]
     const bx = positions[o + 6] - positions[o], by = positions[o + 7] - positions[o + 1], bz = positions[o + 8] - positions[o + 2]
     const nx = ay * bz - az * by, ny = az * bx - ax * bz, nz = ax * by - ay * bx
-    const len = Math.hypot(nx, ny, nz)
+    const len = Math.sqrt(nx * nx + ny * ny + nz * nz)
     if (!(len > 0)) continue
     unit[t * 3] = nx / len
     unit[t * 3 + 1] = ny / len
     unit[t * 3 + 2] = nz / len
     area[t] = len
-    for (let k = 0; k < 3; k++) angles[t * 3 + k] = cornerAngle(positions, t * 9, k)
+    // the angle at each corner: its two edges' cross product is this same length at all three (twice
+    // the triangle's area), so each angle is atan2 of it and those edges' dot - and the dots at the
+    // second and third corners come from the first's edges, a and b: (b - a).(-a) and (-b).(a - b)
+    const ab = ax * bx + ay * by + az * bz
+    angles[t * 3] = Math.atan2(len, ab)
+    angles[t * 3 + 1] = Math.atan2(len, ax * ax + ay * ay + az * az - ab)
+    angles[t * 3 + 2] = Math.atan2(len, bx * bx + by * by + bz * bz - ab)
     kept++
   }
 
@@ -68,7 +74,7 @@ export function creaseGeometry(positions, angle, data = {}) {
         y += unit[f * 3 + 1] * w
         z += unit[f * 3 + 2] * w
       }
-      const len = Math.hypot(x, y, z)
+      const len = Math.sqrt(x * x + y * y + z * z)
       if (!(len > 0)) continue
       x /= len
       y /= len
@@ -115,7 +121,7 @@ export function creaseGeometry(positions, angle, data = {}) {
           n[1] += unit[f * 3 + 1] * w
           n[2] += unit[f * 3 + 2] * w
         }
-        const len = Math.hypot(n[0], n[1], n[2]) || 1
+        const len = Math.sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]) || 1
         n[0] /= len
         n[1] /= len
         n[2] /= len
@@ -155,18 +161,6 @@ export function creaseGeometry(positions, angle, data = {}) {
 }
 
 /**
- * A triangle's angle at one of its corners, in radians.
- * @param {Float32Array} p @param {number} o the triangle's first number @param {number} k which corner
- */
-function cornerAngle(p, o, k) {
-  const a = o + k * 3, b = o + ((k + 1) % 3) * 3, c = o + ((k + 2) % 3) * 3
-  const ux = p[b] - p[a], uy = p[b + 1] - p[a + 1], uz = p[b + 2] - p[a + 2]
-  const vx = p[c] - p[a], vy = p[c + 1] - p[a + 1], vz = p[c + 2] - p[a + 2]
-  const cross = Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx)
-  return Math.atan2(cross, ux * vx + uy * vy + uz * vz)
-}
-
-/**
  * Corners at the same place as one vertex: each corner's vertex id. "The same place" is within a
  * millionth of the model's size, so the rounding in a file's decimals doesn't split an edge.
  * @param {Float32Array} positions @returns {{ ids: Uint32Array, count: number }}
@@ -193,7 +187,9 @@ export function weld(positions) {
   const ids = new Uint32Array(corners)
   let count = 0
   for (let c = 0; c < corners; c++) {
-    const x = Math.round((positions[c * 3] - minX) / step), y = Math.round((positions[c * 3 + 1] - minY) / step), z = Math.round((positions[c * 3 + 2] - minZ) / step)
+    // rounded to the nearest step: none is negative or past a million, so adding a half and
+    // dropping the fraction rounds it
+    const x = ((positions[c * 3] - minX) / step + 0.5) | 0, y = ((positions[c * 3 + 1] - minY) / step + 0.5) | 0, z = ((positions[c * 3 + 2] - minZ) / step + 0.5) | 0
     let h = (Math.imul(x, 73856093) ^ Math.imul(y, 19349663) ^ Math.imul(z, 83492791)) & mask
     for (;;) {
       const id = slots[h]

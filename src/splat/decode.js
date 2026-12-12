@@ -110,7 +110,7 @@ export function keepMost(d, n) {
     score[i] = d.opacities[i] * (least > 0 ? (a * b * c) / least : Math.max(a * b, b * c, a * c))
   }
   // the nth best: those above it all kept, then as many level with it as still fit
-  const cut = Float32Array.from(score).sort()[count - n]
+  const cut = nth(score.slice(), count - n)
   let level = n
   for (let i = 0; i < count; i++) if (score[i] > cut) level--
   const kept = new Uint32Array(n)
@@ -119,6 +119,34 @@ export function keepMost(d, n) {
     kept[j++] = i
   }
   return subset(d, kept)
+}
+
+/**
+ * The value that would be at place k were the numbers sorted - found by partitioning round a pivot
+ * until k is settled, which leaves the rest unsorted and is several times quicker than sorting them.
+ * @param {Float32Array} a reordered @param {number} k
+ */
+function nth(a, k) {
+  let lo = 0, hi = a.length - 1
+  while (lo < hi) {
+    // the middle of the first, middle and last as the pivot
+    const x = a[lo], y = a[hi], m = a[(lo + hi) >>> 1]
+    const p = x < y ? (m < x ? x : m > y ? y : m) : (m < y ? y : m > x ? x : m)
+    let i = lo, j = hi
+    while (i <= j) {
+      while (a[i] < p) i++
+      while (a[j] > p) j--
+      if (i <= j) {
+        const t = a[i]
+        a[i++] = a[j]
+        a[j--] = t
+      }
+    }
+    if (k <= j) hi = j
+    else if (k >= i) lo = i
+    else break
+  }
+  return a[k]
 }
 
 /**
@@ -146,15 +174,30 @@ function finite(d, owner, warnAbout) {
 function subset(d, which) {
   const out = splatData(which.length, d.sh ? d.shDegree : 0)
   out.antialiased = d.antialiased
-  const k = d.sh ? d.sh.length / d.count : 0
-  for (let j = 0; j < which.length; j++) {
-    const i = which[j]
-    out.positions.set(d.positions.subarray(i * 3, i * 3 + 3), j * 3)
-    out.scales.set(d.scales.subarray(i * 3, i * 3 + 3), j * 3)
-    out.rotations.set(d.rotations.subarray(i * 4, i * 4 + 4), j * 4)
-    out.opacities[j] = d.opacities[i]
-    out.colors.set(d.colors.subarray(i * 3, i * 3 + 3), j * 3)
-    if (k) /** @type {Uint8Array} */ (out.sh).set(/** @type {Uint8Array} */ (d.sh).subarray(i * k, (i + 1) * k), j * k)
+  const { positions: p, scales: s, rotations: q, opacities: o, colors: c, sh } = d
+  const { positions: P, scales: S, rotations: Q, opacities: O, colors: C, sh: SH } = out
+  const k = sh ? sh.length / d.count : 0
+  for (let j = 0, j3 = 0, j4 = 0; j < which.length; j++, j3 += 3, j4 += 4) {
+    const i = which[j], i3 = i * 3, i4 = i * 4
+    P[j3] = p[i3]
+    P[j3 + 1] = p[i3 + 1]
+    P[j3 + 2] = p[i3 + 2]
+    S[j3] = s[i3]
+    S[j3 + 1] = s[i3 + 1]
+    S[j3 + 2] = s[i3 + 2]
+    Q[j4] = q[i4]
+    Q[j4 + 1] = q[i4 + 1]
+    Q[j4 + 2] = q[i4 + 2]
+    Q[j4 + 3] = q[i4 + 3]
+    O[j] = o[i]
+    C[j3] = c[i3]
+    C[j3 + 1] = c[i3 + 1]
+    C[j3 + 2] = c[i3 + 2]
+    if (sh && SH) {
+      // a short run a byte at a time; a long one is quicker through a view
+      if (k < 24) for (let b = 0, from = i * k, to = j * k; b < k; b++) SH[to + b] = sh[from + b]
+      else SH.set(sh.subarray(i * k, (i + 1) * k), j * k)
+    }
   }
   return out
 }
