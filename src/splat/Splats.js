@@ -91,7 +91,7 @@ export class Splats extends Points {
       if (typeof src !== 'string' || !src) fail('Splats', `'src' is a splat file's url, got ${describe(src)}`)
       s = splatSettings('Splats', Object.fromEntries(Object.entries(load).filter(([, v]) => v !== undefined)))
     } else {
-      fail('Splats', "needs 'splats' (a capture's data) or 'src' (a .ply, .splat or .spz file's url) - or use await loadSplats(url) from phoria2/splat")
+      fail('Splats', "needs 'splats' (a capture's data) or 'src' (a .ply, .splat, .spz or .sog file's url) - or use await loadSplats(url) from phoria2/splat")
     }
     const data = d ?? splatData(0)
     // see-through, its order its own: in the blended pass, not writing depth

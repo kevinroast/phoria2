@@ -5,7 +5,7 @@
 //     <phoria-view src="chair.glb" environment="studio" orbit auto-rotate ground-shadow></phoria-view>
 //
 // src is any model phoria2/models reads - glTF, STL, 3MF, OBJ, PLY, or a Gaussian splat capture (.splat,
-// .spz, a splat .ply) - and format says which, for a url without its extension.
+// .spz, .sog, a splat .ply) - and format says which, for a url without its extension.
 //
 // Attributes are View options, kebab-cased; the content is a glTF model (src), a scene description
 // (scene, a URL - or a <script type="application/json"> inside the tag), or both. el.view is the

@@ -1,6 +1,7 @@
-// Reading a ZIP archive - a 3MF package is one. The central directory at its end lists each
-// entry; an entry is stored or deflated, and deflated ones are inflated by the browser's own
-// DecompressionStream (Node 18+ has it too). ZIP64 archives - over 4 GB, or 65,535 entries - aren't read.
+// Reading a ZIP archive - a 3MF package is one, and so is a bundled SOG splat capture. The central
+// directory at its end lists each entry; an entry is stored or deflated, and deflated ones are inflated
+// by the browser's own DecompressionStream (Node 18+ has it too). ZIP64 archives - over 4 GB, or 65,535
+// entries - aren't read.
 import { fail } from '../validate.js'
 
 /**
@@ -13,10 +14,10 @@ import { fail } from '../validate.js'
 
 /**
  * An archive's entries, by name - lower case, without a leading '/', as OPC part names compare.
- * @param {Uint8Array} bytes @param {string} owner
+ * @param {Uint8Array} bytes @param {string} owner @param {string} [what] the kind of file it should be
  * @returns {Map<string, Entry>}
  */
-export function entries(bytes, owner) {
+export function entries(bytes, owner, what = 'a 3MF file') {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
   // the end of central directory record: within the last 64 KB (its comment can be that long)
   let end = -1
@@ -26,7 +27,7 @@ export function entries(bytes, owner) {
       break
     }
   }
-  if (end < 0) fail(owner, "this isn't a 3MF file - it isn't a ZIP archive")
+  if (end < 0) fail(owner, `this isn't ${what} - it isn't a ZIP archive`)
   const count = view.getUint16(end + 10, true), at = view.getUint32(end + 16, true)
   if (count === 0xffff || at === 0xffffffff) fail(owner, "the file is a ZIP64 archive (over 4 GB or 65,535 parts), which isn't read")
   /** @type {Map<string, Entry>} */

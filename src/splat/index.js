@@ -1,4 +1,4 @@
-// phoria2/splat - Gaussian splat captures: .ply (as training writes it), .splat and .spz files,
+// phoria2/splat - Gaussian splat captures: .ply (as training writes it), .splat, .spz and .sog files,
 // loaded as a Splats node to add to a scene beside anything else. Each format's reader loads when a
 // file first needs it. Importing it lets create() and a scene's JSON build { type: 'splats', src }.
 import { fail } from '../validate.js'
@@ -11,8 +11,9 @@ import { decode, fetchSplats, nameOfUrl, sniff, splatSettings } from './decode.j
 export { Splats }
 
 /**
- * Load a splat capture - .ply, .splat or .spz, from the url's extension or `format` (or, failing
- * both, from the file's first bytes). Resolves to a Splats node.
+ * Load a splat capture - .ply, .splat, .spz or .sog, or an unbundled SOG's meta.json (its images
+ * fetched from beside it) - from the url's extension or `format` (or, failing both, from the file's
+ * first bytes). Resolves to a Splats node.
  *
  *     const shoe = await loadSplats('captures/shoe.spz')
  *     view.scene.add(shoe)
@@ -32,7 +33,7 @@ export async function loadSplats(url, options = {}) {
 
 /**
  * A splat capture from bytes in hand - a dropped file. Its format from `format`, or from its first
- * bytes (a .ply and an .spz say what they are; anything else is taken as .splat).
+ * bytes (a .ply, an .spz and a .sog say what they are; anything else is taken as .splat).
  * @param {ArrayBuffer | ArrayBufferView} data
  * @param {SplatOptions} [options]
  * @returns {Promise<Splats>}

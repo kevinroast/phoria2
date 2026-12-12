@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Group, Lines, Mesh, Points } from '../src/index.js'
 import { loadModel, parse3MF, parseModel, parseOBJ, parsePLY, parseSTL } from '../src/models/index.js'
 import { creaseGeometry, weld } from '../src/models/crease.js'
+import { zip } from './files.js'
 
 afterEach(() => vi.restoreAllMocks())
 
@@ -404,51 +405,6 @@ describe('OBJ', () => {
     expect(cloud.geometry.vertexCount).toBe(3)
   })
 })
-
-/**
- * A ZIP archive of these files: { name: text or bytes }, each stored - or deflated, for names in
- * `deflate` (by CompressionStream, as a real archiver would). CRCs left 0: the reader doesn't check them.
- */
-async function zip(files, deflate = []) {
-  const enc = new TextEncoder()
-  const local = [], central = []
-  let offset = 0
-  for (const [name, content] of Object.entries(files)) {
-    const raw = typeof content === 'string' ? enc.encode(content) : content
-    const data = deflate.includes(name)
-      ? new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer())
-      : raw
-    const n = enc.encode(name)
-    const head = new DataView(new ArrayBuffer(30))
-    head.setUint32(0, 0x04034b50, true)
-    head.setUint16(8, deflate.includes(name) ? 8 : 0, true)
-    head.setUint32(18, data.length, true)
-    head.setUint32(22, raw.length, true)
-    head.setUint16(26, n.length, true)
-    const dir = new DataView(new ArrayBuffer(46))
-    dir.setUint32(0, 0x02014b50, true)
-    dir.setUint16(10, deflate.includes(name) ? 8 : 0, true)
-    dir.setUint32(20, data.length, true)
-    dir.setUint32(24, raw.length, true)
-    dir.setUint16(28, n.length, true)
-    dir.setUint32(42, offset, true)
-    local.push(new Uint8Array(head.buffer), n, data)
-    central.push(new Uint8Array(dir.buffer), n)
-    offset += 30 + n.length + data.length
-  }
-  const size = central.reduce((s, p) => s + p.length, 0)
-  const end = new DataView(new ArrayBuffer(22))
-  end.setUint32(0, 0x06054b50, true)
-  end.setUint16(8, Object.keys(files).length, true)
-  end.setUint16(10, Object.keys(files).length, true)
-  end.setUint32(12, size, true)
-  end.setUint32(16, offset, true)
-  const parts = [...local, ...central, new Uint8Array(end.buffer)]
-  const out = new Uint8Array(parts.reduce((s, p) => s + p.length, 0))
-  let o = 0
-  for (const p of parts) { out.set(p, o); o += p.length }
-  return out
-}
 
 const RELS = '<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
   '<Relationship Target="/3D/3dmodel.model" Id="rel0" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>'

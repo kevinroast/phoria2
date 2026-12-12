@@ -5,7 +5,7 @@ import { orient, splatData } from './data.js'
 
 /** @import { SplatData } from './data.js' */
 
-/** @typedef {'splat' | 'ply' | 'spz'} SplatFormat */
+/** @typedef {'splat' | 'ply' | 'spz' | 'sog'} SplatFormat */
 
 /**
  * @typedef {object} SplatOptions
@@ -15,7 +15,7 @@ import { orient, splatData } from './data.js'
  *   y down and z forward, as Gaussian splat training writes .ply and .splat files (their default); 'z' Z up
  * @property {number} [scale] multiplies every position and size (default 1)
  * @property {number} [shDegree] the most bands of view-dependent colour to keep, 0-3: the shine that
- *   moves over a surface as it is turned, where the file has it (.ply and .spz can; .splat can't). 0
+ *   moves over a surface as it is turned, where the file has it (.ply, .spz and .sog can; .splat can't). 0
  *   keeps only the colour seen straight on; 1 adds a soft change with direction, 2 and 3 sharper
  *   highlights - at 45 bytes a splat more for all 3, in memory and on the GPU (default 3: all a file has)
  * @property {number} [maxSplats] the most splats to keep: a capture with more loses those that show
@@ -32,18 +32,21 @@ const HINTS = {
   material: 'splats carry their own colours and opacities',
 }
 /** @type {Record<SplatFormat, 'y' | '-y' | 'z'>} */
-const UP = { splat: '-y', ply: '-y', spz: 'y' }
+const UP = { splat: '-y', ply: '-y', spz: 'y', sog: '-y' }
 
-/** The format, from a url's extension. @param {string} url @returns {SplatFormat | null} */
+/** The format, from a url's extension - or an unbundled SOG's meta.json. @param {string} url @returns {SplatFormat | null} */
 export function formatOfUrl(url) {
+  if (/(?:^|\/)meta\.json(?:[?#]|$)/i.test(url)) return 'sog'
   const ext = /\.([a-z0-9]+)(?:[?#]|$)/i.exec(url)?.[1]?.toLowerCase()
-  return ext === 'splat' || ext === 'ply' || ext === 'spz' ? ext : null
+  return ext === 'splat' || ext === 'ply' || ext === 'spz' || ext === 'sog' ? ext : null
 }
 
 /** The format, from the bytes. @param {Uint8Array} b @returns {SplatFormat} */
 export function sniff(b) {
   if (b[0] === 0x70 && b[1] === 0x6c && b[2] === 0x79) return 'ply'
   if ((b[0] === 0x1f && b[1] === 0x8b) || (b[0] === 0x4e && b[1] === 0x47 && b[2] === 0x53 && b[3] === 0x50)) return 'spz'
+  // a ZIP, or JSON: a SOG bundled, or its meta.json
+  if ((b[0] === 0x50 && b[1] === 0x4b) || b[0] === 0x7b) return 'sog'
   return 'splat'
 }
 
@@ -53,7 +56,7 @@ export function sniff(b) {
  */
 export function splatSettings(owner, options = {}) {
   checkOptions(owner, options, SPLAT_OPTIONS, HINTS)
-  if (options.format !== undefined) checkOneOf(owner, 'format', options.format, ['splat', 'ply', 'spz'])
+  if (options.format !== undefined) checkOneOf(owner, 'format', options.format, ['splat', 'ply', 'spz', 'sog'])
   if (options.up !== undefined) checkOneOf(owner, 'up', options.up, ['y', '-y', 'z'])
   const scale = options.scale === undefined ? 1 : checkRange(owner, 'scale', options.scale, 0, Infinity, { above: true })
   let shDegree = 3
@@ -73,13 +76,16 @@ export function splatSettings(owner, options = {}) {
  * A splat file's bytes as SplatData.
  * @param {Uint8Array} bytes @param {SplatFormat} format @param {ReturnType<typeof splatSettings>} s
  * @param {string} owner @param {object} [warnAbout] what warnings are said once for
+ * @param {((name: string) => Promise<Uint8Array>) | null} [beside] files beside it, by name - an
+ *   unbundled SOG's images
  * @returns {Promise<SplatData>}
  */
-export async function decode(bytes, format, s, owner, warnAbout = {}) {
+export async function decode(bytes, format, s, owner, warnAbout = {}, beside = null) {
   let d
   if (format === 'splat') d = (await import('./dotsplat.js')).read(bytes, owner)
   else if (format === 'ply') d = (await import('./plysplat.js')).read(bytes, owner, s.shDegree)
-  else d = await (await import('./spz.js')).read(bytes, owner, s.shDegree)
+  else if (format === 'spz') d = await (await import('./spz.js')).read(bytes, owner, s.shDegree)
+  else d = await (await import('./sog.js')).read(bytes, owner, s.shDegree, beside)
   if (d.count > s.maxSplats) d = keepMost(d, s.maxSplats)
   const up = s.up ?? UP[format]
   if (orient(d, up, s.scale)) warnOnce(warnAbout, `${owner}: its view-dependent colour isn't kept with up: 'z' yet - it shows the colour seen straight on (shDegree: 0 says that's wanted)`)
@@ -131,6 +137,13 @@ export function keepMost(d, n) {
  */
 export async function fetchSplats(url, s, owner, warnAbout = {}) {
   if (typeof url !== 'string' || !url) fail(owner, `needs the url of a splat file, got ${typeof url === 'string' ? 'an empty string' : describe(url)}`)
+  const bytes = await fetchBytes(url, owner)
+  const format = s.format ?? formatOfUrl(url) ?? sniff(bytes)
+  return decode(bytes, format, s, owner, warnAbout, (name) => fetchBytes(new URL(name, new URL(url, globalThis.location?.href)).href, owner))
+}
+
+/** A file's bytes. @param {string} url @param {string} owner */
+async function fetchBytes(url, owner) {
   let response
   try {
     response = await fetch(url)
@@ -138,14 +151,14 @@ export async function fetchSplats(url, s, owner, warnAbout = {}) {
     return fail(owner, `couldn't fetch '${url}' (${/** @type {Error} */ (e).message})`)
   }
   if (!response.ok) fail(owner, `couldn't fetch '${url}' - ${response.status} ${response.statusText}`)
-  const bytes = new Uint8Array(await response.arrayBuffer())
-  const format = s.format ?? formatOfUrl(url) ?? sniff(bytes)
-  return decode(bytes, format, s, owner, warnAbout)
+  return new Uint8Array(await response.arrayBuffer())
 }
 
-/** A node's name from its url: the file's name without its extension. @param {string} url */
+/** A node's name from its url: the file's name without its extension (an unbundled SOG's, its folder's). @param {string} url */
 export function nameOfUrl(url) {
-  const file = url.split(/[?#]/)[0].split('/').pop() ?? ''
+  const parts = url.split(/[?#]/)[0].split('/')
+  let file = parts.pop() ?? ''
+  if (/^meta\.json$/i.test(file) && parts.length) file = parts.pop() ?? file
   try {
     return decodeURIComponent(file.replace(/\.[^.]*$/, '')) || 'splats'
   } catch {

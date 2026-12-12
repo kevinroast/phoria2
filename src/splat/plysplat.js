@@ -50,7 +50,7 @@ export function read(bytes, owner, maxDegree) {
   }
   if (!vertex) return fail(owner, 'the file has no vertices')
   if (vertex.properties.some((p) => p.name === 'packed_position')) {
-    fail(owner, "this is a compressed splat .ply (SuperSplat's) - not read yet; export it as a plain .ply or as .spz")
+    fail(owner, "this is a compressed splat .ply (SuperSplat's) - not read yet; export it as a plain .ply, .spz or .sog")
   }
   // each property's offset in a vertex
   /** @type {Record<string, { offset: number, get: string }>} */
