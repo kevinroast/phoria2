@@ -1,6 +1,6 @@
 ---
 name: phoria2
-description: Build 3D for the web with phoria2, a small WebGL 2 library for business apps. Use when asked for a 3D chart or 3D data visualisation (bar, scatter, line, area, surface, network), a labelled 3D diagram, floor plan or topology, a cutaway explainer with callouts, an animated 3D infographic or guided tour, a dashboard of 3D tiles, a glTF product viewer, or an editor that drags, snaps and undoes - or whenever a project uses phoria2. Not for games or custom shader work, where three.js fits better.
+description: Build 3D for the web with phoria2, a small WebGL 2 library for business apps. Use when asked for a 3D chart or 3D data visualisation (bar, scatter, line, area, surface, network), a labelled 3D diagram, floor plan or topology, a cutaway explainer with callouts, an animated 3D infographic or guided tour, a dashboard of 3D tiles, a glTF product viewer, a viewer for STL, 3MF, OBJ or PLY files or Gaussian splat captures, or an editor that drags, snaps and undoes - or whenever a project uses phoria2. Not for games or custom shader work, where three.js fits better.
 license: MIT
 ---
 
@@ -53,8 +53,8 @@ A single HTML file with no build: map the imports to the CDN, pinning a version 
 inline like this: browsers won't load `<script type="module" src="./main.js">` from `file://`, and
 the page stays blank. A page that is served (a dev server, any static host) can use separate files.
 
-Entry points: `phoria2` (core), `phoria2/charts`, `phoria2/gltf`, `phoria2/models`, `phoria2/motion`,
-`phoria2/particles`, `phoria2/edit` - each `dist/<name>.js` on the CDN.
+Entry points: `phoria2` (core), `phoria2/charts`, `phoria2/gltf`, `phoria2/models`, `phoria2/splat`,
+`phoria2/motion`, `phoria2/particles`, `phoria2/edit` - each `dist/<name>.js` on the CDN.
 
 ## 3. Write it
 
@@ -86,6 +86,10 @@ Things that trip people up:
   any node; `view.on('click', (hit) => ...)` where `hit.datum` is the data row.
 - **Framing**: the default camera fits the scene on the first frame. To fit a part, `view.frame(node)`
   - `padding` is the margin as a fraction (0.2 leaves a fifth around it).
+- **Model files are one call**: `loadModel(url)` from `phoria2/models` reads glTF, STL, 3MF, OBJ and
+  PLY, turned the scene's way up. A Gaussian splat capture (.ply, .splat, .spz, .sog) is
+  `loadSplats(url)` from `phoria2/splat`: its light is baked in, so it needs no lights and casts no
+  shadow, and many captures need turning level (`rotation`) and a camera near where they were shot.
 - **Don't add a render loop.** The view redraws by itself when something changes; use
   `view.start(fn)` only for your own per-frame work.
 

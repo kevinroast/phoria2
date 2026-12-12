@@ -11,7 +11,7 @@ why a page might look wrong. Coordinates are +Y up, in metres; angles in radians
 
 ## Docs
 
-- [Full reference](https://kevs3d.co.uk/phoria2/llms-full.txt): the whole API in one page - View, scene graph, drawables, labels (HTML or GPU) and Text, geometry, materials (and shader hooks: GLSL of your own inside the material - waves, dissolves, glows), lights, interaction and dragging, charts, editing, models, the `<phoria-view>` HTML tag, motion, particles, plain-data scenes
+- [Full reference](https://kevs3d.co.uk/phoria2/llms-full.txt): the whole API in one page - View, scene graph, drawables, labels (HTML or GPU) and Text, geometry, materials (and shader hooks: GLSL of your own inside the material - waves, dissolves, glows), lights, interaction and dragging, charts, editing, models (glTF, STL, 3MF, OBJ, PLY), Gaussian splat captures, the `<phoria-view>` HTML tag, motion, particles, plain-data scenes
 - [README](https://github.com/kevinroast/phoria2#readme): install, CDN use, the entry points
 - Source: the package ships its readable, commented source in `node_modules/phoria2/src` - read that, not the minified `dist/`, for anything the reference doesn't settle
 - [Chart spec JSON Schema](https://cdn.jsdelivr.net/npm/phoria2/schema/chart.schema.json): the spec `chart()` takes, as `phoria2/charts/schema.json` in the package
@@ -26,6 +26,7 @@ why a page might look wrong. Coordinates are +Y up, in metres; angles in radians
 - [Data hall](https://github.com/kevinroast/phoria2/blob/main/demos/data-hall.js): thousands of racks named by GPU labels, alarms first, Text on the floor
 - [Office planner](https://github.com/kevinroast/phoria2/blob/main/demos/planner.js): drag, snap, turn handle, outline, undo
 - [Product viewer](https://github.com/kevinroast/phoria2/blob/main/demos/viewer.js): a glTF model in an HDR studio with shadows
+- [Captured](https://github.com/kevinroast/phoria2/blob/main/demos/captured.js): Gaussian splat captures - an object with hotspots and a crop plane, and places seen from inside
 - [Cutaway engine](https://github.com/kevinroast/phoria2/blob/main/demos/engine.js): section planes with capped cuts, moving parts
 - [Artemis infographic](https://github.com/kevinroast/phoria2/blob/main/demos/artemis.js): a mission told step by step on a timeline
 

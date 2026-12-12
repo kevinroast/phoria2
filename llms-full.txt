@@ -26,6 +26,7 @@ import { View, Mesh, box } from 'phoria2'
 import { chart } from 'phoria2/charts'                    // 3D charts from a spec
 import { loadGLTF } from 'phoria2/gltf'                   // glTF 2.0 models
 import { loadModel } from 'phoria2/models'               // STL, 3MF, OBJ, PLY - and glTF
+import { loadSplats } from 'phoria2/splat'                // Gaussian splat captures: .ply, .splat, .spz, .sog
 import { Timeline, follow, reveal } from 'phoria2/motion' // steps on a timeline, moving along curves
 import { Emitter, Body } from 'phoria2/particles'         // particles and simple physics
 import { TransformHandle, History } from 'phoria2/edit'   // a move/turn handle, and undo
@@ -44,8 +45,8 @@ copy of the core):
 </script>
 ```
 
-The other sub-paths follow the same pattern: `dist/gltf.js`, `dist/models.js`, `dist/motion.js`, `dist/particles.js`,
-`dist/edit.js`. TypeScript types ship with the package. `dist/element.js` (the `<phoria-view>` tag)
+The other sub-paths follow the same pattern: `dist/gltf.js`, `dist/models.js`, `dist/splat.js`, `dist/motion.js`,
+`dist/particles.js`, `dist/edit.js`. TypeScript types ship with the package. `dist/element.js` (the `<phoria-view>` tag)
 needs no import map: load it with a plain `<script type="module" src>`.
 
 When this page doesn't settle something, read the source with its comments in
@@ -1374,7 +1375,7 @@ view.scene.backgroundBlur = 0.5
 ## Model files: `phoria2/models`
 
 STL, 3MF, OBJ (with its .mtl) and PLY - the files 3D printers, CAD packages, scanners and older tools
-write - and glTF, through one call. `loadModel(url, options)` resolves to a `Model` (the class
+write - and glTF and Gaussian splat captures, through one call. `loadModel(url, options)` resolves to a `Model` (the class
 `phoria2/gltf` returns: a `Group` with `meshes`, `find()`, `clone()`), its format from the url's
 extension or `format`; `parseModel(data, { format })` reads bytes already in hand - a dropped file's
 `arrayBuffer()`, or an OBJ's text. `loadSTL`/`parseSTL`, `load3MF`/`parse3MF`, `loadOBJ`/`parseOBJ`
@@ -1435,12 +1436,110 @@ What each format brings:
   `-bm`), and `-s`, `-o` and `-clamp` on maps. A missing .mtl is warned about, and the model drawn plain.
 - **PLY** - ASCII or binary, either byte order. Vertex colours, normals and uvs (or per-face
   `texcoord`), and a `comment TextureFile`. With faces it is a `Mesh`; without, a scan's point cloud,
-  a `Points` sized from how far apart its points are. A Gaussian splat PLY is drawn as its points'
-  colours, with a warning.
+  a `Points` sized from how far apart its points are.
 - **glTF** (.glb, .gltf) - handed to `phoria2/gltf`: `up` and `scale` don't apply.
+- **Gaussian splats** (.splat, .spz, .sog, a SOG's `meta.json`, and a .ply that training wrote -
+  told from a scan by its header) - handed to `phoria2/splat`, the `Model` holding one `Splats`
+  node. `up` and `scale` apply, with each format's own default for `up`; the rest don't. For
+  `shDegree` and `maxSplats`, use `loadSplats()`.
 
 A format phoria2 doesn't read - FBX, USD, Collada, .blend, STEP, IGES -
 fails naming what to export instead.
+
+## Gaussian splats: `phoria2/splat`
+
+Captures of real things and places - photographs trained into a cloud of soft, coloured blobs (3D
+Gaussian splatting) - drawn in the scene beside meshes, charts and labels. `loadSplats(url, options)`
+resolves to a `Splats` node, its format from the url's extension, `format`, or the file's first bytes;
+`parseSplats(data, options)` reads bytes already in hand - a dropped file's `arrayBuffer()`. Each
+format's reader, and the drawing code, load when first needed.
+
+```js
+import { loadSplats, parseSplats } from 'phoria2/splat'
+
+const shoe = await loadSplats('captures/shoe.spz')
+view.scene.add(shoe)
+view.frame(shoe)
+
+// a big capture made lighter for a phone: fewer splats, less of the shine
+const coarse = matchMedia('(pointer: coarse)').matches
+const yard = await loadSplats('captures/yard.ply', coarse ? { maxSplats: 500_000, shDegree: 1 } : {})
+
+// a file dropped on the page: its format from its bytes
+const dropped = await parseSplats(await file.arrayBuffer())
+```
+
+What it reads:
+
+| File | From | Up, unless `up` says | View-dependent colour |
+|---|---|---|---|
+| `.ply` | Gaussian splat training (binary) | y down (`'-y'`) | up to 3 bands |
+| `.splat` | the antimatter15 viewer's format: 32 bytes a splat | y down (`'-y'`) | none |
+| `.spz` | Niantic's compressed format, versions 1 to 4 | y up (`'y'`) | up to 3 bands |
+| `.sog` | PlayCanvas and SuperSplat's packed format, versions 2 and 3 | y down (`'-y'`) | up to 3 bands |
+
+A SOG also comes unbundled, as a `meta.json` with its images beside it: load the `meta.json`'s url.
+An ASCII .ply (save it as binary), SuperSplat's compressed .ply and a 2D Gaussian SOG fail saying so.
+`.ksplat` files and glTF's `KHR_gaussian_splatting` aren't read.
+
+Options:
+- `format` - `'ply'`, `'splat'`, `'spz'` or `'sog'`, for a url without its extension.
+- `up` - which way up the file is: `'y'`, `'-y'` (y down and z forward, as training writes it) or
+  `'z'`. The table has each format's default. Many captures aren't level even so - they stand as the
+  camera was held - so turn the node (`rotation`) until the ground is flat.
+- `scale` - multiplies every position and size. A capture's units are whatever its training chose,
+  often not metres.
+- `shDegree` - 0 to 3: how many bands of view-dependent colour to keep - the shine that moves over a
+  polished surface as it turns. Default 3, all a file has. 0 keeps one fixed colour a splat; 1 and 2
+  are in between. It costs memory, not much speed: see below.
+- `maxSplats` - the most splats to keep. A capture with more loses the faintest and smallest first, as
+  it is read. No default: every splat is kept unless this says otherwise.
+
+The node - a `Splats`, placed, turned, scaled and parented like any other:
+- `count` (how many splats), `src` (its url, or null), `splats` (the capture's arrays: `positions`,
+  `scales`, `rotations`, `opacities`, `colors`, `sh`, as read).
+- `opacity` (0-1) fades the whole capture: an option, and `node.material.opacity` later. It has no
+  other material - `material` and `geometry` are refused.
+- `clip` cuts it like a mesh, by each splat's centre. There is no cap: the cut shows the capture's
+  inside, which is fuzz.
+- `view.frame(node)` and `node.bounds` cover where most of it is (the 1st to 99th percentile of its
+  centres), so a few stray splats far out don't shrink it to a dot.
+- `clone()` shares the capture - one copy in memory and on the GPU, however many nodes draw it.
+- `dispose()` frees its GPU memory and its sort worker. A capture nothing refers to any more is freed
+  when the browser collects it, but `dispose()` is sooner.
+- `new Splats({ src: 'captures/shoe.spz', position: [0, 1, 0] })` makes the node at once and loads
+  into it - it takes the load options too, but `scale` is the node's own. `await node.ready` for when
+  it is in (`count` is 0 until then).
+
+How it draws, and what that means:
+- **Its light is baked in.** A capture shows the light it was photographed in. The scene's lights,
+  environment and shadows don't change it, and it casts no shadow - nor a ground shadow. Put a soft
+  dark patch under it yourself where it should look stood on something.
+- **It is blended, back to front.** Splats are sorted by depth whenever the view turns - on a worker
+  for a capture of 50,000 or more, so the picture is a frame or two behind the camera while it moves.
+  Solid things in front hide it, as they should. It writes no depth, so a `Label` or anything
+  transparent behind it isn't hidden by it: hide those yourself (`visible`) where that matters.
+- **Picking** works: `view.pick`, `onClick`, `onHover` and tooltips find the nearest splat that looks
+  solid under the pointer - `hit.node` the `Splats`, `hit.point` that splat's centre. A faint haze
+  lets the pointer through.
+- **Bloom, `refine` and snapshots** take it as part of the picture. Fog doesn't tint it.
+- **Memory**: about 36 MB of GPU memory a million splats, and 16, 32 or 48 MB more for `shDegree` 1,
+  2 or 3 where the file has it. A GPU holds 1,024 splats for each row of its largest texture - 4
+  million on an old phone, 16 million on most others; a capture past that isn't drawn, with a warning
+  naming the `maxSplats` that fits.
+- **A page with a content security policy** needs `worker-src blob:` for the sort worker. Without it
+  the sort runs on the main thread, with a warning - fine for small captures, a stutter for big ones.
+- A capture is sharp where its photographs were taken from and hazy elsewhere: that is the capture,
+  not the drawing. Keep the camera near where it was shot from (`orbit`'s `minDistance`,
+  `maxDistance`, `minPitch` and `maxPitch`).
+
+As plain data: importing `phoria2/splat` registers the type, so `create({ type: 'splats', src })` and a
+saved scene rebuild a capture from its url. `toJSON()` writes the url and how it was read - never
+the splats - so a capture from `parseSplats()` can't be saved, and says so.
+
+`loadModel()` (`phoria2/models`) and `<phoria-view src>` read all four formats too, handing them
+here: use those where a page takes any kind of model, and `loadSplats()` where `shDegree` or
+`maxSplats` matter.
 
 ## HTML tag: `phoria2/element`
 
@@ -1460,11 +1559,12 @@ the tag is a block, 300px high until the page sizes it. Its class is `PhoriaView
 </phoria-view>
 ```
 
-Content, any of: `src` - a model in any format `phoria2/models` reads (glTF, STL, 3MF, OBJ, PLY; loaded on
-demand), added to the scene, with `format` naming its format for a url without its extension; `scene` - a
+Content, any of: `src` - a model in any format `phoria2/models` reads (glTF, STL, 3MF, OBJ, PLY, or a
+Gaussian splat capture; loaded on demand), added to the scene, with `format` naming its format for a url without its extension; `scene` - a
 URL of a description; or a `<script type="application/json">` inside the tag. A description is what
 `create()` takes: `{ "type": "scene", ... }` replaces the scene, a node or a list of nodes is added; a
-`"type": "chart"` (a chart spec plus the type) loads phoria2/charts first. `autoplay` plays the
+`"type": "chart"` (a chart spec plus the type) loads phoria2/charts first, and a `"type": "splats"`
+phoria2/splat. `autoplay` plays the
 model's first animation, or the one it names; `variant` shows one of its material variants by name.
 
 Attributes (View options, kebab-cased; a switch is on when present, `"false"` turns it off, or JSON
@@ -1590,8 +1690,8 @@ shape isn't part of the API and may change.
 `node.toJSON()` describes a node and its children as plain data, and `create(description)` builds it
 back - to save, load, send or generate scenes. A description is a node's constructor options plus a
 `type`: `'group'`, `'mesh'`, `'instanced-mesh'`, `'points'`, `'lines'`, `'label'`, the lights
-(`'directional-light'`, `'point-light'`, ...), the cameras, `'scene'`, and `'chart'` once
-`phoria2/charts` is imported. Geometry is described the same way: a generator and its options, or
+(`'directional-light'`, `'point-light'`, ...), the cameras, `'scene'`, `'chart'` once
+`phoria2/charts` is imported, and `'splats'` (a capture by its url) once `phoria2/splat` is. Geometry is described the same way: a generator and its options, or
 vertex arrays. Handlers are behaviour, not data, and are left out - as are `labels` on instanced meshes
 and points, whose `text` is a function. Particle emitters can't be described yet.
 

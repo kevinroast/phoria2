@@ -12,6 +12,7 @@ import { GENERATOR_OPTIONS } from '../src/geometry/generators.js'
 import { CLIP_OPTIONS } from '../src/clip.js'
 import { FOG_OPTIONS } from '../src/fog.js'
 import '../src/charts/index.js'
+import { Splats } from '../src/splat/index.js'
 
 const schema = JSON.parse(readFileSync(new URL('../schema/scene.schema.json', import.meta.url), 'utf8'))
 const defs = schema.$defs
@@ -63,7 +64,7 @@ describe('the scene description schema', () => {
     const classes = [Node, Group, Scene, Mesh, Points, Lines, InstancedMesh, Label, Text, PerspectiveCamera, OrthographicCamera,
       AmbientLight, HemisphereLight, DirectionalLight, PointLight, SpotLight, RectAreaLight]
     const types = defs.node.anyOf.map((v) => v.properties.type.const)
-    expect(types).toEqual([...classes.map((C) => C.type), 'chart'])
+    expect(types).toEqual([...classes.map((C) => C.type), 'splats', 'chart'])
     for (const C of classes) {
       // a label's content is an element of the page's, which JSON can't hold - like its handlers
       expect([C.type, names(variant(C.type))]).toEqual([C.type, [...C.OPTIONS.filter((o) => !HANDLERS.includes(o) && o !== 'content'), 'type'].sort()])
@@ -81,6 +82,17 @@ describe('the scene description schema', () => {
       const type = g.properties.type.const
       expect([type, names(g)]).toEqual([type, [...GENERATOR_OPTIONS[type], 'type'].sort()])
     }
+  })
+
+  it('allows a splat capture by its url - what its node takes, less the capture itself and what it refuses', () => {
+    const own = Splats.OPTIONS.filter((o) => !HANDLERS.includes(o) && !['splats', 'geometry', 'material'].includes(o))
+    expect(names(variant('splats'))).toEqual([...own, 'type'].sort())
+    const node = new Splats({ src: 'captures/shoe.spz', up: 'y', shDegree: 1, maxSplats: 1000, opacity: 0.5, position: [0, 1, 0] })
+    node.ready.catch(() => {})
+    expect(validate(JSON.parse(JSON.stringify(node.toJSON())))).toEqual([])
+    expect(validate({ type: 'splats', src: 'a.splat', shDegree: 4 })).not.toEqual([])
+    expect(validate({ type: 'splats' })).not.toEqual([])
+    expect(validate({ type: 'splats', src: 'a.splat', material: { color: 'red' } })).not.toEqual([])
   })
 
   it('accepts what toJSON() writes', () => {

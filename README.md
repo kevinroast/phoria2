@@ -34,6 +34,8 @@ product viewers. The [demo gallery](https://kevs3d.co.uk/phoria2/).
   geometry, KTX2 textures transcoded to the GPU's own compressed formats, WebP and AVIF, and instanced
   meshes - with their materials (their KHR_materials extensions' textures too), variants, skins, morph targets and animations. The decoders load only for the files that
   need them.
+- **Gaussian splats**: captures of real things and places - .ply, .splat, .spz and .sog files - drawn
+  in the scene beside meshes, charts and labels. Their code loads only when a scene has one.
 - **Render textures**: a `RenderTexture` is what a camera sees, as any material's texture - live
   camera feeds on monitors, a minimap, a second view beside a product.
 - **Accessible**: `keyboard: true` lets users step through bars, points and parts with the
@@ -90,6 +92,7 @@ own). Pin the version so a new release can't change your page:
     "phoria2/particles": "https://cdn.jsdelivr.net/npm/phoria2@1.15.0/dist/particles.js",
     "phoria2/gltf": "https://cdn.jsdelivr.net/npm/phoria2@1.15.0/dist/gltf.js",
     "phoria2/models": "https://cdn.jsdelivr.net/npm/phoria2@1.15.0/dist/models.js",
+    "phoria2/splat": "https://cdn.jsdelivr.net/npm/phoria2@1.15.0/dist/splat.js",
     "phoria2/motion": "https://cdn.jsdelivr.net/npm/phoria2@1.15.0/dist/motion.js",
     "phoria2/edit": "https://cdn.jsdelivr.net/npm/phoria2@1.15.0/dist/edit.js"
   }
@@ -205,6 +208,18 @@ view.scene.add(part)
 view.frame(part)
 ```
 
+Gaussian splat captures - real things and places, photographed and trained into a cloud of soft
+coloured blobs - load through `phoria2/splat` and sit in the scene beside everything else, with
+picking, clipping and the shine that moves as they turn:
+
+```js
+import { loadSplats } from 'phoria2/splat'
+
+const shoe = await loadSplats('shoe.spz')           // or .ply, .splat, .sog
+view.scene.add(shoe)
+view.frame(shoe)
+```
+
 ## As an HTML tag
 
 No script of your own: load `phoria2/element` once (here the latest version; pin it as above for a
@@ -293,7 +308,8 @@ A full example, with a chart that follows its data, is in
 | `phoria2/charts` | `chart()` - charts from a spec of mark, data and channels, or of a function in cartesian or curved coordinates, and the scales they use |
 | `phoria2/particles` | `Emitter` and `Body` |
 | `phoria2/gltf` | `loadGLTF()` - glTF 2.0 models with their materials, material variants, skins, morph targets and animations, compressed ones too (Draco, meshopt, KTX2, WebP, instancing) |
-| `phoria2/models` | `loadModel()` - STL, 3MF, OBJ with its MTL, and PLY meshes and point clouds - and glTF - through one call, or `parseModel()` for a dropped file's bytes |
+| `phoria2/models` | `loadModel()` - STL, 3MF, OBJ with its MTL, and PLY meshes and point clouds - and glTF and splat captures - through one call, or `parseModel()` for a dropped file's bytes |
+| `phoria2/splat` | `loadSplats()` - Gaussian splat captures from .ply, .splat, .spz and .sog files as a `Splats` node, with view-dependent colour, a splat budget, clipping and picking |
 | `phoria2/motion` | `Timeline` - named steps played in order, `follow()` along a curve, `reveal()` a path as it's travelled - for explainers and guided tours |
 | `phoria2/edit` | `TransformHandle` - a move and turn handle with grid and angle snapping - and `History` for undo, for planners and layout editors |
 | `phoria2/element` | `<phoria-view>` - a model (any format above), chart or scene as an HTML tag, its attributes View options; importing it defines the tag |

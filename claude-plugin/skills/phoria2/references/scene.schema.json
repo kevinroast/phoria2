@@ -615,6 +615,54 @@
         },
         {
           "type": "object",
+          "required": ["type", "src"],
+          "description": "A Gaussian splat capture, loaded from its url. Needs phoria2/splat imported, which registers it.",
+          "$ref": "#/$defs/nodeOptions",
+          "properties": {
+            "type": {
+              "const": "splats"
+            },
+            "src": {
+              "type": "string",
+              "description": "The capture's url: a .ply, .splat, .spz or .sog file, or an unbundled SOG's meta.json."
+            },
+            "format": {
+              "enum": ["ply", "splat", "spz", "sog"],
+              "description": "The file's format, for a url without its extension."
+            },
+            "up": {
+              "enum": ["y", "-y", "z"],
+              "description": "Which way up the file is. Default '-y' (y down, as training writes it) for .ply, .splat and .sog; 'y' for .spz."
+            },
+            "shDegree": {
+              "type": "integer",
+              "description": "The most bands of view-dependent colour to keep. Default 3: all the file has.",
+              "minimum": 0,
+              "maximum": 3
+            },
+            "maxSplats": {
+              "type": "integer",
+              "description": "The most splats to keep: the faintest and smallest are left out first. Default: every one.",
+              "minimum": 1
+            },
+            "opacity": {
+              "type": "number",
+              "description": "Fades the whole capture.",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "renderOrder": {
+              "type": "number",
+              "description": "Within transparent drawing: lower first."
+            },
+            "frustumCulled": {
+              "type": "boolean"
+            }
+          },
+          "unevaluatedProperties": false
+        },
+        {
+          "type": "object",
           "required": ["type"],
           "description": "A chart: the chart() spec - see phoria2/charts/schema.json - with type 'chart' and node options. Needs phoria2/charts imported, which registers it.",
           "properties": {
