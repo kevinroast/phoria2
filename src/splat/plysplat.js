@@ -21,7 +21,9 @@ const SIZE = { int8: 1, uint8: 1, int16: 2, uint16: 2, int32: 4, uint32: 4, floa
 export function isSplatPLY(bytes, owner) {
   const vertex = header(bytes, owner).elements.find((e) => e.name === 'vertex')
   const names = new Set(vertex?.properties.map((p) => p.name))
-  return ['f_dc_0', 'opacity', 'scale_0', 'rot_0'].every((n) => names.has(n))
+  // (SuperSplat's compressed splats too: read() says they aren't read yet, rather than the mesh reader
+  // saying there are no points)
+  return ['f_dc_0', 'opacity', 'scale_0', 'rot_0'].every((n) => names.has(n)) || names.has('packed_position')
 }
 
 /**

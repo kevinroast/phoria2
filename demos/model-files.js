@@ -6,32 +6,30 @@ import { slug } from './registry.js'
 // phoria2/models, on a print bed whose squares are a round number of the file's own units. Drop a
 // file of your own on the page (or open one) to see it the same way: what format it is, its units,
 // which way was up, its size and how long it took to read. The normals setting reads it again with
-// smooth, creased or flat normals, for the formats that don't store their own.
+// smooth, creased or flat normals, for the formats that don't store their own. A Gaussian splat
+// capture (.splat, .spz, .sog, or a .ply from training) dropped here is handed to phoria2/splat.
 
 /**
  * The samples, from public/models. The bracket, the chess set and the lamp are written by
  * scripts/model-samples.mjs; the bunny is Stanford's (see CREDITS.md).
- * @type {{ name: string, url: string, format: string, about: string, credit: string }[]}
+ * @type {{ name: string, url: string, format: string, about: string, credit?: string }[]}
  */
 const SAMPLES = [
   { name: 'chess plate', url: 'models/chess.3mf', format: '3MF',
-    about: 'base materials, a colour group for the squares, a rook built from two components, pawns built eight times from one object',
-    credit: 'written for phoria2' },
+    about: 'base materials, a colour group for the squares, a rook built from two components, pawns duplicated from one object' },
   { name: 'angle bracket', url: 'models/bracket.stl', format: 'STL',
-    about: 'binary STL, a triangle soup - its normals worked out, smooth but for edges sharper than 60°',
-    credit: 'written for phoria2' },
+    about: 'binary STL, a triangle soup - its normals worked out, smooth but for edges sharper than 60°' },
   { name: 'desk lamp', url: 'models/lamp.obj', format: 'OBJ + MTL',
-    about: 'an object per part, its materials from lamp.mtl - PBR roughness and metalness, a glowing bulb',
-    credit: 'written for phoria2' },
+    about: 'an object per part, its materials from lamp.mtl - PBR roughness and metalness, a glowing bulb' },
   { name: 'bunny', url: 'models/bunny.ply', format: 'PLY',
-    about: 'the Stanford Bunny, zippered together from ten range scans',
+    about: 'the Stanford Bunny, joined from ten range scans',
     credit: 'Stanford Bunny - Stanford University Computer Graphics Laboratory - non-commercial use' },
   { name: 'bunny scans', url: 'models/bunny-scans.ply', format: 'PLY points',
-    about: 'the ten range scans the bunny was made from, aligned, a colour each - a third of their points',
+    about: 'the ten range scans the bunny was constructed from',
     credit: 'Stanford Bunny - Stanford University Computer Graphics Laboratory - non-commercial use' },
 ]
 // what each format reads, by extension
-const FORMATS = { stl: 'STL', '3mf': '3MF', obj: 'OBJ', ply: 'PLY', glb: 'glTF', gltf: 'glTF' }
+const FORMATS = { stl: 'STL', '3mf': '3MF', obj: 'OBJ', ply: 'PLY', glb: 'glTF', gltf: 'glTF', splat: '.splat', spz: 'SPZ', sog: 'SOG' }
 const UNITS = { micron: 'µm', millimeter: 'mm', centimeter: 'cm', inch: 'in', foot: 'ft', meter: 'm' }
 /** @type {Record<string, number | 'flat' | 'smooth'>} */
 const NORMALS = { 'creased at 60°': 60, 'creased at 30°': 30, smooth: 'smooth', flat: 'flat' }
@@ -90,7 +88,7 @@ base.rgb = mix(base.rgb, uRule, max(line * shown * 0.22, major * 0.45));`,
     return button
   })
   // a file of your own: opened, or dropped anywhere on the page
-  const input = Object.assign(document.createElement('input'), { type: 'file', accept: '.stl,.3mf,.obj,.ply,.glb', hidden: true })
+  const input = Object.assign(document.createElement('input'), { type: 'file', accept: '.stl,.3mf,.obj,.ply,.glb,.splat,.spz,.sog', hidden: true })
   const open = Object.assign(el('button', ''), { type: 'button' })
   open.append('your file', el('small', '', 'open or drop'))
   open.addEventListener('click', () => {
@@ -124,17 +122,17 @@ base.rgb = mix(base.rgb, uRule, max(line * shown * 0.22, major * 0.45));`,
     history.replaceState(history.state, '', address)
     press(buttons[index])
     const id = ++loading
-    say(m.name, ' - loading...', m.credit)
+    say(m.name, ' - loading...', m.credit ?? '')
     try {
       const response = await fetch(m.url)
       if (!response.ok) throw new Error(`${response.status} ${response.statusText}`)
       const bytes = await response.arrayBuffer()
       if (id !== loading) return
-      current = { name: m.name, bytes, ext: m.url.slice(m.url.lastIndexOf('.') + 1), about: m.about, credit: m.credit }
+      current = { name: m.name, bytes, ext: m.url.slice(m.url.lastIndexOf('.') + 1), about: m.about, credit: m.credit ?? '' }
       // an OBJ's .mtl, and anything it names, load from beside it
       await read(id, m.url.slice(0, m.url.lastIndexOf('/') + 1))
     } catch (e) {
-      if (id === loading) say(m.name, ` - couldn't load: ${/** @type {Error} */ (e).message}`, m.credit)
+      if (id === loading) say(m.name, ` - couldn't load: ${/** @type {Error} */ (e).message}`, m.credit ?? '')
     }
   }
 
@@ -144,7 +142,9 @@ base.rgb = mix(base.rgb, uRule, max(line * shown * 0.22, major * 0.45));`,
     press(open)
     const id = ++loading
     if (!(ext in FORMATS)) {
-      say(file.name, " - phoria2/models reads STL, 3MF, OBJ, PLY and glTF (.glb) - that isn't one of them", '')
+      say(file.name, ext === 'json'
+        ? " - an unbundled SOG's meta.json names images beside it that aren't here - drop the bundled .sog"
+        : " - phoria2/models reads STL, 3MF, OBJ, PLY, glTF (.glb) and Gaussian splats (.splat, .spz, .sog) - that isn't one of them", '')
       return
     }
     const about = ext === 'obj' ? 'dropped on its own: any .mtl it names isn\'t here, so it\'s drawn plain' : ext === 'gltf' ? 'a .gltf names files beside it that aren\'t here - drop a .glb' : 'your file'
@@ -166,7 +166,8 @@ base.rgb = mix(base.rgb, uRule, max(line * shown * 0.22, major * 0.45));`,
     const { name, bytes, ext, about, credit } = current
     const options = {
       ...(settings.up !== 'from file format' && { up: /** @type {'y' | 'z'} */ (settings.up === 'Y' ? 'y' : 'z') }),
-      normals: NORMALS[settings.normals],
+      // (the reader's own default unless asked: a splat capture, which has none, isn't told of it)
+      ...(settings.normals !== 'creased at 60°' && { normals: NORMALS[settings.normals] }),
       baseUrl,
     }
     const start = performance.now()
@@ -180,7 +181,7 @@ base.rgb = mix(base.rgb, uRule, max(line * shown * 0.22, major * 0.45));`,
         URL.revokeObjectURL(url)
       }
     } else {
-      next = await parseModel(bytes, { ...options, format: /** @type {'stl' | '3mf' | 'obj' | 'ply'} */ (ext) })
+      next = await parseModel(bytes, { ...options, format: /** @type {'stl' | '3mf' | 'obj' | 'ply' | 'splat' | 'spz' | 'sog'} */ (ext) })
     }
     const took = performance.now() - start
     if (id !== loading) {
@@ -197,9 +198,11 @@ base.rgb = mix(base.rgb, uRule, max(line * shown * 0.22, major * 0.45));`,
     const longest = Math.max(size[0], size[1], size[2]) || 1, s = SIZE / longest
     model.scale.set(s, s, s)
     model.position.set(-c[0] * s, -box.min[1] * s + 0.002, -c[2] * s)
-    let triangles = 0, points = 0
+    let triangles = 0, points = 0, splats = 0
     model.traverse((n) => {
-      if (n instanceof Points) {
+      // a capture: its own colours and light - no point size, no shadow
+      if (/** @type {any} */ (n).isSplats) splats += /** @type {any} */ (n).count
+      else if (n instanceof Points) {
         points += n.geometry.vertexCount
         // a point's size is in the model's units, so it scales with the model; the setting enlarges it
         n.material.size *= settings['point size']
@@ -214,12 +217,14 @@ base.rgb = mix(base.rgb, uRule, max(line * shown * 0.22, major * 0.45));`,
     bed.material.shader.uniforms.uCell = cell * s
     // a 3MF says its units; glTF is in metres by its spec; the rest don't say
     const units = model.units ? UNITS[/** @type {keyof typeof UNITS} */ (model.units)] ?? model.units : ext === 'glb' || ext === 'gltf' ? 'm' : ''
-    const format = FORMATS[/** @type {keyof typeof FORMATS} */ (ext)]
-    const up = ext === 'glb' || ext === 'gltf' ? 'Y up' : options.up ? `${options.up.toUpperCase()} up, as asked` : ext === 'stl' || ext === '3mf' ? 'Z up, turned Y up' : 'Y up'
-    const count = points ? `${points.toLocaleString()} points` : `${Math.round(triangles).toLocaleString()} triangles`
-    const dims = `${[size[0], size[2], size[1]].map((x) => +x.toPrecision(3)).join(' × ')}${units ? ` ${units}` : ` (${format} has no units)`}`
+    const kind = FORMATS[/** @type {keyof typeof FORMATS} */ (ext)], format = kind + (splats && ext === 'ply' ? ' splats' : '')
+    const up = ext === 'glb' || ext === 'gltf' ? 'Y up' : options.up ? `${options.up.toUpperCase()} up, as asked` : ext === 'stl' || ext === '3mf' ? 'Z up, turned Y up'
+      : splats && ext !== 'spz' ? 'Y down, turned Y up' : 'Y up'
+    const count = splats ? `${splats.toLocaleString()} splats` : points ? `${points.toLocaleString()} points` : `${Math.round(triangles).toLocaleString()} triangles`
+    const dims = `${[size[0], size[2], size[1]].map((x) => +x.toPrecision(3)).join(' × ')}${units ? ` ${units}` : ` (${kind} has no units)`}`
     const grid = `squares ${+cell.toPrecision(3)}${units ? ` ${units}` : ''}`
-    say(name, ` - ${format} · ${count} · ${dims} · ${up} · read in ${took.toFixed(0)} ms`, [about, grid, credit].filter(Boolean).join(' · '))
+    const capture = splats ? 'a Gaussian splat capture' : ''
+    say(name, ` - ${format} · ${count} · ${dims} · ${up} · read in ${took.toFixed(0)} ms`, [about, capture, grid, credit].filter(Boolean).join(' · '))
     frameAbove()
   }
 

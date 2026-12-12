@@ -433,4 +433,12 @@ describe('Splats in the scene', () => {
     expect(warn.mock.calls.flat().join()).toMatch(/'normals' doesn't apply to Gaussian splats/)
     vi.restoreAllMocks()
   })
+
+  it('says a compressed splat .ply (SuperSplat\'s) isn\'t read, rather than the mesh reader finding no points in it', async () => {
+    const props = ['packed_position', 'packed_rotation', 'packed_scale', 'packed_color'].map((p) => `property uint ${p}`)
+    const head = new TextEncoder().encode(['ply', 'format binary_little_endian 1.0', 'element chunk 1', ...['min_x', 'max_x'].map((p) => `property float ${p}`), 'element vertex 2', ...props, 'end_header', ''].join('\n'))
+    const file = new Uint8Array(head.length + 8 + 32)
+    file.set(head)
+    await expect(parseModel(file, { format: 'ply' })).rejects.toThrow(/compressed splat \.ply \(SuperSplat's\) - not read yet; export it as a plain \.ply, \.spz or \.sog/)
+  })
 })

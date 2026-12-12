@@ -130,7 +130,8 @@ async function parse(format, data, options = {}) {
 async function splatPLY(bytes, owner) {
   const head = new TextDecoder('latin1').decode(bytes.subarray(0, Math.min(bytes.length, 65536)))
   const end = head.indexOf('end_header')
-  if (end < 0 || !head.slice(0, end).includes('f_dc_0')) return false
+  // a training .ply's colour - or SuperSplat's packed splats, handed over to say they aren't read yet
+  if (end < 0 || !/f_dc_0|packed_position/.test(head.slice(0, end))) return false
   const { isSplatPLY } = await import('../splat/plysplat.js')
   return isSplatPLY(bytes, owner)
 }
