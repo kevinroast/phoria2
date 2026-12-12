@@ -62,7 +62,7 @@ export async function loadModel(url, options = {}) {
   checkOptions('loadModel', options, MODEL_OPTIONS, MODEL_HINTS)
   const format = formatOf(url, options.format)
   if (format === 'gltf') return gltf(url, options)
-  if (isSplats(format)) return splats(format, await fetchBytes('loadModel', url), options, nameOf(url), url)
+  if (isSplats(format)) return splats(format, null, options, url)
   return load(format, url, options)
 }
 
@@ -79,7 +79,7 @@ export async function loadModel(url, options = {}) {
 export async function parseModel(data, options) {
   if (!options?.format) fail('parseModel', "needs to know the file's format: { format: 'stl' | '3mf' | 'obj' | 'ply' | 'splat' | 'spz' | 'sog' }")
   const format = checkOneOf('parseModel', 'format', options.format, ['stl', '3mf', 'obj', 'ply', 'splat', 'spz', 'sog'])
-  if (isSplats(format)) return splats(format, bytesOf('parseModel', data), options, 'model', null)
+  if (isSplats(format)) return splats(format, bytesOf('parseModel', data), options, null)
   return parse(/** @type {MeshFormat} */ (format), data, options)
 }
 
@@ -107,7 +107,7 @@ export const parsePLY = (data, options) => parse('ply', data, options)
 async function load(format, url, options = {}) {
   const s = settings(format, { ...options, baseUrl: options.baseUrl ?? folderOf(url) })
   const [bytes, parser] = await Promise.all([fetchBytes(s.owner, url), PARSERS[format]()])
-  if (format === 'ply' && await splatPLY(bytes, s.owner)) return splats('ply', bytes, options, nameOf(url), url)
+  if (format === 'ply' && await splatPLY(bytes, s.owner)) return splats('ply', bytes, options, url)
   return parser.parse(bytes, s, nameOf(url))
 }
 
@@ -119,7 +119,7 @@ async function parse(format, data, options = {}) {
   const s = settings(format, options)
   const parser = await PARSERS[format]()
   const bytes = bytesOf(s.owner, data)
-  if (format === 'ply' && await splatPLY(bytes, s.owner)) return splats('ply', bytes, options, 'model', null)
+  if (format === 'ply' && await splatPLY(bytes, s.owner)) return splats('ply', bytes, options, null)
   return parser.parse(bytes, s, 'model')
 }
 
@@ -139,16 +139,18 @@ async function splatPLY(bytes, owner) {
  * A splat capture as a Model holding its Splats node, read by phoria2/splat. `up` and `scale` are
  * the capture's; the other options are for meshes (said once, then left out). Its default way up is
  * the format's own - a .ply, .splat or .sog from training is y down, an .spz y up.
- * @param {'splat' | 'spz' | 'sog' | 'ply'} format @param {Uint8Array} bytes @param {ModelOptions} options
- * @param {string} name @param {string | null} url
+ * @param {'splat' | 'spz' | 'sog' | 'ply'} format @param {Uint8Array | null} bytes the file, where it is in
+ *   hand - else fetched from its url, as phoria2/splat does (an unbundled SOG's images from beside it)
+ * @param {ModelOptions} options @param {string | null} url
  * @returns {Promise<Model>}
  */
-async function splats(format, bytes, options, name, url) {
-  const [{ Splats, sourceOf }, { decode, splatSettings }, { modelNamed }] = await Promise.all([import('../splat/Splats.js'), import('../splat/decode.js'), import('./common.js')])
+async function splats(format, bytes, options, url) {
+  const [{ Splats, sourceOf }, { decode, fetchSplats, nameOfUrl, splatSettings }, { modelNamed }] = await Promise.all([import('../splat/Splats.js'), import('../splat/decode.js'), import('./common.js')])
   const own = { format, ...(options.up !== undefined ? { up: options.up } : {}), ...(options.scale !== undefined ? { scale: options.scale } : {}) }
   const s = splatSettings('loadModel', own)
-  const data = await decode(bytes, format, s, 'loadModel')
+  const data = bytes ? await decode(bytes, format, s, 'loadModel') : await fetchSplats(/** @type {string} */ (url), s, 'loadModel')
   if (url) sourceOf(data, url, own)
+  const name = url ? nameOfUrl(url) : 'model'
   const model = modelNamed(name)
   model.add(new Splats({ splats: data, name }))
   const ignored = Object.keys(options).filter((k) => !['format', 'up', 'scale', 'baseUrl'].includes(k) && options[/** @type {keyof ModelOptions} */ (k)] !== undefined)
@@ -186,6 +188,8 @@ function formatOf(url, given) {
     return f === 'glb' ? 'gltf' : /** @type {MeshFormat | 'gltf' | 'splat' | 'spz' | 'sog'} */ (f)
   }
   const path = url.split(/[?#]/)[0]
+  // an unbundled SOG capture is its meta.json, its images beside it
+  if (/(?:^|\/)meta\.json$/i.test(path)) return 'sog'
   const ext = /\.([a-z0-9]+)$/i.exec(path)?.[1]?.toLowerCase()
   if (!ext || url.startsWith('blob:') || url.startsWith('data:')) {
     return fail('loadModel', `can't tell the format of '${url.length > 80 ? `${url.slice(0, 77)}...` : url}' from its name - say which with { format: 'stl' | '3mf' | 'obj' | 'ply' | 'gltf' | 'splat' | 'spz' | 'sog' }`)

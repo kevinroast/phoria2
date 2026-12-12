@@ -9,10 +9,12 @@ import { PhoriaError, checkOneOf, checkOptions, checkRange, describe, fail } fro
 
 /**
  * @typedef {object} ModelOptions
- * @property {'stl' | '3mf' | 'obj' | 'ply' | 'gltf' | 'glb'} [format] the file's format, for a url without
- *   its extension (an object url, an API's address); otherwise read from the url
- * @property {'y' | 'z'} [up] which of the file's axes is up: 'z' turns a Z-up file the scene's way up.
- *   Default 'z' for STL and 3MF (the printing and CAD convention, and 3MF's by spec), 'y' for OBJ and PLY
+ * @property {'stl' | '3mf' | 'obj' | 'ply' | 'gltf' | 'glb' | 'splat' | 'spz' | 'sog'} [format] the file's
+ *   format, for a url without its extension (an object url, an API's address); otherwise read from the url
+ * @property {'y' | 'z' | '-y'} [up] which of the file's axes is up: 'z' turns a Z-up file the scene's way up.
+ *   Default 'z' for STL and 3MF (the printing and CAD convention, and 3MF's by spec), 'y' for OBJ and PLY.
+ *   '-y' - y down and z forward, as photogrammetry (COLMAP) and Gaussian splat training have it - is for
+ *   PLY files and splat captures, whose default it is
  * @property {number} [scale] multiplies every position, to convert the file's units - most are
  *   millimetres: 0.001 for metres (default 1)
  * @property {Material | MaterialOptions} [material] draws every part in this, in place of the file's materials and
@@ -61,7 +63,7 @@ export const OWNER = { stl: 'loadSTL', ply: 'loadPLY', obj: 'loadOBJ', '3mf': 'l
  * The options a loader works from, checked.
  * @typedef {object} Settings
  * @property {string} owner what messages are signed with
- * @property {'y' | 'z'} up
+ * @property {'y' | 'z' | '-y'} up
  * @property {number} scale
  * @property {number} crease degrees: 0 flat, 180 smooth everywhere
  * @property {() => Material} material the material for parts without one - one, shared, made when first asked for
@@ -79,7 +81,8 @@ export const OWNER = { stl: 'loadSTL', ply: 'loadPLY', obj: 'loadOBJ', '3mf': 'l
 export function settings(format, options = {}) {
   const owner = OWNER[format]
   checkOptions(owner, options, OPTIONS_FOR[format], { ...MODEL_HINTS, ...hintsFor(format) })
-  const up = /** @type {'y' | 'z'} */ (options.up === undefined ? UP[format] : checkOneOf(owner, 'up', options.up, ['y', 'z']))
+  // y down is a scan's or a splat capture's way up: PLY files only
+  const up = /** @type {'y' | 'z' | '-y'} */ (options.up === undefined ? UP[format] : checkOneOf(owner, 'up', options.up, format === 'ply' ? ['y', 'z', '-y'] : ['y', 'z']))
   const scale = options.scale === undefined ? 1 : checkRange(owner, 'scale', options.scale, 0, Infinity, { above: true })
   let crease = 60
   if (options.normals === 'flat') crease = 0
@@ -143,7 +146,8 @@ export function bytesOf(owner, data) {
 
 /**
  * Positions and normals (3 numbers each) turned from the file's space into the scene's, in place:
- * Z-up turned to Y-up (x, y, z) -> (x, z, -y), and positions scaled.
+ * Z-up turned to Y-up (x, y, z) -> (x, z, -y), y down turned half round x (x, y, z) -> (x, -y, -z), and
+ * positions scaled.
  * @param {Float32Array} positions @param {Float32Array | null} normals @param {Settings} s
  */
 export function toScene(positions, normals, s) {
@@ -160,6 +164,18 @@ export function toScene(positions, normals, s) {
         const y = normals[i + 1]
         normals[i + 1] = normals[i + 2]
         normals[i + 2] = -y
+      }
+    }
+  } else if (s.up === '-y') {
+    for (let i = 0; i < positions.length; i += 3) {
+      positions[i] *= k
+      positions[i + 1] *= -k
+      positions[i + 2] *= -k
+    }
+    if (normals) {
+      for (let i = 0; i < normals.length; i += 3) {
+        normals[i + 1] = -normals[i + 1]
+        normals[i + 2] = -normals[i + 2]
       }
     }
   } else if (k !== 1) {
@@ -186,6 +202,11 @@ export const modelNamed = (name) => new Model({ name: name || 'model' })
 
 /** A file's name without its folder or extension, for the Model. @param {string} url */
 export function nameOf(url) {
-  const file = url.split(/[?#]/)[0].split('/').pop() ?? ''
-  return decodeURIComponent(file.replace(/\.[^.]*$/, '')) || 'model'
+  const file = (url.split(/[?#]/)[0].split('/').pop() ?? '').replace(/\.[^.]*$/, '')
+  try {
+    return decodeURIComponent(file) || 'model'
+  } catch {
+    // a '%' that isn't an escape: the name as it is
+    return file || 'model'
+  }
 }

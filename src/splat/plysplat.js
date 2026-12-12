@@ -3,7 +3,7 @@
 // (before its sigmoid), scale_0-2 (logs) and rot_0-3 (w first). Binary, either byte order. y down and
 // z forward, as COLMAP has it.
 import { fail } from '../validate.js'
-import { header } from '../models/ply.js'
+import { header } from '../models/plyheader.js'
 import { SH_C0, shByte, shCoefficients, sigmoid, splatData } from './data.js'
 
 /** @import { SplatData } from './data.js' */
@@ -35,7 +35,7 @@ export function read(bytes, owner, maxDegree) {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
   // the vertices' place in the file: after any elements before them (each of fixed size)
   let at = bodyStart
-  /** @type {import('../models/ply.js').Element | null} */
+  /** @type {import('../models/plyheader.js').Element | null} */
   let vertex = null
   for (const e of elements) {
     if (e.properties.some((p) => p.count)) {

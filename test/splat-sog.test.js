@@ -130,7 +130,7 @@ describe('SOG', () => {
     const beside = vi.fn(async (name) => files[name])
     expectSplats(await read(new TextEncoder().encode(files['meta.json']), OWNER, 3, beside), { degree: 1 })
     expect(beside).toHaveBeenCalledWith('means_l.webp')
-    await expect(read(new TextEncoder().encode(files['meta.json']), 'parseSplats', 3, null)).rejects.toThrow(/an unbundled SOG's meta.json - its images are files beside it, so load it by its url/)
+    await expect(read(new TextEncoder().encode(files['meta.json']), 'parseSplats', 3, null)).rejects.toThrow(/an unbundled SOG's meta.json - its images are files beside it, so it loads from its url, not from its bytes/)
   })
 
   it('fetches an unbundled capture’s images from beside its meta.json, named for its folder', async () => {
@@ -162,6 +162,16 @@ describe('SOG', () => {
     expect((await parseModel(bytes, { format: 'sog' })).children[0].count).toBe(3)
   })
 
+  it('comes from loadModel unbundled too: its meta.json by url, its images fetched from beside it', async () => {
+    const files = sogFiles({ version: 3 })
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => new Response(files[String(url).split('/').pop()]))
+    const model = await loadModel('https://example.test/captures/logo/meta.json')
+    expect(model.name).toBe('logo')
+    expect(model.children[0].count).toBe(3)
+    expect(model.children[0].src).toBe('https://example.test/captures/logo/meta.json')
+    await expect(parseModel(files['meta.json'], { format: 'sog' })).rejects.toThrow(/it loads from its url, not from its bytes/)
+  })
+
   it('says what is wrong with a file', async () => {
     const withMeta = async (change) => {
       const files = sogFiles()
@@ -174,6 +184,10 @@ describe('SOG', () => {
     await expect(read(await withMeta((m) => (m.version = 4)), OWNER, 3, null)).rejects.toThrow(/SOG version 4 - versions 2 and 3 are read/)
     await expect(read(await withMeta((m) => (m.model = '2dgs')), OWNER, 3, null)).rejects.toThrow(/2DGS/)
     await expect(read(await withMeta((m) => (m.count = 5)), OWNER, 3, null)).rejects.toThrow(/'means_l.webp' is 2 x 2 - too small for 5 splats/)
+    await expect(read(await withMeta((m) => delete m.scales.codebook), OWNER, 3, null)).rejects.toThrow(/its meta.json's 'scales' is missing, or lacks its file or its table of 256 values - the SOG is damaged/)
+    await expect(read(await withMeta((m) => delete m.quats), OWNER, 3, null)).rejects.toThrow(/its meta.json's 'quats' is missing/)
+    await expect(read(await withMeta((m) => m.means.files.pop()), OWNER, 3, null)).rejects.toThrow(/'means' is missing, or lacks its 2 files/)
+    await expect(read(await withMeta((m) => delete m.means.mins), OWNER, 3, null)).rejects.toThrow(/'means' has no range/)
     await expect(read(await withMeta((m, f) => delete f['quats.webp']), OWNER, 3, null)).rejects.toThrow(/the .sog has no 'quats.webp' in it/)
     await expect(read(await withMeta((m, f) => (f['quats.webp'] = webp(2, 2, new Uint8Array(16)))), OWNER, 3, null)).rejects.toThrow(/a splat's turn is marked 0 - the SOG is damaged/)
     await expect(read(new Uint8Array([0x50, 0x4b, 3, 4, 0, 0]), OWNER, 3, null)).rejects.toThrow(/this isn't a .sog file - it isn't a ZIP archive/)

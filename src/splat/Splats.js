@@ -25,6 +25,8 @@ import { SPLAT_OPTIONS, fetchSplats, nameOfUrl, splatSettings } from './decode.j
 const GEOMETRY = new WeakMap()
 /** Where a capture came from, for toJSON(): its url and load options. @type {WeakMap<SplatData, { src: string, options: SplatOptions }>} */
 const SOURCE = new WeakMap()
+/** A capture still on its way, by the empty one standing in for it: a copy made meanwhile gets it too. @type {WeakMap<SplatData, Promise<SplatData>>} */
+const ARRIVING = new WeakMap()
 
 /** @param {SplatData} d @returns {Geometry} */
 function geometryOf(d) {
@@ -94,6 +96,8 @@ export class Splats extends Points {
       fail('Splats', "needs 'splats' (a capture's data) or 'src' (a .ply, .splat, .spz or .sog file's url) - or use await loadSplats(url) from phoria2/splat")
     }
     const data = d ?? splatData(0)
+    // where it is loading from, known from the start: its JSON and its src say so before it's in
+    if (src !== undefined) sourceOf(data, src, load)
     // see-through, its order its own: in the blended pass, not writing depth
     super({
       ...rest,
@@ -103,20 +107,27 @@ export class Splats extends Points {
     })
     this.#splats = data
     if (src !== undefined && s) {
-      const loading = fetchSplats(src, s, 'Splats').then((loaded) => {
+      ARRIVING.set(data, fetchSplats(src, s, 'Splats').then((loaded) => {
         sourceOf(loaded, src, load)
+        return loaded
+      }))
+    }
+    // its own file, or - a copy of a node still loading - the one that node is waiting for
+    const arriving = ARRIVING.get(data)
+    if (arriving) {
+      this.#ready = arriving.then((loaded) => {
         this.#set(loaded)
         return this
       })
       // a node described in a scene's JSON loads on its own: nobody may wait on it, so say if it fails
-      loading.catch((e) => { if (!this.#awaited) console.error(`phoria2: ${/** @type {Error} */ (e).message}`) })
-      this.#ready = loading
+      // (once: the node that asked for the file, not each copy of it)
+      this.#ready.catch((e) => { if (!this.#awaited && src !== undefined) console.error(`phoria2: ${/** @type {Error} */ (e).message}`) })
     } else {
       this.#ready = Promise.resolve(this)
     }
   }
 
-  /** Resolves once its capture is in - at once for one given as `splats`; after loading for `src`. @returns {Promise<this>} */
+  /** Resolves once its capture is in - at once for one given as `splats`; after loading for `src`, or for a copy of a node still loading. @returns {Promise<this>} */
   get ready() {
     this.#awaited = true
     return this.#ready
@@ -128,7 +139,7 @@ export class Splats extends Points {
   /** How many splats (0 until a `src` has loaded). */
   get count() { return this.#splats.count }
 
-  /** The url its capture was loaded from, or null for one from parseSplats() or made in code. @returns {string | null} */
+  /** The url its capture was loaded from - or is loading from - or null for one from parseSplats() or made in code. @returns {string | null} */
   get src() { return SOURCE.get(this.#splats)?.src ?? null }
 
   /** Its centres - the capture's own; not replaceable. @returns {Geometry} */

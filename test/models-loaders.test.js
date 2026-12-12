@@ -267,6 +267,19 @@ describe('PLY', () => {
     }
   })
 
+  it('finds a binary file\'s body after a header with letters past ASCII in it', async () => {
+    const elements = [{ name: 'vertex', properties: XYZ, rows: [[1, 2, 3]] }]
+    const plain = ply('binary_little_endian', elements)
+    const at = new TextDecoder('latin1').decode(plain).indexOf('element')
+    // a comment's é, as one byte (Latin-1) and as two (UTF-8)
+    for (const letter of [[0xe9], [0xc3, 0xa9]]) {
+      const comment = [...new TextEncoder().encode('comment cr'), ...letter, ...new TextEncoder().encode('e par scan\n')]
+      const file = Uint8Array.from([...plain.subarray(0, at), ...comment, ...plain.subarray(at)])
+      const [points] = (await parsePLY(file)).children
+      expect(Array.from(points.geometry.positions)).toEqual([1, 2, 3])
+    }
+  })
+
   it('keeps the normals a file gives, sharing its vertices', async () => {
     const elements = [
       { name: 'vertex', properties: [...XYZ, { name: 'nx', type: 'float' }, { name: 'ny', type: 'float' }, { name: 'nz', type: 'float' }],
@@ -318,6 +331,20 @@ describe('PLY', () => {
     await expect(parsePLY(whole.subarray(0, whole.length - 5))).rejects.toThrow(/ends part way through its 'vertex' elements \(3 of 4\)/)
     await expect(parsePLY('solid x')).rejects.toThrow(/isn't a PLY file/)
     await expect(parsePLY('ply\nformat ascii 1.0\nelement vertex 1\nproperty float x\n')).rejects.toThrow(/no 'end_header'/)
+    // a list whose count runs past the end, and a count that isn't one
+    const faces = ply('binary_little_endian', [...elements, { name: 'face', properties: [{ name: 'vertex_indices', list: 'uchar', type: 'int' }], rows: [[[0, 1, 2, 3]]] }])
+    faces[faces.length - 17] = 200
+    await expect(parsePLY(faces)).rejects.toThrow(/ends part way through its 'face' elements \(0 of 1\)/)
+    await expect(parsePLY('ply\nformat ascii 1.0\nelement vertex lots\nproperty float x\nend_header\n')).rejects.toThrow(/an element's count isn't a whole number: 'element vertex lots'/)
+  })
+
+  it('turns a scan with y down - COLMAP\'s axes - the scene\'s way up', async () => {
+    const elements = [{ name: 'vertex', properties: [...XYZ, { name: 'nx', type: 'float' }, { name: 'ny', type: 'float' }, { name: 'nz', type: 'float' }], rows: [[1, 2, 3, 0, 1, 0]] },
+      { name: 'face', properties: [{ name: 'vertex_indices', list: 'uchar', type: 'int' }], rows: [[[0, 0, 0]]] }]
+    const [mesh] = meshes(await parsePLY(ply('binary_little_endian', elements), { up: '-y', scale: 2 }))
+    expect(round(mesh.geometry.positions.subarray(0, 3))).toEqual([2, -4, -6])
+    expect(round(mesh.geometry.normals.subarray(0, 3))).toEqual([0, -1, 0])
+    await expect(parseSTL('solid a\nendsolid a', { up: '-y' })).rejects.toThrow(/'up'/)
   })
 })
 
@@ -490,9 +517,20 @@ describe('3MF', () => {
     expect([...vs].sort()).toEqual([0.75, 1])
   })
 
+  it('passes over what is written inside a comment', async () => {
+    const body = '<resources>' + cubeObject(1) + '<!-- <object id="2"><mesh><vertices><vertex x="0" y="0" z="0"/></vertices></mesh></object> --></resources>' +
+      '<build><item objectid="1"/><!-- <item objectid="1"/> --></build>'
+    const model = await parse3MF(await zip({ '_rels/.rels': RELS, '3D/3dmodel.model': model3mf(body) }))
+    expect(model.children).toHaveLength(1)
+  })
+
   it("says when it isn't a 3MF, or can't be read", async () => {
     await expect(parse3MF(new Uint8Array(100))).rejects.toThrow(/isn't a ZIP archive/)
     await expect(parse3MF(await zip({ '_rels/.rels': RELS }))).rejects.toThrow(/no model part '\/3D\/3dmodel.model'/)
+    // an object made of itself would never finish
+    const loop = '<resources><object id="1"><components><component objectid="2"/></components></object>' +
+      '<object id="2"><components><component objectid="1"/></components></object></resources><build><item objectid="1"/></build>'
+    await expect(parse3MF(await zip({ '_rels/.rels': RELS, '3D/3dmodel.model': model3mf(loop) }))).rejects.toThrow(/object 1 is made of itself/)
     const secret = model3mf('<resources/><build/>', 'xmlns:sc="http://schemas.microsoft.com/3dmanufacturing/securecontent/2019/04" requiredextensions="sc"')
     await expect(parse3MF(await zip({ '_rels/.rels': RELS, '3D/3dmodel.model': secret }))).rejects.toThrow(/encrypted/)
   })

@@ -8,29 +8,13 @@ import { Texture } from '../material/Texture.js'
 import { fail, warnOnce } from '../validate.js'
 import { creaseGeometry } from './crease.js'
 import { modelNamed, toScene } from './common.js'
+import { header } from './plyheader.js'
 
 /** @import { Settings } from './common.js' */
 /** @import { Model } from '../gltf/Model.js' */
-
-/**
- * @typedef {object} Property
- * @property {string} name
- * @property {string} type its numbers' type - for a list, its items'
- * @property {string | null} count a list's count type, or null for a single number
- */
-
-/**
- * @typedef {object} Element
- * @property {string} name
- * @property {number} count
- * @property {Property[]} properties
- */
+/** @import { Element } from './plyheader.js' */
 
 const SIZES = { int8: 1, uint8: 1, int16: 2, uint16: 2, int32: 4, uint32: 4, float32: 4, float64: 8 }
-const TYPES = { char: 'int8', uchar: 'uint8', short: 'int16', ushort: 'uint16', int: 'int32', uint: 'uint32', float: 'float32', double: 'float64',
-  int8: 'int8', uint8: 'uint8', int16: 'int16', uint16: 'uint16', int32: 'int32', uint32: 'uint32', float32: 'float32', float64: 'float64' }
-/** @type {Record<string, string>} */
-const TYPE_OF = TYPES
 /** @type {Record<string, number>} */
 const SIZE_OF = SIZES
 // integer colours are out of their type's top
@@ -82,40 +66,6 @@ export async function parse(bytes, s, name) {
 }
 
 /**
- * The header: format, elements with their properties, and a texture's file from a comment.
- * @param {Uint8Array} bytes @param {string} owner
- */
-export function header(bytes, owner) {
-  const head = new TextDecoder('latin1').decode(bytes.subarray(0, Math.min(bytes.length, 65536)))
-  if (!/^ply\r?\n/.test(head)) fail(owner, "this isn't a PLY file - it doesn't start 'ply'")
-  const end = /end_header[ \t]*\r?\n/.exec(head)
-  if (!end) fail(owner, "the header has no 'end_header'")
-  const lines = head.slice(0, /** @type {RegExpExecArray} */ (end).index).split(/\r?\n/)
-  let format = ''
-  let textureFile = null
-  /** @type {Element[]} */
-  const elements = []
-  for (const line of lines) {
-    const w = line.trim().split(/\s+/)
-    if (w[0] === 'format') format = w[1]
-    else if (w[0] === 'comment' && /^texturefile$/i.test(w[1] ?? '')) textureFile = w.slice(2).join(' ')
-    else if (w[0] === 'element') elements.push({ name: w[1], count: Number(w[2]), properties: [] })
-    else if (w[0] === 'property') {
-      const element = elements.at(-1)
-      if (!element) fail(owner, `a property comes before any element: '${line}'`)
-      const list = w[1] === 'list'
-      const type = TYPE_OF[list ? w[3] : w[1]]
-      const count = list ? TYPE_OF[w[2]] : null
-      if (!type || (list && !count)) fail(owner, `a property of a type it doesn't know: '${line}'`)
-      ;/** @type {Element} */ (element).properties.push({ name: list ? w[4] : w[2], type, count })
-    }
-  }
-  if (!['ascii', 'binary_little_endian', 'binary_big_endian'].includes(format)) fail(owner, `a format it doesn't know: '${format || '(none)'}'`)
-  const bodyStart = new TextEncoder().encode(head.slice(0, /** @type {RegExpExecArray} */ (end).index + /** @type {RegExpExecArray} */ (end)[0].length)).length
-  return { format, elements, textureFile, bodyStart }
-}
-
-/**
  * Each element's properties, by name: numbers in a Float64Array a property, lists as arrays.
  * @typedef {Map<string, Map<string, Float64Array | number[][]>>} Data
  */
@@ -157,6 +107,7 @@ function readBinary(bytes, at, elements, little, owner) {
         if (p.readCount) {
           const n = p.readCount(o)
           o += p.countSize
+          if (n < 0 || o + n * p.size > bytes.length) fail(owner, `the file ends part way through its '${e.name}' elements (${i} of ${e.count}) - is it cut short?`)
           const list = new Array(n)
           for (let k = 0; k < n; k++, o += p.size) list[k] = p.read(o)
           ;/** @type {number[][]} */ (p.column).push(list)

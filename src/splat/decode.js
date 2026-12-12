@@ -86,6 +86,7 @@ export async function decode(bytes, format, s, owner, warnAbout = {}, beside = n
   else if (format === 'ply') d = (await import('./plysplat.js')).read(bytes, owner, s.shDegree)
   else if (format === 'spz') d = await (await import('./spz.js')).read(bytes, owner, s.shDegree)
   else d = await (await import('./sog.js')).read(bytes, owner, s.shDegree, beside)
+  d = finite(d, owner, warnAbout)
   if (d.count > s.maxSplats) d = keepMost(d, s.maxSplats)
   const up = s.up ?? UP[format]
   if (orient(d, up, s.scale)) warnOnce(warnAbout, `${owner}: its view-dependent colour isn't kept with up: 'z' yet - it shows the colour seen straight on (shDegree: 0 says that's wanted)`)
@@ -112,19 +113,48 @@ export function keepMost(d, n) {
   const cut = Float32Array.from(score).sort()[count - n]
   let level = n
   for (let i = 0; i < count; i++) if (score[i] > cut) level--
-  const out = splatData(n, d.sh ? d.shDegree : 0)
-  out.antialiased = d.antialiased
-  const k = d.sh ? d.sh.length / count : 0
-  let j = 0
-  for (let i = 0; i < count && j < n; i++) {
+  const kept = new Uint32Array(n)
+  for (let i = 0, j = 0; i < count && j < n; i++) {
     if (score[i] < cut || (score[i] === cut && level-- <= 0)) continue
+    kept[j++] = i
+  }
+  return subset(d, kept)
+}
+
+/**
+ * A capture without the splats that can't be drawn: any whose centre, radii, turn, opacity or colour
+ * isn't a number - training leaves a few in some files - said once.
+ * @param {SplatData} d @param {string} owner @param {object} warnAbout
+ * @returns {SplatData}
+ */
+function finite(d, owner, warnAbout) {
+  const { count, positions: p, scales: s, rotations: q, colors: c } = d
+  const kept = new Uint32Array(count)
+  let n = 0
+  for (let i = 0; i < count; i++) {
+    const a = i * 3, b = i * 4
+    // a sum is a number only when all of it is
+    if (Number.isFinite(p[a] + p[a + 1] + p[a + 2] + s[a] + s[a + 1] + s[a + 2] + q[b] + q[b + 1] + q[b + 2] + q[b + 3] + d.opacities[i] + c[a] + c[a + 1] + c[a + 2])) kept[n++] = i
+  }
+  if (n === count) return d
+  if (!n) fail(owner, `none of its ${count.toLocaleString('en')} splats has numbers for its centre, size and colour - is it another format?`)
+  warnOnce(warnAbout, `${owner}: ${(count - n).toLocaleString('en')} of its ${count.toLocaleString('en')} splats aren't numbers (NaN or infinite) - left out`)
+  return subset(d, kept.subarray(0, n))
+}
+
+/** These splats of a capture, in this order. @param {SplatData} d @param {Uint32Array} which @returns {SplatData} */
+function subset(d, which) {
+  const out = splatData(which.length, d.sh ? d.shDegree : 0)
+  out.antialiased = d.antialiased
+  const k = d.sh ? d.sh.length / d.count : 0
+  for (let j = 0; j < which.length; j++) {
+    const i = which[j]
     out.positions.set(d.positions.subarray(i * 3, i * 3 + 3), j * 3)
-    out.scales.set(s.subarray(i * 3, i * 3 + 3), j * 3)
+    out.scales.set(d.scales.subarray(i * 3, i * 3 + 3), j * 3)
     out.rotations.set(d.rotations.subarray(i * 4, i * 4 + 4), j * 4)
     out.opacities[j] = d.opacities[i]
     out.colors.set(d.colors.subarray(i * 3, i * 3 + 3), j * 3)
     if (k) /** @type {Uint8Array} */ (out.sh).set(/** @type {Uint8Array} */ (d.sh).subarray(i * k, (i + 1) * k), j * k)
-    j++
   }
   return out
 }
@@ -159,9 +189,11 @@ export function nameOfUrl(url) {
   const parts = url.split(/[?#]/)[0].split('/')
   let file = parts.pop() ?? ''
   if (/^meta\.json$/i.test(file) && parts.length) file = parts.pop() ?? file
+  file = file.replace(/\.[^.]*$/, '')
   try {
-    return decodeURIComponent(file.replace(/\.[^.]*$/, '')) || 'splats'
+    return decodeURIComponent(file) || 'splats'
   } catch {
+    // a '%' that isn't an escape: the name as it is
     return file || 'splats'
   }
 }

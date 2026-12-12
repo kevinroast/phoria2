@@ -32,7 +32,7 @@ export async function read(bytes, owner, maxDegree, beside) {
   } else if (beside) {
     file = beside
   } else {
-    return fail(owner, "this is an unbundled SOG's meta.json - its images are files beside it, so load it by its url (loadSplats)")
+    return fail(owner, "this is an unbundled SOG's meta.json - its images are files beside it, so it loads from its url, not from its bytes")
   }
   const meta = json(bytes[0] === 0x50 ? await file('meta.json') : bytes, owner)
   const v3 = meta.version === 3
@@ -42,6 +42,18 @@ export async function read(bytes, owner, maxDegree, beside) {
   if (meta.model === '2dgs') fail(owner, "it is a 2D Gaussian (2DGS) capture, which isn't drawn")
   const count = meta.count
   if (!Number.isInteger(count) || count < 1) fail(owner, `its meta.json gives ${count} splats`)
+  // what the images are read by: each part's files, and the tables their bytes look up
+  const part = (/** @type {string} */ name, /** @type {number} */ files, /** @type {boolean} */ table) => {
+    const p = meta[name]
+    const whole = p && Array.isArray(p.files) && p.files.length >= files && p.files.every((/** @type {unknown} */ f) => typeof f === 'string') && (!table || (Array.isArray(p.codebook) && p.codebook.length >= 256))
+    if (!whole) fail(owner, `its meta.json's '${name}' is missing, or lacks its ${files > 1 ? `${files} files` : 'file'}${table ? ' or its table of 256 values' : ''} - the SOG is damaged`)
+  }
+  part('means', 2, false)
+  part('scales', 1, true)
+  part('quats', 1, false)
+  part('sh0', 1, true)
+  if (meta.shN) part('shN', 2, true)
+  if (![meta.means.mins, meta.means.maxs].every((r) => Array.isArray(r) && r.length >= 3 && r.every(Number.isFinite))) fail(owner, "its meta.json's 'means' has no range (mins and maxs) - the SOG is damaged")
 
   /** An image's RGBA bytes, checked to have a pixel a splat. @param {{ files: string[] }} part @param {number} i */
   const image = async (part, i = 0) => {

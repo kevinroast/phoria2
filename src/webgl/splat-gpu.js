@@ -16,6 +16,8 @@ import { warnOnce } from '../validate.js'
  * How a capture is drawn this time.
  * @typedef {object} SplatDraw
  * @property {Geometry} geometry its centres - its GPU copies are freed when this is disposed
+ * @property {object} key whose drawing this is - a node, as one renderer draws it: each keeps an order
+ *   of its own, so copies of a capture, each seen from its own side, don't take turns at one
  * @property {Float32Array | number[]} modelView @property {Float32Array | number[]} projection
  * @property {number} width @property {number} height the target's size, in device pixels
  * @property {boolean} linear the target takes linear light
@@ -105,7 +107,8 @@ out vec2 vPosition;         // where in the gaussian, in standard deviations alo
 flat out uint vIndex;
 #endif
 
-// the quad reaches this many standard deviations: past it a splat adds under 1/255 at full opacity
+// the quad reaches this many standard deviations: where a splat has faded to under a fiftieth of its
+// opacity (e^-4) - the cut the viewers it follows make
 const float REACH = 2.8284271;
 
 void main() {
@@ -120,9 +123,15 @@ void main() {
   }
   vec4 view = uModelView * vec4(centre, 1.0);
   vec4 clip = uProjection * view;
-  // behind the camera, or well outside the view: no quad
+  // behind the camera, past the near or far plane - or, in a picture, well outside it: no quad
+  bool outside = clip.w <= 0.0 || clip.z < -clip.w || clip.z > clip.w;
+#ifndef PICK
+  // (a pick's view is a few pixels round the pointer: a big splat centred outside them may still
+  // cover it, so there every splat ahead keeps its quad)
   float edge = 1.2 * clip.w;
-  if (clip.w <= 0.0 || clip.x < -edge || clip.x > edge || clip.y < -edge || clip.y > edge || clip.z < -clip.w || clip.z > clip.w) {
+  outside = outside || clip.x < -edge || clip.x > edge || clip.y < -edge || clip.y > edge;
+#endif
+  if (outside) {
     gl_Position = vec4(0.0, 0.0, 2.0, 1.0);
     return;
   }
@@ -153,7 +162,7 @@ void main() {
   c00 += 0.3;
   c11 += 0.3;
   float det = c00 * c11 - c01 * c01;
-  float opacity = uOpacity * float(a.w >> 24u) / 255.0;
+  float opacity = uOpacity * float((b.w >> 16u) & 255u) / 255.0;
   if (uAntialiased) opacity *= sqrt(max(det0 / det, 0.0));
   // the ellipse's axes: the eigenvectors and the square roots of the eigenvalues
   float mid = 0.5 * (c00 + c11), radius = length(vec2(0.5 * (c00 - c11), c01));
@@ -167,10 +176,14 @@ void main() {
   vPosition = corner * REACH;
   vec2 offset = (vPosition.x * major + vPosition.y * minor) * 2.0 / uViewport;
   gl_Position = vec4(clip.xy / clip.w + offset, clip.z / clip.w, 1.0);
-  uint rgba = a.w;
-  vColor = vec4(float(rgba & 255u), float((rgba >> 8u) & 255u), float((rgba >> 16u) & 255u), 255.0) / 255.0;
+  // its base colour, ten bits a channel from -1 in steps of 1/255: training leaves it outside 0-1 where
+  // the harmonics bring it back, so it is held to what shows only once they are added
+  uint rgb = a.w;
+  vColor = vec4(vec3(float(rgb & 1023u), float((rgb >> 10u) & 1023u), float((rgb >> 20u) & 1023u)) / 255.0 - 1.0, 1.0);
 #if SH_DEGREE > 0
   vColor.rgb = max(vColor.rgb + viewColour(i, uOrtho ? uLook : normalize(centre - uEye)), 0.0);
+#else
+  vColor.rgb = clamp(vColor.rgb, 0.0, 1.0);
 #endif
   vColor.a = opacity;
 #ifdef PICK
@@ -215,17 +228,29 @@ void main() {
 `
 
 /**
- * A capture's GPU copies, and the order last sorted.
- * @typedef {object} Copies
- * @property {WebGLTexture} texture @property {WebGLTexture | null} sh its harmonics, where it has them
- * @property {WebGLVertexArrayObject} vao @property {WebGLBuffer} order
- * @property {Uint32Array} indices @property {Float32Array} depths @property {Uint32Array} counts
+ * The order a capture's splats are drawn in, for one drawing of it (a SplatDraw's key): what depends
+ * on where it is seen from.
+ * @typedef {object} Order
+ * @property {number} id @property {WebGLVertexArrayObject} vao @property {WebGLBuffer} buffer
+ * @property {Uint32Array} indices
  * @property {Float64Array} row the depth row last sorted by, or asked to be
  * @property {boolean} sorted
- * @property {Worker | null} worker sorting a big capture off the main thread, once made
  * @property {boolean} pending a sort asked of the worker, not back yet
  * @property {Uint32Array | null} fresh its answer, to upload at the next draw
  * @property {Uint32Array | null} spare the order before it, sent back to the worker to sort into
+ */
+
+/**
+ * A capture's GPU copies - the splats themselves, shared by everything that draws them - and each
+ * drawing's order. It holds nothing of the capture's own, so the capture can be collected.
+ * @typedef {object} Copies
+ * @property {number} count
+ * @property {WebGLTexture} texture @property {WebGLTexture | null} sh its harmonics, where it has them
+ * @property {Float32Array} depths @property {Uint32Array} counts the main-thread sort's scratch
+ * @property {WeakMap<object, Order>} orderOf @property {Map<number, Order>} orders every order, by id
+ * @property {number} nextId
+ * @property {Worker | null} worker sorting a big capture off the main thread, once made - for all its orders
+ * @property {boolean} freed
  * @property {() => void} unwatch stop listening for its geometry's disposal
  */
 
@@ -256,8 +281,10 @@ function half(v) {
 }
 
 /**
- * The splats packed, two texels a splat: x, y, z as float bits and r, g, b, opacity as bytes; then the
- * turn as four halves and the radii as three.
+ * The splats packed, two texels a splat: x, y, z as float bits and r, g, b in ten bits each - 255 steps
+ * to 1, from -1 up to 3, so a colour of whole bytes is kept exactly and one outside 0-1 isn't cut short
+ * before its harmonics are added; then the turn as four halves, the radii as three, and the opacity
+ * as a byte.
  * @param {SplatData} d @returns {Uint32Array}
  */
 export function pack(d) {
@@ -265,17 +292,18 @@ export function pack(d) {
   const out = new Uint32Array(rows * ROW * 8)
   const f = new Float32Array(out.buffer)
   const byte = (/** @type {number} */ v) => Math.max(0, Math.min(255, Math.round(v * 255)))
+  const ten = (/** @type {number} */ v) => Math.max(0, Math.min(1023, Math.round((v + 1) * 255)))
   for (let i = 0; i < d.count; i++) {
     const o = i * 8
     f[o] = d.positions[i * 3]
     f[o + 1] = d.positions[i * 3 + 1]
     f[o + 2] = d.positions[i * 3 + 2]
-    out[o + 3] = (byte(d.colors[i * 3]) | (byte(d.colors[i * 3 + 1]) << 8) | (byte(d.colors[i * 3 + 2]) << 16) | (byte(d.opacities[i]) << 24)) >>> 0
+    out[o + 3] = (ten(d.colors[i * 3]) | (ten(d.colors[i * 3 + 1]) << 10) | (ten(d.colors[i * 3 + 2]) << 20)) >>> 0
     const q = d.rotations, s = d.scales
     out[o + 4] = (half(q[i * 4]) | (half(q[i * 4 + 1]) << 16)) >>> 0
     out[o + 5] = (half(q[i * 4 + 2]) | (half(q[i * 4 + 3]) << 16)) >>> 0
     out[o + 6] = (half(s[i * 3]) | (half(s[i * 3 + 1]) << 16)) >>> 0
-    out[o + 7] = half(s[i * 3 + 2])
+    out[o + 7] = (half(s[i * 3 + 2]) | (byte(d.opacities[i]) << 16)) >>> 0
   }
   return out
 }
@@ -352,7 +380,7 @@ onmessage = ({ data }) => {
   if (data.positions) { positions = data.positions; count = data.count; depths = new Float32Array(count); return }
   const out = data.out && data.out.length === count ? data.out : new Uint32Array(count)
   sortSplats(positions, count, data.row, out, depths, counts)
-  postMessage(out, [out.buffer])
+  postMessage({ id: data.id, out }, [out.buffer])
 }`
 /** @type {string | null} */
 let workerUrl = null
@@ -379,8 +407,13 @@ export class SplatDrawer {
     this.copies = new WeakMap()
     /** Every capture's copies, for dispose(). @type {Set<Copies>} */
     this.all = new Set()
-    // a capture dropped without dispose(): its copies freed once it is collected
-    this.collected = typeof FinalizationRegistry === 'undefined' ? null : new FinalizationRegistry((/** @type {Copies} */ c) => this.#free(c))
+    /** The most splats a capture can have here: a texture row holds 1,024, and a texture so many rows. */
+    this.most = (gl.getParameter(gl.MAX_TEXTURE_SIZE) || Infinity) * ROW
+    /** Whose order a pick draws in, for a capture nothing has drawn yet. */
+    this.pickKey = {}
+    // a capture - or a node drawing one - dropped without dispose(): what was made for it is freed
+    // once it is collected. What frees it holds neither, or they never would be
+    this.collected = typeof FinalizationRegistry === 'undefined' ? null : new FinalizationRegistry((/** @type {() => void} */ free) => free())
   }
 
   /**
@@ -389,17 +422,18 @@ export class SplatDrawer {
    * @returns {number} draw calls
    */
   draw(data, how, gs) {
-    if (!data.count) return 0
+    if (!data.count || this.#tooMany(data)) return 0
     const gl = this.gl
     const { linear, opacity } = how
     const c = this.#copiesOf(data, how.geometry)
+    const o = this.#orderOf(c, how.key)
     // a worker's order, back: drawn from now (its old buffer goes back to it, to sort into next)
-    if (c.fresh) {
-      const fresh = c.fresh
-      c.fresh = null
-      c.spare = c.indices
-      c.indices = fresh
-      gl.bindBuffer(gl.ARRAY_BUFFER, c.order)
+    if (o.fresh) {
+      const fresh = o.fresh
+      o.fresh = null
+      o.spare = o.indices
+      o.indices = fresh
+      gl.bindBuffer(gl.ARRAY_BUFFER, o.buffer)
       gl.bufferSubData(gl.ARRAY_BUFFER, 0, fresh)
     }
     // sorted again when the view turns: the depth row is all the order depends on. The first sort is
@@ -407,19 +441,19 @@ export class SplatDrawer {
     // or two behind the view while it turns
     const modelView = how.modelView
     const row = [modelView[2], modelView[6], modelView[10], modelView[14]]
-    if (!c.sorted || (!c.pending && row.some((v, k) => Math.abs(v - c.row[k]) > 1e-4 * (k === 3 ? Math.max(1, Math.abs(c.row[3])) : 1)))) {
-      c.row.set(row)
-      const worker = c.sorted ? this.#workerFor(data, c) : null
+    if (!o.sorted || (!o.pending && row.some((v, k) => Math.abs(v - o.row[k]) > 1e-4 * (k === 3 ? Math.max(1, Math.abs(o.row[3])) : 1)))) {
+      o.row.set(row)
+      const worker = o.sorted ? this.#workerFor(data, c) : null
       if (worker) {
-        c.pending = true
-        const out = c.spare
-        c.spare = null
-        worker.postMessage({ row, out }, out ? [out.buffer] : [])
+        o.pending = true
+        const out = o.spare
+        o.spare = null
+        worker.postMessage({ id: o.id, row, out }, out ? [out.buffer] : [])
       } else {
-        sortSplats(data.positions, data.count, row, c.indices, c.depths, c.counts)
-        c.sorted = true
-        gl.bindBuffer(gl.ARRAY_BUFFER, c.order)
-        gl.bufferSubData(gl.ARRAY_BUFFER, 0, c.indices)
+        sortSplats(data.positions, data.count, row, o.indices, c.depths, c.counts)
+        o.sorted = true
+        gl.bindBuffer(gl.ARRAY_BUFFER, o.buffer)
+        gl.bufferSubData(gl.ARRAY_BUFFER, 0, o.indices)
       }
     }
     // with its view-dependent colour: a shader of its own for each degree
@@ -441,7 +475,7 @@ export class SplatDrawer {
     gs.set(gl.CULL_FACE, false)
     gs.set(gl.BLEND, true)
     gs.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
-    this.programs.bound.bindVertexArray(c.vao)
+    this.programs.bound.bindVertexArray(o.vao)
     gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, data.count)
     this.programs.bound.bindVertexArray(null)
     return 1
@@ -450,18 +484,19 @@ export class SplatDrawer {
   /**
    * Draw a capture into the pick target - bound, depth tested and written, not blended - each splat
    * that looks solid enough as its number, so the nearest under the pointer is the one read back.
-   * @param {SplatData} data @param {SplatDraw} how @param {number} id the pick's number for the capture
+   * @param {SplatData} data @param {Omit<SplatDraw, 'key'>} how @param {number} id the pick's number for the capture
    */
   pick(data, how, id) {
-    if (!data.count) return
+    if (!data.count || this.#tooMany(data)) return
     const gl = this.gl
     const c = this.#copiesOf(data, how.geometry)
-    // never drawn yet: any order will do, with depth testing - but every splat in it
-    if (!c.sorted) {
-      for (let i = 0; i < data.count; i++) c.indices[i] = i
-      c.sorted = true
-      gl.bindBuffer(gl.ARRAY_BUFFER, c.order)
-      gl.bufferSubData(gl.ARRAY_BUFFER, 0, c.indices)
+    // depth tested, so any order does: one a draw has made - else its own, the splats as they come
+    let o = c.orders.values().next().value
+    if (!o) {
+      o = this.#orderOf(c, this.pickKey)
+      for (let i = 0; i < data.count; i++) o.indices[i] = i
+      gl.bindBuffer(gl.ARRAY_BUFFER, o.buffer)
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, o.indices)
     }
     // its colour doesn't matter: never its harmonics
     const program = this.programs.ready('splats-pick', ['PICK', `PICK_ALPHA ${PICK_ALPHA.toFixed(3)}`, 'SH_DEGREE 0', 'SH_TEXELS 0'], [VERTEX, FRAGMENT])
@@ -470,14 +505,24 @@ export class SplatDrawer {
     this.#setUniforms(program, data, c, how, how.opacity)
     program.set('uPickId', id)
     gl.disable(gl.CULL_FACE)
-    this.programs.bound.bindVertexArray(c.vao)
+    this.programs.bound.bindVertexArray(o.vao)
     gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, data.count)
     this.programs.bound.bindVertexArray(null)
   }
 
   /**
+   * More splats than this GPU's textures hold: left out, saying how many it can take.
+   * @param {SplatData} data
+   */
+  #tooMany(data) {
+    if (data.count <= this.most) return false
+    warnOnce(data, `a capture of ${data.count.toLocaleString('en')} splats is more than this GPU can hold (${this.most.toLocaleString('en')}) - it isn't drawn; load it with maxSplats: ${this.most}`)
+    return true
+  }
+
+  /**
    * @param {import('./programs.js').Program} program @param {SplatData} data @param {Copies} c
-   * @param {SplatDraw} how @param {number} opacity
+   * @param {Omit<SplatDraw, 'key'>} how @param {number} opacity
    */
   #setUniforms(program, data, c, how, opacity) {
     program.set('uSplats', c.texture)
@@ -490,8 +535,8 @@ export class SplatDrawer {
   }
 
   /**
-   * The worker sorting a big capture, made the first time it's wanted - none for a small one, or
-   * where there are no workers (or none may be made from a blob).
+   * The worker sorting a big capture - for every order of it, one after another - made the first time
+   * it's wanted: none for a small one, or where there are no workers (or none may be made from a blob).
    * @param {SplatData} data @param {Copies} c @returns {Worker | null}
    */
   #workerFor(data, c) {
@@ -502,17 +547,21 @@ export class SplatDrawer {
       // its own copy of the centres: the capture's stay where they are
       const positions = data.positions.slice(0, data.count * 3)
       worker.postMessage({ positions, count: data.count }, [positions.buffer])
-      worker.onmessage = ({ data: order }) => {
-        c.pending = false
-        c.fresh = order
+      worker.onmessage = ({ data: { id, out } }) => {
+        // (an order freed while its sort was out has nothing to take it)
+        const o = c.orders.get(id)
+        if (!o) return
+        o.pending = false
+        o.fresh = out
         this.onSorted()
       }
       worker.onerror = () => {
-        // sorted here from now
+        // sorted here from now - drawn again, so what was asked of it is
         worker.terminate()
         c.worker = null
-        c.pending = false
+        for (const o of c.orders.values()) o.pending = false
         workersFail()
+        this.onSorted()
       }
       c.worker = worker
     } catch {
@@ -524,7 +573,7 @@ export class SplatDrawer {
   /** @param {SplatData} data @param {Geometry} geometry @returns {Copies} */
   #copiesOf(data, geometry) {
     let c = this.copies.get(data)
-    if (c) return c
+    if (c && !c.freed) return c
     const gl = this.gl
     const rows = Math.ceil(data.count / ROW)
     const texture = /** @type {WebGLTexture} */ (gl.createTexture())
@@ -549,50 +598,74 @@ export class SplatDrawer {
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32UI, ROW * SH_TEXELS[data.shDegree], rows, 0, gl.RGBA_INTEGER, gl.UNSIGNED_INT, shPacked)
     }
     gl.bindTexture(gl.TEXTURE_2D, null)
-    const indices = new Uint32Array(data.count)
-    const order = /** @type {WebGLBuffer} */ (gl.createBuffer())
-    const vao = /** @type {WebGLVertexArrayObject} */ (gl.createVertexArray())
-    this.programs.bound.bindVertexArray(vao)
-    gl.bindBuffer(gl.ARRAY_BUFFER, order)
-    gl.bufferData(gl.ARRAY_BUFFER, indices.byteLength, gl.DYNAMIC_DRAW)
-    gl.enableVertexAttribArray(0)
-    gl.vertexAttribIPointer(0, 1, gl.UNSIGNED_INT, 4, 0)
-    gl.vertexAttribDivisor(0, 1)
-    this.programs.bound.bindVertexArray(null)
-    c = { texture, sh, vao, order, indices, depths: new Float32Array(data.count), counts: new Uint32Array(65536), row: new Float64Array(4), sorted: false, worker: null, pending: false, fresh: null, spare: null, unwatch: () => {} }
+    c = { count: data.count, texture, sh, depths: new Float32Array(data.count), counts: new Uint32Array(65536), orderOf: new WeakMap(), orders: new Map(), nextId: 1, worker: null, freed: false, unwatch: () => {} }
     const copies = c
     // freed with its geometry - node.dispose() - or once the capture is collected
-    c.unwatch = geometry.onDispose(() => {
-      if (this.copies.get(data) !== copies) return
-      this.copies.delete(data)
-      this.#free(copies)
-    })
-    this.collected?.register(data, c, c)
+    const free = () => this.#free(copies)
+    c.unwatch = geometry.onDispose(free)
+    this.collected?.register(data, free, c)
     this.copies.set(data, c)
     this.all.add(c)
     return c
   }
 
-  /** A capture's GPU copies and worker, freed. @param {Copies} c */
+  /**
+   * A drawing's order of a capture, made when first drawn: a buffer of the splats' numbers, an
+   * instance each.
+   * @param {Copies} c @param {object} key @returns {Order}
+   */
+  #orderOf(c, key) {
+    const known = c.orderOf.get(key)
+    if (known) return known
+    const gl = this.gl
+    const buffer = /** @type {WebGLBuffer} */ (gl.createBuffer())
+    const vao = /** @type {WebGLVertexArrayObject} */ (gl.createVertexArray())
+    this.programs.bound.bindVertexArray(vao)
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffer)
+    gl.bufferData(gl.ARRAY_BUFFER, c.count * 4, gl.DYNAMIC_DRAW)
+    gl.enableVertexAttribArray(0)
+    gl.vertexAttribIPointer(0, 1, gl.UNSIGNED_INT, 4, 0)
+    gl.vertexAttribDivisor(0, 1)
+    this.programs.bound.bindVertexArray(null)
+    /** @type {Order} */
+    const order = { id: c.nextId++, vao, buffer, indices: new Uint32Array(c.count), row: new Float64Array(4), sorted: false, pending: false, fresh: null, spare: null }
+    c.orderOf.set(key, order)
+    c.orders.set(order.id, order)
+    // a copy of the node dropped without dispose(): its order freed once it is collected
+    if (key !== this.pickKey) this.collected?.register(key, () => this.#freeOrder(c, order), order)
+    return order
+  }
+
+  /** @param {Copies} c @param {Order} o */
+  #freeOrder(c, o) {
+    if (!c.orders.delete(o.id)) return
+    this.collected?.unregister(o)
+    this.programs.bound.forget(o.vao)
+    this.gl.deleteBuffer(o.buffer)
+    this.gl.deleteVertexArray(o.vao)
+  }
+
+  /** A capture's GPU copies, orders and worker, freed. @param {Copies} c */
   #free(c) {
     if (!this.all.delete(c)) return
     const gl = this.gl
+    c.freed = true
     c.unwatch()
     this.collected?.unregister(c)
     c.worker?.terminate()
-    this.programs.bound.forget(c.vao)
+    for (const o of [...c.orders.values()]) this.#freeOrder(c, o)
     gl.deleteTexture(c.texture)
     if (c.sh) gl.deleteTexture(c.sh)
-    gl.deleteBuffer(c.order)
-    gl.deleteVertexArray(c.vao)
   }
 
   /** A lost context restored: the copies are gone with it. */
   reset() {
     for (const c of this.all) {
+      c.freed = true
       c.worker?.terminate()
       c.unwatch()
       this.collected?.unregister(c)
+      for (const o of c.orders.values()) this.collected?.unregister(o)
     }
     this.copies = new WeakMap()
     this.all = new Set()

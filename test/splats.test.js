@@ -9,7 +9,7 @@ import { loadModel, parseModel } from '../src/models/index.js'
 import { splatData } from '../src/splat/data.js'
 import { coreBox } from '../src/splat/Splats.js'
 import { eyeIn, pack, packSH, planeInModel, sortSplats } from '../src/webgl/splat-gpu.js'
-import { fakeCanvas, fakeGL } from './fakes.js'
+import { fakeCanvas, fakeGL, preprocess } from './fakes.js'
 
 /** A capture of n splats along x, from 0 to n - 1. */
 function line(n) {
@@ -83,10 +83,51 @@ describe('splats on the GPU', () => {
     const p = pack(d)
     expect(p.length).toBe(1024 * 8)
     expect(new Float32Array(p.buffer, 8 * 4, 3)).toEqual(new Float32Array([1, 0, 0]))
-    expect(p[8 + 3] >>> 0).toBe((255 | (128 << 8) | (0 << 16) | (255 << 24)) >>> 0)
-    // halves: 0.70710678 is 0x39a8, 0.1 is 0x2e66
+    // colours ten bits each, 255 to 1 from -1: 1, 0.5 and 0 are 510, 383 and 255
+    expect(p[8 + 3] >>> 0).toBe((510 | (383 << 10) | (255 << 20)) >>> 0)
+    // halves: 0.70710678 is 0x39a8, 0.1 is 0x2e66 - and the opacity's byte above the last radius
     expect(p[8 + 5]).toBe((0x39a8 | (0x39a8 << 16)) >>> 0)
     expect(p[8 + 6]).toBe((0x2e66 | (0x2e66 << 16)) >>> 0)
+    expect(p[8 + 7]).toBe((0x2e66 | (255 << 16)) >>> 0)
+  })
+
+  it('keeps a base colour outside 0-1 - where training leaves it for the harmonics to bring back - and a byte\'s exactly', () => {
+    const d = line(2)
+    d.colors.set([1.8, -0.3, 200 / 255, 5, -4, 0.5])
+    const p = pack(d)
+    const colour = (i) => [p[i * 8 + 3] & 1023, (p[i * 8 + 3] >> 10) & 1023, (p[i * 8 + 3] >> 20) & 1023].map((c) => c / 255 - 1)
+    expect(colour(0)[0]).toBeCloseTo(1.8, 2)
+    expect(colour(0)[1]).toBeCloseTo(-0.3, 2)
+    expect(colour(0)[2] * 255).toBeCloseTo(200, 9)
+    // held to what ten bits reach: -1 to 3
+    expect(colour(1).slice(0, 2).map((c) => +c.toFixed(2))).toEqual([3.01, -1])
+  })
+
+  it('leaves out a capture of more splats than the GPU\'s textures hold, saying how many it takes', async () => {
+    const { gl, drawLog } = fakeGL()
+    const small = new Proxy(gl, {
+      get(target, key) {
+        if (key === 'getParameter') return (name) => (name === target.MAX_TEXTURE_SIZE ? 2 : target.getParameter(name))
+        const v = target[key]
+        return typeof v === 'function' ? v.bind(target) : v
+      },
+    })
+    const renderer = new WebGLRenderer({ canvas: fakeCanvas(small) })
+    renderer.setSize(64, 64)
+    let loaded = 0
+    renderer.onReady = () => loaded++
+    const scene = new Scene()
+    scene.add(new Splats({ splats: line(2049) }))
+    const camera = new PerspectiveCamera({ position: [150, 0, 400], target: [150, 0, 0], aspect: 1 })
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    renderer.render(scene, camera)
+    await vi.waitFor(() => expect(loaded).toBeGreaterThan(0))
+    const from = drawLog.length
+    renderer.render(scene, camera)
+    renderer.render(scene, camera)
+    expect(drawLog.slice(from).filter((d) => d.call === 'drawArraysInstanced' && d.count === 4)).toHaveLength(0)
+    expect(warn.mock.calls.flat().filter((m) => /a capture of 2,049 splats is more than this GPU can hold \(2,048\).*maxSplats: 2048/.test(m))).toHaveLength(1)
+    warn.mockRestore()
   })
 
   it('sorts back to front - the furthest along the view first', () => {
@@ -130,6 +171,42 @@ describe('splats on the GPU', () => {
     camera.lookAt([150, 0, 0])
     renderer.render(scene, camera)
     expect(calls).toHaveLength(2)
+  })
+
+  it('keeps an order for each node drawing a capture: copies seen from different sides don\'t sort it in turns', async () => {
+    const { gl, live, sources } = fakeGL()
+    let sorts = 0
+    const proxy = new Proxy(gl, {
+      get(target, key) {
+        if (key === 'bufferSubData') return (...args) => { sorts++; return target[key](...args) }
+        const v = target[key]
+        return typeof v === 'function' ? v.bind(target) : v
+      },
+    })
+    const renderer = new WebGLRenderer({ canvas: fakeCanvas(proxy) })
+    renderer.setSize(64, 64)
+    let loaded = 0
+    renderer.onReady = () => loaded++
+    const scene = new Scene()
+    const node = scene.add(new Splats({ splats: line(300) }))
+    const copy = scene.add(node.clone())
+    copy.rotation.y = 2
+    const camera = new PerspectiveCamera({ position: [150, 0, 400], target: [150, 0, 0], aspect: 1 })
+    renderer.render(scene, camera)
+    await vi.waitFor(() => expect(loaded).toBeGreaterThan(0))
+    renderer.render(scene, camera)
+    // one sort each, then none while nothing moves
+    expect(sorts).toBe(2)
+    renderer.render(scene, camera)
+    renderer.render(scene, camera)
+    expect(sorts).toBe(2)
+    // the capture's splats are sent once, whoever draws them: one texture, a buffer each
+    expect([...live].filter((o) => o.kind === 'texture')).toHaveLength(1)
+    // a pick looks at a few pixels: there a splat keeps its quad however far its centre is from them
+    const vertex = sources.find((s) => s.includes('uSplats') && s.includes('gl_VertexID'))
+    const culls = (defines) => preprocess(vertex.replace(/^(#version[^\n]*\n)/, `$1${defines}`)).lines.join('\n').includes('1.2 * clip.w')
+    expect(culls('#define SH_DEGREE 0\n')).toBe(true)
+    expect(culls('#define SH_DEGREE 0\n#define PICK\n')).toBe(false)
   })
 
   it('packs view-dependent colour only for a capture that has it: its bytes in whole texels a splat', () => {
@@ -243,6 +320,25 @@ describe('Splats in the scene', () => {
     vi.restoreAllMocks()
   })
 
+  it('knows its file before it is in: its src, its JSON - and a copy made meanwhile gets the capture too', async () => {
+    let arrive = () => {}
+    vi.spyOn(globalThis, 'fetch').mockImplementation(() => new Promise((r) => { arrive = () => r(new Response(dotSplat(3))) }))
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const node = new Splats({ src: 'captures/shoe.splat', maxSplats: 5 })
+    expect(node.src).toBe('captures/shoe.splat')
+    expect(node.toJSON()).toMatchObject({ type: 'splats', src: 'captures/shoe.splat', maxSplats: 5 })
+    const copy = node.clone()
+    expect(copy.count).toBe(0)
+    arrive()
+    await Promise.all([node.ready, copy.ready])
+    expect(copy.count).toBe(3)
+    expect(copy.splats).toBe(node.splats)
+    expect(copy.toJSON()).toMatchObject({ src: 'captures/shoe.splat', maxSplats: 5 })
+    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(warn).not.toHaveBeenCalled()
+    vi.restoreAllMocks()
+  })
+
   it('keeps how loadSplats read it, its own scale folded into the node\'s', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(dotSplat(2)))
     const node = await loadSplats('a/plant.splat?v=2', { scale: 2 })
@@ -315,6 +411,12 @@ describe('Splats in the scene', () => {
   })
 
   it('comes from loadModel and parseModel: .splat and .spz files, and a .ply with splats in it, as a Model holding it', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(dotSplat(2)))
+    // (a '%' in a name that isn't an escape is kept as it is)
+    expect((await loadModel('scans/100%.splat')).name).toBe('100%')
+    // a splat .ply, said to be y down as its default already is
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(splatPLY(2)))
+    expect((await loadModel('scans/cap.ply', { up: '-y' })).children[0]).toBeInstanceOf(Splats)
     vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(dotSplat(2)))
     const model = await loadModel('scans/shoe.splat')
     const [node] = model.children

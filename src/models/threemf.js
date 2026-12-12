@@ -262,13 +262,19 @@ class Builder {
    */
   async instance(path, id) {
     const key = `${partName(path)}#${id}`
-    if (!this.#built.has(key)) this.#built.set(key, await this.#object(path, id))
+    if (!this.#built.has(key)) {
+      if (this.#building.has(key)) fail(this.s.owner, `object ${id} is made of itself (a component of its own components) - the file is damaged`)
+      this.#building.add(key)
+      this.#built.set(key, await this.#object(path, id))
+      this.#building.delete(key)
+    }
     const node = this.#built.get(key)
     if (!node) return null
     return node.parent || this.#used.has(node) ? node.clone() : (this.#used.add(node), node)
   }
 
   /** @type {Set<Node>} */ #used = new Set()
+  /** Objects part way through being built: one found again inside itself is a file that never ends. @type {Set<string>} */ #building = new Set()
 
   /** @param {string} path @param {number} id @returns {Promise<Node | null>} */
   async #object(path, id) {
@@ -453,10 +459,12 @@ function colour(text) {
 
 /**
  * The tags of an XML text, in order: [name, attribute text, closing, self-closing]. Enough for 3MF:
- * comments, processing instructions and text between tags are passed over.
+ * comments (and any tags written inside them), processing instructions and text between tags are
+ * passed over.
  * @param {string} xml @returns {Generator<[string, string, boolean, boolean]>}
  */
 function* tags(xml) {
+  if (xml.includes('<!--')) xml = xml.replace(/<!--[\s\S]*?-->/g, '')
   const re = /<(\/?)([A-Za-z_][\w.:-]*)([^>]*?)(\/?)>/g
   for (let m; (m = re.exec(xml));) yield [m[2], m[3], m[1] === '/', m[4] === '/']
 }

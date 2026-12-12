@@ -1403,7 +1403,8 @@ canvas.addEventListener('drop', async (e) => {
 Options (each format takes those that apply to it; one that doesn't is an error naming those that do -
 for glTF, a warning):
 - `up` - which of the file's axes is up, `'y'` or `'z'`. STL and 3MF default to `'z'` (printing and CAD
-  are Z-up; 3MF is by its spec) and are turned the scene's way up; OBJ and PLY default to `'y'`. The turn
+  are Z-up; 3MF is by its spec) and are turned the scene's way up; OBJ and PLY default to `'y'`. A PLY
+  also takes `'-y'`: y down and z forward, as photogrammetry tools (COLMAP) write a scan. The turn
   is in the vertices, not on the nodes, so turning a model yourself doesn't undo it.
 - `scale` - multiplies every position. Units stay the file's: most STL and 3MF files are millimetres,
   so a part 60 mm long is 60 units - `scale: 0.001` for metres, or frame it as it is.

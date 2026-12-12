@@ -410,6 +410,8 @@ export class WebGLRenderer {
   }
   /** Model-view for sorting points back to front. */
   #modelView = new Float32Array(16)
+  /** Each splat node's key to its own drawing order (splat-gpu.js), as this renderer sees it. @type {WeakMap<object, object>} */
+  #splatKeys = new WeakMap()
   /** A cap's material, by colour, so each colour compiles and uploads once. @type {Map<number, Material>} */ #capMaterials = new Map()
   /** Its refine average's name in the context's pool - kept from frame to frame, so never another view's. */
   #refineTarget = `refine-${++renderers}`
@@ -1103,10 +1105,6 @@ export class WebGLRenderer {
   }
 
   /**
-   * @param {DrawItem} item @param {FrameDescription} frame @param {boolean} transparent @param {FrameState} state
-   * @param {'back' | 'front' | null} [side] only its back or its front faces, whatever its material says
-   */
-  /**
    * A capture's splats, blended over what is drawn - waiting for their code the first time.
    * @param {DrawItem} item @param {FrameDescription} frame @param {FrameState} state @param {GLState} gs
    */
@@ -1119,13 +1117,20 @@ export class WebGLRenderer {
     }
     const node = /** @type {any} */ (item.node)
     const modelView = mat4.multiply(this.#modelView, frame.camera.view, item.worldMatrix)
+    // the node as this renderer draws it: its own order, apart from a copy's or another view's
+    let key = this.#splatKeys.get(node)
+    if (!key) this.#splatKeys.set(node, key = {})
     this.info.drawCalls += drawer.draw(node.splats, {
-      geometry: item.geometry, modelView, projection: frame.camera.projection, width: state.width, height: state.height,
+      geometry: item.geometry, key, modelView, projection: frame.camera.projection, width: state.width, height: state.height,
       linear: !!state.linear, opacity: item.material.opacity, worldMatrix: item.worldMatrix, clip: item.clip?.plane ?? null,
     }, gs)
     this.#lastProgram = null
   }
 
+  /**
+   * @param {DrawItem} item @param {FrameDescription} frame @param {boolean} transparent @param {FrameState} state
+   * @param {'back' | 'front' | null} [side] only its back or its front faces, whatever its material says
+   */
   #draw(item, frame, transparent, state, side = null) {
     const gl = this.gl, gs = /** @type {GLState} */ (this.#glState)
     const { node, geometry, material, worldMatrix, instances } = item

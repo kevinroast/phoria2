@@ -1,6 +1,6 @@
 // Gaussian splat files read to SplatData: .splat, the training's .ply and SPZ (v2 and v3 gzipped, v4
 // zstd) - each file written here as its own writer writes it - then turned the scene's way up.
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { zstdCompressSync } from 'node:zlib'
 import { decode, formatOfUrl, keepMost, sniff, splatSettings } from '../src/splat/decode.js'
 import { SH_C0, orient, splatData } from '../src/splat/data.js'
@@ -186,6 +186,22 @@ describe('splat formats', () => {
     expect(() => splatSettings(OWNER, { shDegree: 4 })).toThrow(/shDegree/)
     expect(() => splatSettings(OWNER, { shDegree: 1.5 })).toThrow(/whole number/)
     expect(() => splatSettings(OWNER, { normals: 'smooth' })).toThrow(/splats have no normals/)
+  })
+})
+
+describe('splats that aren\'t numbers', () => {
+  it('are left out, said once - training leaves a few in some files', async () => {
+    const file = dotSplat([SPLATS[0], { ...SPLATS[1], p: [NaN, 0, 0] }, { ...SPLATS[2], s: [Infinity, 1, 1] }, SPLATS[2]])
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const d = await read(file, 'splat', { up: 'y' })
+    expect(d.count).toBe(2)
+    expect(round(d.positions)).toEqual([0.5, -1.25, 2, 1, 2, 3])
+    expect(warn.mock.calls.flat().join()).toMatch(/2 of its 4 splats aren't numbers \(NaN or infinite\) - left out/)
+    warn.mockRestore()
+  })
+
+  it('fail a file that has no others', async () => {
+    await expect(read(dotSplat([{ ...SPLATS[0], p: [NaN, NaN, NaN] }]), 'splat')).rejects.toThrow(/none of its 1 splats has numbers for its centre, size and colour/)
   })
 })
 
