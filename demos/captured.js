@@ -4,14 +4,18 @@ import { slug } from './registry.js'
 
 // Gaussian splat captures - real things photographed all round and trained into hundreds of thousands
 // of soft, see-through ellipsoids - shown with phoria2/splat in a modelled studio: stood on its floor,
-// with hotspots pinned to their parts and a crop plane rising from below. Then a whole place - a train
-// yard of a million splats - looked round from inside.
+// with hotspots pinned to their parts and a crop plane rising from below. Then whole places, from each
+// of the formats it reads (.splat, .spz, .sog): a sculpture and a carved stump in their gardens, a
+// community hall of nearly two million splats seen from the air, and a train yard looked round from
+// inside.
 
 /** Where most captures are fetched from: the set antimatter15's splat viewer shows, on Hugging Face. */
 const HF = 'https://huggingface.co/cakewalk/splat-data/resolve/main/'
 const CREDIT = "cakewalk/splat-data on Hugging Face"
 /** Niantic's own .spz samples, in the spz repository on GitHub. */
 const NIANTIC = 'https://raw.githubusercontent.com/nianticlabs/spz/main/samples/'
+/** PlayCanvas's samples, in its engine repository on GitHub. */
+const PLAYCANVAS = 'https://raw.githubusercontent.com/playcanvas/engine/main/examples/assets/splats/'
 
 /**
  * @typedef {object} Hotspot
@@ -32,9 +36,10 @@ const NIANTIC = 'https://raw.githubusercontent.com/nianticlabs/spz/main/samples/
  * @property {number} [length] its longest side across, stood on the floor
  * @property {number} [padding] the margin round it when framed, as a fraction of its size (0.32)
  * @property {Hotspot[]} [hotspots]
- * @property {{ position: [number, number, number], target: [number, number, number], crop: number, floor?: number }} [place]
+ * @property {{ position: [number, number, number], target: [number, number, number], crop: number, floor?: number, reach?: number }} [place]
  *   a whole place rather than an object: no studio, the camera put inside it, where the photos were
- *   taken from (away from there it is blurred - nothing was seen from there), the crop's reach
+ *   taken from (away from there it is blurred - nothing was seen from there), the crop's reach, its
+ *   ground where the crop starts, and how far out it may be orbited (9 otherwise)
  */
 /** @type {Capture[]} */
 const CAPTURES = [
@@ -66,6 +71,14 @@ const CAPTURES = [
     place: { position: [1.48, 0.2, 1.09], target: [0.1, -0.7, -0.95], crop: 1.6, floor: -1.08 },
   },
   {
+    name: 'community hall', file: 'knock-community-hall.sog', size: '27.8 MB', turn: [0, 0, 0],
+    url: PLAYCANVAS + 'knock-community-hall.sog',
+    about: 'brick, slate, a bell tower and the trees round it - nearly two million splats, from a SOG file',
+    credit: 'Knock Community Hall by scbenoit on SuperSplat, CC BY 4.0',
+    // its ground at about y 0.57; seen from above and outside, so it may be orbited further out
+    place: { position: [12.9, 10.1, 16.2], target: [-1.5, 1.2, -0.5], crop: 8, floor: 0.5, reach: 30 },
+  },
+  {
     name: 'train yard', file: 'train.splat', size: '32.8 MB', turn: [18, 0, 0],
     about: 'a million splats - locomotive, track, yard and the sky - drawn back to front',
     place: { position: [6.2, 1.9, 0.6], target: [0, 0.95, 0.3], crop: 6 },
@@ -75,9 +88,10 @@ const CAPTURES = [
 const BG = '#17181c'
 const TURN = 0.18
 const FRONT = [2.3, 1.35, 2.9]
+const REACH = 9
 
 export default function run({ canvas, gui }) {
-  const view = new View({ canvas, orbit: { autoRotate: TURN, minDistance: 0.6, maxDistance: 9, maxPitch: 1.35 }, background: BG, camera: { position: FRONT, fov: 35 } })
+  const view = new View({ canvas, orbit: { autoRotate: TURN, minDistance: 0.6, maxDistance: REACH, maxPitch: 1.35 }, background: BG, camera: { position: FRONT, fov: 35 } })
   const scene = view.scene
   scene.environment = 'studio'
   scene.environmentIntensity = 0.55
@@ -185,6 +199,7 @@ export default function run({ canvas, gui }) {
       holder.scale.set(1, 1, 1)
       holder.position.set(0, 0, 0)
       floor.visible = false
+      view.controls.maxDistance = c.place.reach ?? REACH
       view.camera.position.set(...c.place.position)
       view.camera.target.set(...c.place.target)
     } else {
@@ -192,6 +207,7 @@ export default function run({ canvas, gui }) {
       holder.scale.set(s, s, s)
       holder.position.set(0, 0, 0)
       floor.visible = true
+      view.controls.maxDistance = REACH
       // the shadow under it: its footprint, a little wider
       spot.uSpot = [0, 0, (size[0] * s) / 2 + 0.06, (size[2] * s) / 2 + 0.06]
       floor.material.shader.uniforms.uSpot = spot.uSpot
