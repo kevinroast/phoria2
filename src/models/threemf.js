@@ -10,6 +10,7 @@ import { Texture } from '../material/Texture.js'
 import * as quat from '../math/quat.js'
 import { fail, warnOnce } from '../validate.js'
 import { creaseGeometry } from './crease.js'
+import { Growing, Scan } from './scan.js'
 import { modelNamed, sceneMatrix, toScene } from './common.js'
 import { entries, partName, read } from './zip.js'
 
@@ -43,7 +44,7 @@ const TILE = { wrap: 'repeat', mirror: 'mirror', clamp: 'clamp', none: 'clamp' }
  * @property {string} type 'model', 'support', 'solidsupport', 'surface' or 'other'
  * @property {number} pid its triangles' default property group, -1 for none
  * @property {number} pindex its default property in that group
- * @property {{ vertices: number[], triangles: number[] } | null} mesh triangles as v1 v2 v3 pid p1 p2 p3, -1 for none
+ * @property {{ vertices: Growing<Float64Array>, triangles: Growing<Float64Array> } | null} mesh triangles as v1 v2 v3 pid p1 p2 p3, -1 for none
  * @property {Component[]} components
  */
 
@@ -75,13 +76,14 @@ export async function parse(bytes, s, name) {
   const text = async (/** @type {string} */ path) => {
     const entry = zip.get(partName(path))
     if (!entry) return null
-    return new TextDecoder().decode(await read(bytes, entry, s.owner))
+    return read(bytes, entry, s.owner)
   }
+  const decoder = new TextDecoder()
   // the model part: from the package's relationships, or where it usually is
   const rels = await text('_rels/.rels')
   let root = '3D/3dmodel.model'
   if (rels) {
-    for (const [, attrs] of tags(rels)) {
+    for (const [, attrs] of tags(decoder.decode(rels))) {
       const a = attributes(attrs)
       if (a.Type === MODEL_REL && a.Target) root = a.Target
     }
@@ -94,7 +96,7 @@ export async function parse(bytes, s, name) {
     if (!p) {
       p = text(path).then((xml) => {
         if (xml === null) return fail(s.owner, `the package has no model part '${path}'`)
-        return readPart(xml, path, s, model)
+        return readPart(decoder.decode(xml), xml, path, s, model)
       })
       parts.set(key, p)
     }
@@ -117,10 +119,11 @@ export async function parse(bytes, s, name) {
 
 /**
  * A model part's resources and build, read from its XML.
- * @param {string} xml @param {string} path @param {Settings} s @param {Model} model
+ * @param {string} xml @param {Uint8Array} bytes the same, before it was text
+ * @param {string} path @param {Settings} s @param {Model} model
  * @returns {Part}
  */
-function readPart(xml, path, s, model) {
+function readPart(xml, bytes, path, s, model) {
   /** @type {Part} */
   const part = { path, unit: 'millimeter', resources: new Map(), build: [] }
   /** @type {Record<string, string>} prefixes to namespaces */
@@ -128,7 +131,15 @@ function readPart(xml, path, s, model) {
   let production = 'p'
   /** @type {ObjectResource | null} */ let object = null
   /** @type {any} */ let group = null
-  for (const [tag, attrs, closing, selfClosing] of tags(xml)) {
+  // A mesh's vertices and triangles are nearly all of the file, each written the one plain way: those
+  // are read straight from the bytes (quickVertices, quickTriangles), and the tag reader carries on
+  // from wherever they stop. That needs a place in the text to be the same place in the bytes: so
+  // only for XML that is all plain letters (but for a byte-order mark) and has no comments to take out.
+  const lead = bytes.length - xml.length
+  const scan = (lead === 0 || (lead === 3 && bytes[0] === 0xef)) && !xml.includes('<!--') ? new Scan(bytes, 0, bytes.length, 34) : null
+  const every = tagsOf(xml)
+  for (let m; (m = every.exec(every.text));) {
+    const tag = m[2], attrs = m[3], closing = m[1] === '/', selfClosing = m[4] === '/'
     const local = tag.slice(tag.indexOf(':') + 1)
     if (closing) {
       if (local === 'object') object = null
@@ -162,15 +173,34 @@ function readPart(xml, path, s, model) {
         if (selfClosing) object = null
         break
       }
-      case 'mesh': if (object) object.mesh = { vertices: [], triangles: [] }; break
+      case 'mesh': if (object) object.mesh = { vertices: new Growing(Float64Array), triangles: new Growing(Float64Array) }; break
+      case 'vertices':
+        if (scan && object?.mesh && !selfClosing) every.lastIndex = quickVertices(scan, every.lastIndex + lead, object.mesh.vertices) - lead
+        break
+      case 'triangles':
+        if (scan && object?.mesh && !selfClosing) every.lastIndex = quickTriangles(scan, every.lastIndex + lead, object.mesh.triangles) - lead
+        break
       case 'vertex': {
         const a = attributes(attrs)
-        object?.mesh?.vertices.push(+a.x, +a.y, +a.z)
+        object?.mesh?.vertices.push3(+a.x, +a.y, +a.z)
+        // one written another way, among the plain: back to reading those from the bytes
+        if (scan && object?.mesh) every.lastIndex = quickVertices(scan, every.lastIndex + lead, object.mesh.vertices) - lead
         break
       }
       case 'triangle': {
         const a = attributes(attrs), at = (/** @type {string} */ k) => (a[k] !== undefined ? +a[k] : -1)
-        object?.mesh?.triangles.push(+a.v1, +a.v2, +a.v3, at('pid'), at('p1'), at('p2'), at('p3'))
+        if (object?.mesh) {
+          const to = object.mesh.triangles, data = to.room(7), o = to.length
+          data[o] = +a.v1
+          data[o + 1] = +a.v2
+          data[o + 2] = +a.v3
+          data[o + 3] = at('pid')
+          data[o + 4] = at('p1')
+          data[o + 5] = at('p2')
+          data[o + 6] = at('p3')
+          to.length = o + 7
+          if (scan) every.lastIndex = quickTriangles(scan, every.lastIndex + lead, to) - lead
+        }
         break
       }
       case 'component': {
@@ -303,48 +333,68 @@ class Builder {
    * @param {ObjectResource} o @param {Part} part @returns {Promise<Node>}
    */
   async #mesh(o, part) {
-    const { vertices, triangles } = /** @type {NonNullable<ObjectResource['mesh']>} */ (o.mesh)
-    /** @type {Map<string, { positions: number[], colors: number[] | null, uvs: number[] | null, material: () => Promise<Material> }>} */
+    const mesh = /** @type {NonNullable<ObjectResource['mesh']>} */ (o.mesh)
+    const vertices = mesh.vertices.filled(), triangles = mesh.triangles.filled()
+    /** @typedef {{ positions: Growing<Float32Array>, colors: Growing<Float32Array> | null, uvs: Growing<Float32Array> | null, material: () => Promise<Material> }} Piece */
+    /** @type {Map<string, Piece>} */
     const pieces = new Map()
+    /** @type {Piece | null} */ let piece = null
+    /** @type {Resource | undefined} */ let res
+    let lastPid = NaN, lastP1 = NaN
     for (let t = 0; t < triangles.length; t += 7) {
       const pid = triangles[t + 3] >= 0 ? triangles[t + 3] : o.pid
       const p1 = triangles[t + 4] >= 0 ? triangles[t + 4] : o.pindex
-      const props = [p1, triangles[t + 5] >= 0 ? triangles[t + 5] : p1, triangles[t + 6] >= 0 ? triangles[t + 6] : p1]
-      const res = pid >= 0 ? part.resources.get(pid) : undefined
-      let key = 'none'
-      if (res?.kind === 'base') key = `base ${pid} ${p1}`
-      else if (res?.kind === 'color') key = `color ${pid}`
-      else if (res?.kind === 'texgroup') key = `tex ${pid}`
-      else if (res) warnOnce(this.model, `${this.s.owner}: '${res.kind === 'other' ? res.element : res.kind}' properties aren't read - drawn plain`)
-      let piece = pieces.get(key)
-      if (!piece) {
-        piece = {
-          positions: [], colors: res?.kind === 'color' ? [] : null, uvs: res?.kind === 'texgroup' ? [] : null,
-          material: () => this.#material(key, res, p1, part),
+      // the piece it goes in: looked up afresh only where the property changes from the last triangle's
+      if (!piece || pid !== lastPid || p1 !== lastP1) {
+        lastPid = pid
+        lastP1 = p1
+        res = pid >= 0 ? part.resources.get(pid) : undefined
+        let key = 'none'
+        if (res?.kind === 'base') key = `base ${pid} ${p1}`
+        else if (res?.kind === 'color') key = `color ${pid}`
+        else if (res?.kind === 'texgroup') key = `tex ${pid}`
+        else if (res) warnOnce(this.model, `${this.s.owner}: '${res.kind === 'other' ? res.element : res.kind}' properties aren't read - drawn plain`)
+        piece = pieces.get(key) ?? null
+        if (!piece) {
+          const from = res
+          piece = {
+            positions: new Growing(Float32Array), colors: res?.kind === 'color' ? new Growing(Float32Array) : null, uvs: res?.kind === 'texgroup' ? new Growing(Float32Array) : null,
+            material: () => this.#material(key, from, p1, part),
+          }
+          pieces.set(key, piece)
         }
-        pieces.set(key, piece)
       }
+      const positions = piece.positions.room(9), at = piece.positions.length
       for (let k = 0; k < 3; k++) {
-        const v = triangles[t + k]
-        piece.positions.push(vertices[v * 3], vertices[v * 3 + 1], vertices[v * 3 + 2])
+        const v = triangles[t + k] * 3
+        positions[at + k * 3] = vertices[v]
+        positions[at + k * 3 + 1] = vertices[v + 1]
+        positions[at + k * 3 + 2] = vertices[v + 2]
+        if (!piece.colors && !piece.uvs) continue
+        // the corner's own property, where the triangle gives one each; else its first
+        const prop = k > 0 && triangles[t + 4 + k] >= 0 ? triangles[t + 4 + k] : p1
         if (piece.colors && res?.kind === 'color') {
-          const c = res.items[props[k]] ?? [1, 1, 1, 1]
-          piece.colors.push(c[0], c[1], c[2])
+          const c = res.items[prop] ?? [1, 1, 1, 1]
+          piece.colors.push3(c[0], c[1], c[2])
         }
         if (piece.uvs && res?.kind === 'texgroup') {
-          const uv = res.items[props[k]] ?? [0, 0]
+          const uv = res.items[prop] ?? [0, 0]
           // 3MF's v runs up the image, phoria2's down
-          piece.uvs.push(uv[0], 1 - uv[1])
+          const uvs = piece.uvs.room(2), u = piece.uvs.length
+          uvs[u] = uv[0]
+          uvs[u + 1] = 1 - uv[1]
+          piece.uvs.length = u + 2
         }
       }
+      piece.positions.length = at + 9
     }
     /** @type {Mesh[]} */
     const meshes = []
     for (const piece of pieces.values()) {
-      const positions = Float32Array.from(piece.positions)
+      const positions = piece.positions.done()
       toScene(positions, null, this.s)
       const geometry = creaseGeometry(positions, this.s.crease, {
-        colors: piece.colors ? Float32Array.from(piece.colors) : undefined, uvs: piece.uvs ? Float32Array.from(piece.uvs) : undefined,
+        colors: piece.colors?.done(), uvs: piece.uvs?.done(),
       })
       const material = this.s.materialGiven ? this.s.material() : await piece.material()
       meshes.push(new Mesh({ name: o.name, geometry, material }))
@@ -464,10 +514,86 @@ function colour(text) {
  * @param {string} xml @returns {Generator<[string, string, boolean, boolean]>}
  */
 function* tags(xml) {
-  if (xml.includes('<!--')) xml = xml.replace(/<!--[\s\S]*?-->/g, '')
-  const re = /<(\/?)([A-Za-z_][\w.:-]*)([^>]*?)(\/?)>/g
-  for (let m; (m = re.exec(xml));) yield [m[2], m[3], m[1] === '/', m[4] === '/']
+  const every = tagsOf(xml)
+  for (let m; (m = every.exec(every.text));) yield [m[2], m[3], m[1] === '/', m[4] === '/']
 }
+
+/**
+ * A pattern that finds each tag of an XML text in turn - (1) '/' for a closing tag, (2) its name,
+ * (3) its attributes' text, (4) '/' for a self-closing one - with the text to run it on: the XML
+ * without its comments.
+ * @param {string} xml @returns {RegExp & { text: string }}
+ */
+function tagsOf(xml) {
+  const text = xml.includes('<!--') ? xml.replace(/<!--[\s\S]*?-->/g, '') : xml
+  return Object.assign(/<(\/?)([A-Za-z_][\w.:-]*)([^>]*?)(\/?)>/g, { text })
+}
+
+/**
+ * A number attribute written the plain way - spaces, its name, =, the number in double quotes - read
+ * from where the scan is. @param {Scan} scan @param {string} opening the name with =" after it
+ * @returns {number} NaN where that isn't what is written there (the scan is then anywhere)
+ */
+function numberAttribute(scan, opening) {
+  if (!scan.skip() || !scan.starts(opening)) return NaN
+  scan.at += opening.length
+  const value = scan.number()
+  return scan.bytes[scan.at++] === 34 ? value : NaN
+}
+
+/** The end of an empty element, '/>', at the scan - and on past it. @param {Scan} scan */
+const closes = (scan) => scan.skip() && scan.starts('/>') && ((scan.at += 2), true)
+
+/**
+ * As many `<vertex x=".." y=".." z=".."/>` as are written just so from `at` in the bytes, added to
+ * `out`. @param {Scan} scan @param {number} at @param {Growing<Float64Array>} out
+ * @returns {number} where they stop: the first thing written any other way, for the tag reader
+ */
+function quickVertices(scan, at, out) {
+  for (;;) {
+    scan.at = at
+    if (!scan.skip() || !scan.starts('<vertex') || scan.bytes[scan.at + 7] > 32) return at
+    scan.at += 7
+    const x = numberAttribute(scan, 'x="'), y = numberAttribute(scan, 'y="'), z = numberAttribute(scan, 'z="')
+    // (NaN + anything is NaN: one test for the three)
+    if (x + y + z !== x + y + z || !closes(scan)) return at
+    out.push3(x, y, z)
+    at = scan.at
+  }
+}
+
+/**
+ * As many `<triangle v1=".." v2=".." v3=".."/>` - with pid, p1, p2 and p3 after, any of them, in that
+ * order - as are written just so, added to `out` seven numbers each, -1 for a property not given.
+ * @param {Scan} scan @param {number} at @param {Growing<Float64Array>} out
+ * @returns {number} where they stop, as quickVertices has it
+ */
+function quickTriangles(scan, at, out) {
+  for (;;) {
+    scan.at = at
+    if (!scan.skip() || !scan.starts('<triangle') || scan.bytes[scan.at + 9] > 32) return at
+    scan.at += 9
+    const v1 = numberAttribute(scan, 'v1="'), v2 = numberAttribute(scan, 'v2="'), v3 = numberAttribute(scan, 'v3="')
+    if (v1 + v2 + v3 !== v1 + v2 + v3) return at
+    const data = out.room(7), o = out.length
+    for (let k = 0; k < 4; k++) {
+      const before = scan.at, value = numberAttribute(scan, PROPERTY[k])
+      if (value === value) data[o + 3 + k] = value
+      else {
+        // not given: back to before the look for it
+        data[o + 3 + k] = -1
+        scan.at = before
+      }
+    }
+    if (!closes(scan)) return at
+    data[o] = v1
+    data[o + 1] = v2
+    data[o + 2] = v3
+    out.length = o + 7
+    at = scan.at
+  }
+}
+const PROPERTY = ['pid="', 'p1="', 'p2="', 'p3="']
 
 /** A tag's attributes by name. @param {string} text @returns {Record<string, string>} */
 function attributes(text) {

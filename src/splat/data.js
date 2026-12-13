@@ -53,6 +53,9 @@ export const sigmoid = (/** @type {number} */ x) => 1 / (1 + Math.exp(-x))
 // half round an axis negates the two others, and so each coefficient odd in an odd number of them.
 const SH_ODD = [2, 4, 1, 3, 6, 0, 5, 0, 2, 7, 2, 4, 1, 4, 1]
 
+/** Does this machine keep a number's low byte first? (Every browser's does.) */
+export const LITTLE_ENDIAN = new Uint8Array(new Uint32Array([1]).buffer)[0] === 1
+
 /**
  * Turn a capture its file's way up to the scene's (Y up), and scale it - in place.
  * 'y': as it is (SPZ, glTF). '-y': y down and z forward, as COLMAP and so the training's .ply and .splat
@@ -72,16 +75,17 @@ export function orient(d, up, scale) {
       q[i * 4 + 2] = -q[i * 4 + 2]
     }
     if (d.sh) {
-      const k = shCoefficients(d.shDegree)
-      const signs = Array.from({ length: k }, (_, c) => (((SH_ODD[c] >> 1) & 1) ^ ((SH_ODD[c] >> 2) & 1) ? -1 : 1))
-      for (let i = 0; i < count; i++) {
-        for (let c = 0; c < k; c++) {
-          if (signs[c] > 0) continue
-          // negated as a byte: 128 - (b - 128)
-          const o = (i * k + c) * 3
-          d.sh[o] = Math.min(255, 256 - d.sh[o])
-          d.sh[o + 1] = Math.min(255, 256 - d.sh[o + 1])
-          d.sh[o + 2] = Math.min(255, 256 - d.sh[o + 2])
+      // the coefficients odd in just one of y and z change sign: where their bytes are in a splat's
+      // run, and each byte negated - 128 - (b - 128), which 0 has no byte for - looked up
+      const k = shCoefficients(d.shDegree), run = k * 3, sh = d.sh
+      const list = []
+      for (let c = 0; c < k; c++) if (((SH_ODD[c] >> 1) & 1) ^ ((SH_ODD[c] >> 2) & 1)) list.push(c * 3, c * 3 + 1, c * 3 + 2)
+      const flipped = Uint8Array.from(list), flips = flipped.length
+      const negated = Uint8Array.from({ length: 256 }, (_, b) => Math.min(255, 256 - b))
+      for (let i = 0, base = 0; i < count; i++, base += run) {
+        for (let f = 0; f < flips; f++) {
+          const o = base + flipped[f]
+          sh[o] = negated[sh[o]]
         }
       }
     }

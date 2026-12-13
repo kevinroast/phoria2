@@ -85,7 +85,7 @@ function blockSizes(h) {
 }
 
 /** @param {Header} h @param {Uint8Array[]} blocks @param {string} owner @param {number} maxDegree @returns {SplatData} */
-function unpack(h, blocks, owner, maxDegree) {
+export function unpack(h, blocks, owner, maxDegree) {
   const sizes = blockSizes(h)
   for (let i = 0; i < sizes.length; i++) {
     if (!blocks[i] || blocks[i].length !== sizes[i]) fail(owner, `a block is ${blocks[i]?.length ?? 0} bytes where ${h.count.toLocaleString('en')} splats need ${sizes[i]} - is it cut short?`)
@@ -95,22 +95,27 @@ function unpack(h, blocks, owner, maxDegree) {
   const degree = Math.min(maxDegree, h.degree, 3)
   const d = splatData(count, degree)
   d.antialiased = !!(h.flags & FLAG_ANTIALIASED)
+  const { positions, colors, scales, opacities, rotations: q } = d
   const fixed = 1 / (1 << h.bits)
-  const half = h.float16 ? new Uint16Array(pos.buffer.slice(pos.byteOffset, pos.byteOffset + pos.byteLength)) : null
-  for (let i = 0; i < count * 3; i++) {
-    if (half) d.positions[i] = halfToFloat(half[i])
-    else {
-      let v = pos[i * 3] | (pos[i * 3 + 1] << 8) | (pos[i * 3 + 2] << 16)
-      if (v & 0x800000) v |= 0xff000000
-      d.positions[i] = v * fixed
-    }
-    d.colors[i] = 0.5 + SH_C0 * ((color[i] / 255 - 0.5) / COLOR_SCALE)
-    d.scales[i] = Math.exp(scale[i] / 16 - 10)
+  if (h.float16) {
+    const half = new Uint16Array(pos.buffer.slice(pos.byteOffset, pos.byteOffset + pos.byteLength))
+    for (let i = 0; i < count * 3; i++) positions[i] = halfToFloat(half[i])
+  } else {
+    // 24 bits, the top one the sign
+    for (let i = 0, o = 0; i < count * 3; i++, o += 3) positions[i] = (((pos[o] | (pos[o + 1] << 8) | (pos[o + 2] << 16)) << 8) >> 8) * fixed
   }
+  // a byte's colour and radius, worked out once for each of the 256
+  const colourOf = Float64Array.from({ length: 256 }, (_, b) => 0.5 + SH_C0 * ((b / 255 - 0.5) / COLOR_SCALE))
+  const radiusOf = Float64Array.from({ length: 256 }, (_, b) => Math.exp(b / 16 - 10))
+  for (let i = 0; i < count * 3; i++) {
+    colors[i] = colourOf[color[i]]
+    scales[i] = radiusOf[scale[i]]
+  }
+  // and a turn's 9 bits (v3 on)
+  const part = h.rotationBytes === 3 ? null : Float64Array.from({ length: 512 }, (_, mag) => (Math.SQRT1_2 * mag) / 511)
   for (let i = 0; i < count; i++) {
-    d.opacities[i] = alpha[i] / 255
-    const q = d.rotations
-    if (h.rotationBytes === 3) {
+    opacities[i] = alpha[i] / 255
+    if (part === null) {
       const x = rot[i * 3] / 127.5 - 1, y = rot[i * 3 + 1] / 127.5 - 1, z = rot[i * 3 + 2] / 127.5 - 1
       q[i * 4] = x
       q[i * 4 + 1] = y
@@ -124,9 +129,8 @@ function unpack(h, blocks, owner, maxDegree) {
       let sum = 0
       for (let c = 3; c >= 0; c--) {
         if (c === largest) continue
-        const mag = comp & 0x1ff, negative = (comp >>> 9) & 1
+        const v = part[comp & 0x1ff], negative = (comp >>> 9) & 1
         comp >>>= 10
-        const v = (Math.SQRT1_2 * mag) / 511
         q[i * 4 + c] = negative ? -v : v
         sum += v * v
       }
@@ -137,7 +141,11 @@ function unpack(h, blocks, owner, maxDegree) {
     const k = shCoefficients(degree), fileK = [0, 3, 8, 15, 24][h.degree]
     // kept as the bytes they are - the first k of each splat's
     if (k === fileK) d.sh.set(shBlock)
-    else for (let i = 0; i < count; i++) d.sh.set(shBlock.subarray(i * fileK * 3, (i * fileK + k) * 3), i * k * 3)
+    else {
+      // a byte at a time: quicker than a view made of each splat's, for runs this short
+      const sh = d.sh, run = k * 3, fileRun = fileK * 3
+      for (let i = 0, to = 0, from = 0; i < count; i++, from += fileRun) for (let b = 0; b < run; b++) sh[to++] = shBlock[from + b]
+    }
   }
   return d
 }

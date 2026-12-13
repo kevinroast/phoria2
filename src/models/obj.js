@@ -11,6 +11,7 @@ import { Texture } from '../material/Texture.js'
 import { warnOnce } from '../validate.js'
 import { creaseGeometry } from './crease.js'
 import { modelNamed, toScene } from './common.js'
+import { Scan } from './scan.js'
 
 /** @import { Settings } from './common.js' */
 /** @import { Model } from '../gltf/Model.js' */
@@ -30,7 +31,6 @@ import { modelNamed, toScene } from './common.js'
  */
 export async function parse(bytes, s, name) {
   const model = modelNamed(name)
-  const text = new TextDecoder().decode(bytes)
   /** @type {number[]} */ const v = [], vt = [], vn = []
   /** @type {number[] | null} */ let colours = null
   /** @type {Map<string, Part>} */ const parts = new Map()
@@ -50,11 +50,32 @@ export async function parse(bytes, s, name) {
     out.push(index(a, v.length / 3), b ? index(b, vt.length / 2) : -1, c ? index(c, vn.length / 3) : -1)
   }
 
-  const lines = text.split(/\r?\n/)
-  for (let i = 0; i < lines.length; i++) {
-    let line = lines[i]
+
+  // The file is nearly all 'v', 'vt', 'vn' and 'f' lines of plain numbers. Those are read from the bytes
+  // as they are; any other statement - and any of those with a comment, a continuation or anything
+  // else out of the ordinary on it - is made a string of and read by statement(), as every line once was.
+  const scan = new Scan(bytes), end = bytes.length
+  /** @type {number[]} */ const read = [], poly = [], counts = [0, 0, 0]
+  /** where the line that `from` is on ends @param {number} from */
+  const lineEnd = (from) => {
+    while (from < end && bytes[from] !== 10) from++
+    return from
+  }
+  /** the line's text, without the line end @param {number} from @param {number} to */
+  const lineText = (from, to) => scan.text(from, to > from && bytes[to - 1] === 13 ? to - 1 : to)
+
+  /**
+   * A statement read as text. @param {number} from its line's start @returns {number} the next line's
+   */
+  const statement = (from) => {
+    let to = lineEnd(from)
+    let line = lineText(from, to)
     // a statement carried on to the next line
-    while (line.endsWith('\\') && i + 1 < lines.length) line = line.slice(0, -1) + ' ' + lines[++i]
+    while (line.endsWith('\\') && to + 1 < end) {
+      const next = to + 1
+      to = lineEnd(next)
+      line = line.slice(0, -1) + ' ' + lineText(next, to)
+    }
     const hash = line.indexOf('#')
     if (hash >= 0) line = line.slice(0, hash)
     const w = line.trim().split(/\s+/)
@@ -90,6 +111,94 @@ export async function parse(bytes, s, name) {
       case 'mtllib': libraries.push(line.trim().slice(7).trim()); break
       default: break
     }
+    return to + 1
+  }
+
+  /**
+   * The numbers on the rest of a line, into `read`. @param {number} i where they start
+   * @returns {number} the next line's start, or -1 where the line has something else on it
+   */
+  const numbers = (i) => {
+    read.length = 0
+    for (;;) {
+      while (i < end && (bytes[i] === 32 || bytes[i] === 9 || bytes[i] === 13)) i++
+      if (i >= end) return end
+      if (bytes[i] === 10) return i + 1
+      scan.at = i
+      const value = scan.number()
+      if (value !== value) return -1
+      read.push(value)
+      i = scan.at
+    }
+  }
+
+  /**
+   * A face's corners - v, v/vt, v//vn or v/vt/vn, each index a whole number - made triangles of.
+   * @param {number} i where they start @returns {number} the next line's start, or -1 as numbers() has it
+   */
+  const face = (i) => {
+    poly.length = 0
+    counts[0] = v.length / 3
+    counts[1] = vt.length / 2
+    counts[2] = vn.length / 3
+    let next = end
+    for (;;) {
+      while (i < end && (bytes[i] === 32 || bytes[i] === 9 || bytes[i] === 13)) i++
+      if (i >= end) break
+      if (bytes[i] === 10) {
+        next = i + 1
+        break
+      }
+      for (let part = 0; part < 3; part++) {
+        // an index: from 1, or negative from the end - from 0; none given is -1
+        const negative = bytes[i] === 45
+        if (negative) i++
+        let n = 0, digits = 0
+        for (let c = bytes[i]; i < end && c >= 48 && c <= 57; c = bytes[++i]) {
+          n = n * 10 + (c - 48)
+          digits++
+        }
+        if (digits) poly.push(negative ? counts[part] - n : n - 1)
+        else if (negative || part === 0) return -1
+        else poly.push(-1)
+        if (part < 2 && bytes[i] === 47 && i < end) i++
+        else {
+          for (part++; part < 3; part++) poly.push(-1)
+        }
+      }
+      // the corner must end there
+      if (i < end && bytes[i] > 32) return -1
+    }
+    if (poly.length >= 9) fill(current().corners, poly, v)
+    return next
+  }
+
+  for (let at = 0; at < end;) {
+    let i = at
+    while (i < end && (bytes[i] === 32 || bytes[i] === 9)) i++
+    const c = bytes[i], c1 = bytes[i + 1], c2 = bytes[i + 2]
+    let next = -1
+    if (c === 118 && (c1 === 32 || c1 === 9)) {
+      next = numbers(i + 1)
+      if (next >= 0 && read.length >= 3) {
+        v.push(read[0], read[1], read[2])
+        // a colour after the position, from tools that add one (MeshLab, ZBrush)
+        if (read.length >= 6) {
+          colours ??= new Array(v.length - 3).fill(1)
+          const top = read[3] > 1 || read[4] > 1 || read[5] > 1 ? 255 : 1
+          colours.push(read[3] / top, read[4] / top, read[5] / top)
+        } else colours?.push(1, 1, 1)
+      } else next = -1
+    } else if (c === 118 && c1 === 116 && (c2 === 32 || c2 === 9)) {
+      next = numbers(i + 2)
+      if (next >= 0 && read.length >= 1) vt.push(read[0], read.length > 1 ? read[1] : 0)
+      else next = -1
+    } else if (c === 118 && c1 === 110 && (c2 === 32 || c2 === 9)) {
+      next = numbers(i + 2)
+      if (next >= 0 && read.length >= 3) vn.push(read[0], read[1], read[2])
+      else next = -1
+    } else if (c === 102 && (c1 === 32 || c1 === 9)) next = face(i + 1)
+    at = next < 0 ? statement(at) : next
   }
 
   const positions = Float32Array.from(v), normals = Float32Array.from(vn)
@@ -246,28 +355,50 @@ function meshGeometry(corners, positions, uvs, normals, colours, s) {
     if (cornerUvs) for (let c = 0; c < count; c++) uvInto(c, cornerUvs, c * 2)
     return creaseGeometry(soup, s.crease, { colors: colours ? gather(colours, corners, 3, 3) : undefined, uvs: cornerUvs ?? undefined })
   }
-  /** @type {Map<string, number>} */
-  const shared = new Map()
-  /** @type {number[]} */ const p = [], n = [], t = [], col = [], indices = []
+  // Corners with the same v/vt/vn share a vertex. Found by hashing the three numbers (open addressing,
+  // a table at most half full), each new one remembered by the corner that first had it.
+  let size = 1024
+  while (size < count * 2) size <<= 1
+  const mask = size - 1, slots = new Int32Array(size).fill(-1)
+  const first = new Uint32Array(count), indices = new Uint32Array(count)
+  let unique = 0
   for (let c = 0; c < count; c++) {
-    const key = `${corners[c * 3]}/${corners[c * 3 + 1]}/${corners[c * 3 + 2]}`
-    let i = shared.get(key)
-    if (i === undefined) {
-      i = shared.size
-      shared.set(key, i)
-      const a = corners[c * 3], b = corners[c * 3 + 2]
-      p.push(positions[a * 3], positions[a * 3 + 1], positions[a * 3 + 2])
-      n.push(normals[b * 3], normals[b * 3 + 1], normals[b * 3 + 2])
-      if (colours) col.push(colours[a * 3], colours[a * 3 + 1], colours[a * 3 + 2])
-      if (hasUvs) {
-        const uv = new Float32Array(2)
-        uvInto(c, uv, 0)
-        t.push(uv[0], uv[1])
+    const a = corners[c * 3], b = corners[c * 3 + 1], d = corners[c * 3 + 2]
+    let h = (Math.imul(a, 73856093) ^ Math.imul(b, 19349663) ^ Math.imul(d, 83492791)) & mask
+    for (;;) {
+      const id = slots[h]
+      if (id < 0) {
+        slots[h] = unique
+        first[unique] = c
+        indices[c] = unique++
+        break
       }
+      const o = first[id] * 3
+      if (corners[o] === a && corners[o + 1] === b && corners[o + 2] === d) {
+        indices[c] = id
+        break
+      }
+      h = (h + 1) & mask
     }
-    indices.push(i)
   }
-  return new Geometry({ positions: p, normals: n, uvs: hasUvs ? t : undefined, colors: colours ? col : undefined, indices })
+  const p = new Float32Array(unique * 3), n = new Float32Array(unique * 3)
+  const t = hasUvs ? new Float32Array(unique * 2) : null, col = colours ? new Float32Array(unique * 3) : null
+  for (let i = 0, o = 0; i < unique; i++, o += 3) {
+    const c = first[i], a = corners[c * 3] * 3, b = corners[c * 3 + 2] * 3
+    p[o] = positions[a]
+    p[o + 1] = positions[a + 1]
+    p[o + 2] = positions[a + 2]
+    n[o] = normals[b]
+    n[o + 1] = normals[b + 1]
+    n[o + 2] = normals[b + 2]
+    if (col && colours) {
+      col[o] = colours[a]
+      col[o + 1] = colours[a + 1]
+      col[o + 2] = colours[a + 2]
+    }
+    if (t) uvInto(c, t, i * 2)
+  }
+  return new Geometry({ positions: p, normals: n, uvs: t ?? undefined, colors: col ?? undefined, indices })
 }
 
 /**

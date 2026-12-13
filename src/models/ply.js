@@ -7,6 +7,7 @@ import { Material } from '../material/Material.js'
 import { Texture } from '../material/Texture.js'
 import { fail, warnOnce } from '../validate.js'
 import { creaseGeometry } from './crease.js'
+import { Scan } from './scan.js'
 import { modelNamed, toScene } from './common.js'
 import { header } from './plyheader.js'
 
@@ -170,12 +171,12 @@ function readBinary(bytes, at, elements, little, owner) {
  * @returns {Data}
  */
 function readAscii(bytes, at, elements, owner) {
-  const words = new TextDecoder().decode(bytes.subarray(at)).split(/\s+/).filter(Boolean)
-  let w = 0
+  // numbers with spaces and line ends between them, read from the bytes as they are
+  const scan = new Scan(bytes, at)
   const next = () => {
-    if (w >= words.length) fail(owner, 'the file ends before its elements do - is it cut short?')
-    const v = Number(words[w++])
-    if (Number.isNaN(v)) fail(owner, `'${words[w - 1]}' isn't a number`)
+    if (!scan.skip()) fail(owner, 'the file ends before its elements do - is it cut short?')
+    const from = scan.at, v = scan.number()
+    if (Number.isNaN(v)) fail(owner, `'${scan.word(from)}' isn't a number`)
     return v
   }
   /** @type {Data} */
@@ -192,7 +193,8 @@ function readAscii(bytes, at, elements, owner) {
       for (const p of props) {
         if (p.list) {
           const n = next()
-          if (!(n >= 0) || w + n > words.length) fail(owner, 'the file ends before its elements do - is it cut short?')
+          // each of them is a character and a space at the least
+          if (!(n >= 0) || n > (scan.end - scan.at + 1) / 2) fail(owner, 'the file ends before its elements do - is it cut short?')
           const lists = /** @type {Lists} */ (p.column), to = lists.add(n), values = lists.values
           for (let k = 0; k < n; k++) values[to + k] = next()
         } else /** @type {Float64Array} */ (p.column)[i] = next()

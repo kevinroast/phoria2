@@ -4,7 +4,7 @@
 // z forward, as COLMAP has it.
 import { fail } from '../validate.js'
 import { header } from '../models/plyheader.js'
-import { SH_C0, shByte, shCoefficients, sigmoid, splatData } from './data.js'
+import { LITTLE_ENDIAN, SH_C0, shByte, shCoefficients, sigmoid, splatData } from './data.js'
 
 /** @import { SplatData } from './data.js' */
 
@@ -12,8 +12,6 @@ const GET = {
   int8: 'getInt8', uint8: 'getUint8', int16: 'getInt16', uint16: 'getUint16', int32: 'getInt32', uint32: 'getUint32', float32: 'getFloat32', float64: 'getFloat64',
 }
 const SIZE = { int8: 1, uint8: 1, int16: 2, uint16: 2, int32: 4, uint32: 4, float32: 4, float64: 8 }
-/** Does this machine keep its numbers as the files do - low byte first? (Every browser's does.) */
-const LITTLE_ENDIAN = new Uint8Array(new Uint32Array([1]).buffer)[0] === 1
 /** Splats copied at a time, where the file's floats don't start on a 4-byte boundary. */
 const CHUNK = 16384
 

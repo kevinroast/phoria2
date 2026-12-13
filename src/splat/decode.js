@@ -156,15 +156,19 @@ function nth(a, k) {
  * @returns {SplatData}
  */
 function finite(d, owner, warnAbout) {
-  const { count, positions: p, scales: s, rotations: q, colors: c } = d
+  const { count, positions: p, scales: s, rotations: q, colors: c, opacities: o } = d
+  // a sum is a number only when all of it is. A sum of everything first: nearly every capture is
+  // all numbers, and then there is no list to make
+  const whole = (/** @type {number} */ i) => {
+    const a = i * 3, b = i * 4
+    return Number.isFinite(p[a] + p[a + 1] + p[a + 2] + s[a] + s[a + 1] + s[a + 2] + q[b] + q[b + 1] + q[b + 2] + q[b + 3] + o[i] + c[a] + c[a + 1] + c[a + 2])
+  }
+  let first = 0
+  while (first < count && whole(first)) first++
+  if (first === count) return d
   const kept = new Uint32Array(count)
   let n = 0
-  for (let i = 0; i < count; i++) {
-    const a = i * 3, b = i * 4
-    // a sum is a number only when all of it is
-    if (Number.isFinite(p[a] + p[a + 1] + p[a + 2] + s[a] + s[a + 1] + s[a + 2] + q[b] + q[b + 1] + q[b + 2] + q[b + 3] + d.opacities[i] + c[a] + c[a + 1] + c[a + 2])) kept[n++] = i
-  }
-  if (n === count) return d
+  for (let i = 0; i < count; i++) if (whole(i)) kept[n++] = i
   if (!n) fail(owner, `none of its ${count.toLocaleString('en')} splats has numbers for its centre, size and colour - is it another format?`)
   warnOnce(warnAbout, `${owner}: ${(count - n).toLocaleString('en')} of its ${count.toLocaleString('en')} splats aren't numbers (NaN or infinite) - left out`)
   return subset(d, kept.subarray(0, n))

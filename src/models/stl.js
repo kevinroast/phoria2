@@ -7,6 +7,7 @@ import { Material } from '../material/Material.js'
 import { fail, warnOnce } from '../validate.js'
 import { creaseGeometry } from './crease.js'
 import { modelNamed, toScene } from './common.js'
+import { Growing, Scan } from './scan.js'
 
 /** @import { Settings } from './common.js' */
 /** @import { Model } from '../gltf/Model.js' */
@@ -130,33 +131,61 @@ function colorsOf(attributes, header, bytes, s, model) {
  * @param {Uint8Array} bytes @param {Settings} s @returns {Solid[]}
  */
 function ascii(bytes, s) {
-  const text = new TextDecoder().decode(bytes)
+  const scan = new Scan(bytes), end = bytes.length
   /** @type {Solid[]} */
   const solids = []
-  /** @type {number[]} */
-  let values = []
+  let values = new Growing(Float32Array)
   let name = ''
   const close = () => {
     if (values.length % 9) fail(s.owner, `solid '${name}' ends part way through a triangle - is the file cut short?`)
-    solids.push({ name, positions: Float32Array.from(values), colors: null })
-    values = []
+    solids.push({ name, positions: values.done(), colors: null })
+    values = new Growing(Float32Array)
+  }
+  /** a letter, digit or underscore: what a keyword can't run straight on into @param {number} c */
+  const wordy = (c) => (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95
+  /** where the line that `from` is on ends @param {number} from */
+  const lineEnd = (from) => {
+    while (from < end && bytes[from] !== 10 && bytes[from] !== 13) from++
+    return from
   }
   let open = false
-  const words = /(endsolid|solid)\b[ \t]*([^\r\n]*)|vertex\s+(\S+)\s+(\S+)\s+(\S+)/g
-  for (let m; (m = words.exec(text));) {
-    if (m[1] === 'solid') {
+  // A word at a time, from the bytes: 'vertex' and the three numbers after it; 'solid' and 'endsolid',
+  // with the rest of their line (a name); all else - facet, normal, outer loop - passed over.
+  while (scan.skip()) {
+    const from = scan.at, c = bytes[from]
+    if (c === 118 && scan.starts('vertex')) {
+      scan.at = from + 6
+      const data = values.room(3), o = values.length
+      let k = 0
+      for (; k < 3 && scan.skip(); k++) {
+        const v = scan.number()
+        if (!Number.isFinite(v)) {
+          // said with the three words after it, as far as there are three
+          scan.at = wordEnd(bytes, scan.at, end)
+          for (k++; k < 3 && scan.skip(); k++) scan.at = wordEnd(bytes, scan.at, end)
+          if (k === 3) fail(s.owner, `a vertex isn't three numbers: '${scan.text(from, scan.at)}'`)
+          break
+        }
+        data[o + k] = v
+      }
+      if (k === 3) values.length = o + 3
+    } else if (c === 115 && scan.starts('solid') && !wordy(bytes[from + 5] ?? 0)) {
       if (open) close()
       open = true
-      name = m[2].trim()
-    } else if (m[1] === 'endsolid') {
+      scan.at = lineEnd(from + 5)
+      name = scan.text(from + 5, scan.at).trim()
+    } else if (c === 101 && scan.starts('endsolid') && !wordy(bytes[from + 8] ?? 0)) {
       if (open) close()
       open = false
-    } else {
-      const x = Number(m[3]), y = Number(m[4]), z = Number(m[5])
-      if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) fail(s.owner, `a vertex isn't three numbers: '${m[0]}'`)
-      values.push(x, y, z)
-    }
+      scan.at = lineEnd(from + 8)
+    } else scan.at = wordEnd(bytes, from, end)
   }
   if (open || values.length) close()
   return solids
+}
+
+/** Where the word at `from` ends: the next space, tab or line end. @param {Uint8Array} bytes @param {number} from @param {number} end */
+function wordEnd(bytes, from, end) {
+  while (from < end && bytes[from] > 32) from++
+  return from
 }
