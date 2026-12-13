@@ -1,4 +1,4 @@
-import { Geometry, Group, HemisphereLight, Label, Mesh, RectAreaLight, SpotLight, Texture, View, curve, cylinder, extrude, lathe } from 'phoria2'
+import { Geometry, Group, HemisphereLight, Label, Mesh, RectAreaLight, Texture, View, curve, cylinder, extrude, lathe } from 'phoria2'
 
 // The inside of a mechanical watch, close up: a going train from the mainspring barrel through the
 // centre, third and fourth wheels to the escape wheel, a pallet fork and a balance swinging on its
@@ -8,9 +8,9 @@ import { Geometry, Group, HemisphereLight, Label, Mesh, RectAreaLight, SpotLight
 // a swing - so it ticks. The ratios are gentler than a real calibre's, so the slow wheels are seen
 // to move.
 // The metals are brushed by the material's anisotropy - round the wheels, out across the winding
-// wheels, along the bridges - which draws the light out across them as real graining does. The
-// bridges' Geneva stripes and the plate's perlage are a few lines of shader hook each, in the part's
-// own flat coordinates (its uvs), and the bevelled edges are left polished.
+// wheels, straight along the bridges - which draws the light out across them as real graining
+// does. The bridges' Geneva stripes are a few lines of shader hook, in the part's own flat
+// coordinates (its uvs), and the bevelled edges are left polished.
 // Paused, the picture refines: soft shadows exact, and the lens out of focus off the balance.
 
 const TAU = Math.PI * 2
@@ -280,11 +280,11 @@ function brushing(round) {
   return new Texture({ image: canvas, wrap: 'clamp', repeat: [0.25, 0.25], offset: [0.5, 0.5], mipmaps: false })
 }
 
-// The two finishes with a shape to them - the bridges' stripes and the plate's spots - are a few lines
-// of shader hook each, bending the shading normal by a slope in the part's flat x, y. The part's x and
-// y directions in the world come from how the uvs and the position change across the pixel. Where
-// the uvs don't change across a face - walls, bevels - it is left alone. The shapes are broad and
-// smooth, and fade out before they get as small as a pixel: nothing to flicker.
+// The one finish with a shape to it - the bridges' stripes - is a few lines of shader hook, bending
+// the shading normal by a slope in the part's flat x, y. The part's x and y directions in the world
+// come from how the uvs and the position change across the pixel. Where the uvs don't change across
+// a face - walls, bevels - it is left alone. The bands are broad and smooth, and fade out before
+// they get as small as a pixel: nothing to flicker.
 const finish = (/** @type {string} */ body, /** @type {Record<string, number | number[]>} */ uniforms) => ({
   uniforms,
   fragment: `
@@ -311,15 +311,6 @@ float t = fract(dot(fP, e) / uBand) - 0.5, px = fPx / uBand;
 float show = 1.0 - smoothstep(0.08, 0.25, px), soft = max(3.0 * px, 0.04);
 fSlope = e * t * smoothstep(0.5, 0.5 - soft, abs(t)) * uRidge * show;
 fShade = 1.0 - 0.06 * smoothstep(0.5 - soft, 0.5, abs(t)) * show;`
-// perlage: rows of small overlapping spots, each a shallow dish with a few rings in it
-const PERLAGE = `
-vec2 a = (floor(fP / uSpot) + 0.5) * uSpot, b = floor(fP / uSpot + 0.5) * uSpot;
-vec2 q = fP - (distance(fP, a) < distance(fP, b) ? a : b);
-float r = length(q) / uSpot, px = fPx / uSpot;
-float show = 1.0 - smoothstep(0.06, 0.2, px), rings = 1.0 - smoothstep(0.02, 0.05, px);
-float inside = smoothstep(0.71, 0.55, r);
-fSlope = q / max(length(q), 1e-5) * (0.1 * r * show + 0.1 * cos(r * 44.0) * rings) * inside;
-fShade = 1.0 - 0.14 * smoothstep(0.45, 0.7, r) * show + 0.05 * sin(r * 44.0) * rings * inside;`
 
 const RINGS = brushing(true), RAYS = brushing(false)
 const METALS = {
@@ -329,8 +320,8 @@ const METALS = {
   balance: { color: '#f0cd84', metalness: 1, roughness: 0.22, anisotropy: 0.6, anisotropyMap: RINGS },
   // the bridges: rhodium-plated, brushed along their stripes
   bridge: { color: '#d3d6db', metalness: 1, roughness: 0.3, anisotropy: 0.6, anisotropyRotation: Math.atan2(0.57, 0.82), shader: finish(STRIPES, { uDir: [0.82, 0.57], uBand: 0.17, uRidge: 0.16 }) },
-  // the plate under everything: dark, spotted
-  plate: { color: '#6a6d78', metalness: 1, roughness: 0.34, shader: finish(PERLAGE, { uSpot: 0.1 }) },
+  // the plate under everything: plain grey metal, satin
+  plate: { color: '#7b7b7b', metalness: 1, roughness: 0.36 },
   // the winding wheels and the barrel's lid: brushed out from the middle, a sunburst
   sunburst: { color: '#cfd3d9', metalness: 1, roughness: 0.3, anisotropy: 0.8, anisotropyMap: RAYS },
   barrel: { color: '#e4bd6a', metalness: 1, roughness: 0.3, anisotropy: 0.8, anisotropyMap: RAYS },
@@ -338,11 +329,13 @@ const METALS = {
   frosted: { color: '#2a2b30', metalness: 1, roughness: 0.6 },
   steel: { color: '#e6e8ec', metalness: 1, roughness: 0.07 },
   pillar: { color: '#c9ccd2', metalness: 1, roughness: 0.3 },
-  blued: { color: '#1d3aa8', metalness: 1, roughness: 0.14 },
+  bronze: { color: '#c8894f', metalness: 1, roughness: 0.16 },
   gold: { color: '#f3c876', metalness: 1, roughness: 0.1 },
   rose: { color: '#f4c3ae', metalness: 1, roughness: 0.11 },
-  // jewels: synthetic ruby, deep red, with a little light of its own so it glows in its setting
-  ruby: { color: '#a50d33', roughness: 0.06, clearcoat: 1, emissive: '#ff0a3c', emissiveIntensity: 0.09, ior: 1.76 },
+  // jewels: clear cut stones. A diamond's brightness is the light it throws back from inside, each
+  // facet a different piece of the room - so they are drawn as flat mirrors, facet by facet, with a
+  // thin film's colours for the fire. As glass they only showed the bridge under them
+  jewel: { color: '#f6f9ff', metalness: 1, roughness: 0.03, flatShading: true, iridescence: 0.45, iridescenceThickness: 420 },
   slot: { color: '#0c0c0e', metalness: 1, roughness: 0.5 },
 }
 
@@ -405,14 +398,14 @@ function screw(r) {
   return { head: merge([piece, placed(piece, { turn: Math.PI })]), slot: flat(cylinder({ radius: r * 0.96, height: r * 0.2, segments: 24, axis: 'z' })) }
 }
 
-/** A jewel in its setting: a gold chaton pressed into the bridge, a ruby with an oil sink in it. */
+/** A jewel in its setting: a gold chaton pressed into the bridge, a clear stone cut with a table and two rings of facets in it. */
 const CHATON = turned([[0.048, 0], [0.082, 0], [0.082, 0.008], [0.073, 0.017], [0.058, 0.017], [0.048, 0.008]], 32)
-const RUBY = turned([[0.05, 0], [0.05, 0.01], [0.04, 0.017], [0.02, 0.017], [0.01, 0.007], [0, 0.006]], 24)
+const STONE = turned([[0.05, 0], [0.05, 0.006], [0.04, 0.016], [0.025, 0.023], [0, 0.023]], 8)
 
 export default function run({ canvas, gui }) {
   const view = new View({
     canvas, background: '#06070c', fxaa: true, refine: true,
-    camera: { position: [0.7, 4.75, 3.7], target: [0, 0.42, 0.15], fov: 30, near: 1, far: 90 },
+    camera: { position: [0.83, 5.66, 4.45], target: [0, 0.42, 0.15], fov: 30, near: 1, far: 90 },
     orbit: { minDistance: 3.2, maxDistance: 18, minPitch: 0.1, maxPitch: 1.5, autoRotate: 0.05 },
     // the glints off polished steel and the bevels glow a little; the lit metal doesn't
     bloom: { strength: 0.3, radius: 0.6, threshold: 1.5 },
@@ -425,15 +418,11 @@ export default function run({ canvas, gui }) {
   // the table melts into the dark behind
   scene.fog = { color: '#06070c', near: 14, far: 42 }
 
-  // the studio: a key high to the left, a warm strip low behind for the rims, a cool fill. Only the
-  // key casts shadows, and it is kept small: a rect light's soft shadow costs more the bigger the
-  // light is, and the picture refines to the exact shadow when paused anyway
+  // the studio: a soft key high to the left, a warm strip low behind for the rims, a cool fill.
+  // Only the key casts shadows - soft ones, as wide as the light is
   scene.add(new HemisphereLight({ sky: '#aab4cc', ground: '#1a1a1e', intensity: 0.1 }))
   const aim = [0, 0.42, 0]
-  const key = scene.add(new RectAreaLight({ position: [-3.6, 6.2, 2.4], target: aim, width: 1, height: 1, intensity: 26, color: '#fff3e2', castShadow: true }))
-  // the same key as a spot light, for hard shadows: a rect light's are always as soft as it is big.
-  // The panel swaps the two, to compare the look and the speed
-  const hardKey = scene.add(new SpotLight({ position: [-3.6, 6.2, 2.4], target: aim, angle: 0.5, penumbra: 0.4, intensity: 26, color: '#fff3e2', castShadow: true, visible: false }))
+  scene.add(new RectAreaLight({ position: [-3.6, 6.2, 2.4], target: aim, width: 2, height: 2, intensity: 26, color: '#fff3e2', castShadow: true }))
   scene.add(new RectAreaLight({ position: [4.2, 2.6, -5.2], target: aim, width: 1.2, height: 4.5, intensity: 30, color: '#ffdcb8' }))
   scene.add(new RectAreaLight({ position: [3.4, 5, 4.4], target: aim, width: 2.4, height: 2.4, intensity: 9, color: '#bcd0ff' }))
 
@@ -526,19 +515,19 @@ export default function run({ canvas, gui }) {
   made.add(METALS.steel, pinion(TEETH.escapePinion, MODULE.fourth), { z: Z.fourth })
   made.add(METALS.steel, staff(0, Z.bridge, 0.016))
   // the fork, drawn pointing along x at the balance: a lever with a notch for the balance's pin, and
-  // two arms holding the ruby pallets against the wheel's teeth
+  // two arms holding the pallet stones against the wheel's teeth
   const towards = Math.atan2(BALANCE[1] - PALLET[1], BALANCE[0] - PALLET[0])
   made = parts(turning.fork)
   made.add(METALS.steel, solid(finger([[0.255, 0, 0.034], [0.12, 0, 0.03], [0, 0, 0.075]], 20), [], 0.022, 0.004), { z: Z.escape, turn: towards })
   made.add(METALS.steel, solid(finger([[-0.19, 0.185, 0.036], [-0.08, 0.14, 0.04], [0, 0, 0.07], [-0.08, -0.14, 0.04], [-0.19, -0.185, 0.036]], 32), [], 0.022, 0.004), { z: Z.escape + 0.004, turn: towards })
   for (const side of [1, -1]) {
     made.add(METALS.steel, solid(finger([[0.25, side * 0.022, 0.016], [0.3, side * 0.026, 0.014]], 6), [], 0.022), { z: Z.escape, turn: towards })
-    made.add(METALS.ruby, flat(extrude({ shape: [[-0.03, -0.012], [0.03, -0.012], [0.03, 0.012], [-0.03, 0.012]], depth: 0.03 })), { x: -0.19 * Math.cos(towards) - side * 0.165 * Math.sin(towards), y: -0.19 * Math.sin(towards) + side * 0.165 * Math.cos(towards), z: Z.escape, turn: towards + Math.PI + side * 0.5 })
+    made.add(METALS.jewel, flat(extrude({ shape: [[-0.03, -0.012], [0.03, -0.012], [0.03, 0.012], [-0.03, 0.012]], depth: 0.03 })), { x: -0.19 * Math.cos(towards) - side * 0.165 * Math.sin(towards), y: -0.19 * Math.sin(towards) + side * 0.165 * Math.cos(towards), z: Z.escape, turn: towards + Math.PI + side * 0.5 })
   }
   made.add(METALS.steel, staff(0, Z.bridge, 0.014))
 
   // ---- the balance: a three-armed wheel with timing screws round its rim, on a staff with the
-  // roller and its ruby pin below - and the hairspring above, its inner end turning with it
+  // roller and its jewel pin below - and the hairspring above, its inner end turning with it
   made = parts(turning.balance)
   made.add(METALS.balance, solid(ring(0.5, 96), windows(3, 0.07, 0.43, 0.06), 0.045, 0.008), { z: Z.balance })
   const timing = turned([[0.016, 0], [0.016, 0.02], [0.026, 0.02], [0.026, 0.038], [0.02, 0.044], [0, 0.044]], 12)
@@ -559,10 +548,10 @@ export default function run({ canvas, gui }) {
   }
   made.add(METALS.steel, staff(0.02, Z.cock, 0.016))
   made.add(METALS.steel, turned([[0, 0], [0.075, 0], [0.075, 0.014], [0.03, 0.02], [0.03, 0.05], [0, 0.05]], 32), { z: Z.escape - 0.012 })
-  made.add(METALS.ruby, flat(cylinder({ radius: 0.011, height: 0.05, segments: 12, axis: 'z' })), { x: 0.058 * Math.cos(towards + Math.PI), y: 0.058 * Math.sin(towards + Math.PI), z: Z.escape })
+  made.add(METALS.jewel, flat(cylinder({ radius: 0.011, height: 0.05, segments: 12, axis: 'z' })), { x: 0.058 * Math.cos(towards + Math.PI), y: 0.058 * Math.sin(towards + Math.PI), z: Z.escape })
   made.add(METALS.gold, turned([[0, 0], [0.065, 0], [0.065, 0.03], [0.05, 0.04], [0, 0.04]], 24), { z: Z.spring - 0.02 })
 
-  // the hairspring: a flat blued spiral, its outer end held, its inner end on the balance - each coil
+  // the hairspring: a flat bronze spiral, its outer end held, its inner end on the balance - each coil
   // turned in the vertex hook by its share of the balance's swing, so it winds and breathes
   const spring = (() => {
     const out = raw(), turns = 10.5, r0 = 0.065, r1 = 0.32, n = Math.round(turns * 44), w = 0.0035, h = 0.014
@@ -584,7 +573,7 @@ export default function run({ canvas, gui }) {
       geometry: new Geometry({ positions: out.positions, normals: out.normals, indices: out.indices }), position: [BALANCE[0], BALANCE[1], Z.spring],
       castShadow: true, receiveShadow: true, pickable: false,
       material: {
-        ...METALS.blued, doubleSided: true,
+        ...METALS.bronze, doubleSided: true,
         shader: {
           uniforms: { uSwing: 0, uInner: r0, uOuter: r1 }, bounds: 0.05,
           vertex: `
@@ -611,7 +600,7 @@ n.xy = wind * n.xy;`,
   /** A jewel in its chaton, on a bridge's top. @param {ReturnType<typeof batch>} to @param {P2} at @param {number} z */
   const jewel = (to, at, z) => {
     to.add(METALS.gold, CHATON, { x: at[0], y: at[1], z })
-    to.add(METALS.ruby, RUBY, { x: at[0], y: at[1], z: z + 0.004 })
+    to.add(METALS.jewel, STONE, { x: at[0], y: at[1], z: z + 0.004 })
   }
   const thick = Z.bridgeTop - Z.bridge, mid = (Z.bridge + Z.bridgeTop) / 2
   /** A finger bridge from its foot to its jewel. @param {number[][]} path @param {P2} over */
@@ -651,17 +640,17 @@ n.xy = wind * n.xy;`,
     winding.add(METALS.sunburst, crownWheel, { x: WINDER[0], y: WINDER[1], z: Z.bridgeTop + 0.02, turn: line + Math.PI - Math.PI / CROWN_WHEEL.teeth })
     winding.add(METALS.steel, flat(cylinder({ radius: 0.12, height: 0.02, segments: 32, axis: 'z' })), { x: BARREL[0], y: BARREL[1], z: Z.bridgeTop + 0.033 })
     winding.add(METALS.steel, flat(cylinder({ radius: 0.09, height: 0.02, segments: 32, axis: 'z' })), { x: WINDER[0], y: WINDER[1], z: Z.bridgeTop + 0.033 })
-    screwed(winding, large, METALS.blued, BARREL[0], BARREL[1], Z.bridgeTop + 0.043, 0.075)
-    screwed(winding, small, METALS.blued, WINDER[0], WINDER[1], Z.bridgeTop + 0.043, 0.05)
-    // and three blued screws for show along the bridge
-    for (const [x, y] of [[0.68, 1.08], [1.24, 0.3], [0.9, -0.07]]) screwed(bridged, small, METALS.blued, x, y, Z.bridgeTop, 0.05)
+    screwed(winding, large, METALS.bronze, BARREL[0], BARREL[1], Z.bridgeTop + 0.043, 0.075)
+    screwed(winding, small, METALS.bronze, WINDER[0], WINDER[1], Z.bridgeTop + 0.043, 0.05)
+    // and three bronze screws for show along the bridge
+    for (const [x, y] of [[0.68, 1.08], [1.24, 0.3], [0.9, -0.07]]) screwed(bridged, small, METALS.bronze, x, y, Z.bridgeTop, 0.05)
   }
   // the balance cock: an arm over the balance from a tall foot, with its jewel and the regulator
   {
     const foot = /** @type {P2} */ ([0.8, -0.93]), cockThick = Z.cockTop - Z.cock
     cocked.add(METALS.bridge, solid(finger([[foot[0], foot[1], 0.32], [0.5, -0.85, 0.16], [BALANCE[0], BALANCE[1], 0.22]]), [], cockThick, 0.014), { z: (Z.cock + Z.cockTop) / 2 })
     cocked.add(METALS.pillar, flat(cylinder({ radius: 0.11, height: Z.cock, segments: 32, axis: 'z' })), { x: foot[0], y: foot[1], z: Z.cock / 2 })
-    screwed(cocked, large, METALS.blued, foot[0], foot[1], Z.cockTop, 0.075)
+    screwed(cocked, large, METALS.bronze, foot[0], foot[1], Z.cockTop, 0.075)
     const tail = Math.atan2(foot[1] - BALANCE[1], foot[0] - BALANCE[0]) + 0.5
     cocked.add(METALS.steel, solid(finger([[0, 0, 0.19], [0.14, 0, 0.05], [0.34, 0, 0.035]], 16), [ring(0.07, 24)], 0.012, 0.003), { x: BALANCE[0], y: BALANCE[1], z: Z.cockTop + 0.006, turn: tail })
     jewel(cocked, BALANCE, Z.cockTop + 0.004)
@@ -703,7 +692,7 @@ n.xy = wind * n.xy;`,
   name(L.case, 'Crown', [PLATE_R + 0.6, 0], 0.42, [40, -50])
 
   // ---- running it
-  const settings = { running: true, speed: 1, turntable: true, glass: true, shadows: true, exploded: 0, labels: false, aperture: 0.045 }
+  const settings = { running: true, speed: 1, turntable: true, glass: true, exploded: 0, labels: false, aperture: 0.045 }
   const controls = /** @type {import('phoria2').OrbitControl} */ (view.controls)
   const camera = view.camera
   let time = 0, lifted = -1, back = 1
@@ -737,10 +726,6 @@ n.xy = wind * n.xy;`,
   gui.add(settings, 'speed', 0.05, 4, 0.05)
   gui.add(settings, 'turntable').onChange(turn)
   gui.add(settings, 'glass').name('crystal').onChange((on) => { crystal.visible = on })
-  gui.add(settings, 'shadows').name('soft shadows (off: hard)').onChange((on) => {
-    key.visible = on
-    hardKey.visible = !on
-  })
   gui.add(settings, 'exploded', 0, 1, 0.01).name('exploded view')
   gui.add(settings, 'labels').name('part names').onChange((on) => { for (const l of labels) l.visible = on })
   gui.add(settings, 'aperture', 0, 0.15, 0.005).name('lens aperture (paused)').onChange((v) => { camera.aperture = v })
