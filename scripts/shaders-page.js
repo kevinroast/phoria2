@@ -10,7 +10,8 @@
 //   cap, an outline, ambient occlusion, the ground shadow, bloom and FXAA, and a GPU pick; and linear
 //   light with an HDR environment;
 // - shader hooks, instancing, the second UV set, and skinned and morphed meshes, each in those frames too;
-// - GPU text: Text nodes (their glyph hook, facing the camera too) and GPU labels drawn over each frame.
+// - GPU text: Text nodes (their glyph hook, facing the camera too) and GPU labels drawn over each frame;
+// - Gaussian splats with view-dependent colour of each degree, 0 to 3 - their own programs, picked too.
 // `shaders.html?only=text` (`npm run shaders -- text`) draws just the variants whose names have it.
 // Every frame waits for its shaders, so each compiles now; a failure is caught, with the driver's
 // log, and the check goes on. Run from shaders.html, or headless with `npm run shaders`.
@@ -25,6 +26,8 @@ import { collect } from '../src/frame.js'
 import { WebGLRenderer } from '../src/webgl/WebGLRenderer.js'
 import { Skin } from '../src/scene/deform.js'
 import { checking } from '../src/webgl/selection.js'
+import { Splats } from '../src/splat/Splats.js'
+import { splatData } from '../src/splat/data.js'
 
 // and every draw's defines worked out again against those its signature found (webgl/selection.js):
 // two draws alike to the signature but not in their defines would share a program wrongly
@@ -165,6 +168,23 @@ function deform(mesh, axes) {
   }
 }
 
+/**
+ * A few splats round the middle, with view-dependent colour of this degree: enough to draw and pick.
+ * @param {number} degree
+ */
+function splats(degree) {
+  const d = splatData(8, degree)
+  for (let i = 0; i < 8; i++) {
+    d.positions.set([(i % 2) - 0.5, ((i >> 1) % 2) - 0.5, (i >> 2) - 0.5], i * 3)
+    d.scales.fill(0.25, i * 3, i * 3 + 3)
+    d.rotations.set([0, 0, 0, 1], i * 4)
+    d.colors.set([0.8, 0.5, 0.3], i * 3)
+    d.opacities[i] = 0.9
+  }
+  if (d.sh) for (let i = 0; i < d.sh.length; i++) d.sh[i] = 128 + ((i * 37) % 61) - 30
+  return new Splats({ splats: d })
+}
+
 /** The frames each variant is drawn in. */
 const FRAMES = {
   plain: { lights: false, effects: false, linear: false },
@@ -233,6 +253,8 @@ async function draw(/** @type {string} */ name, /** @type {() => any} */ make, /
     renderer.renderFrame(frameDescription, { wait: true, linear: f.linear, text })
     // GPU labels left out (their drawing not loaded) would pass without being checked
     if (text && !renderer.info.glyphs) throw new Error('the GPU labels were not drawn')
+    // splats left out while their drawing loads would pass without being checked
+    if (node.isSplats && renderer.info.compiling) throw new Error('the splats were not drawn - their code had not loaded')
     if (f.effects) renderer.pick(frameDescription, 80, 60)
     if (failedHooks.length) throw new Error(failedHooks.join('\n'))
     return null
@@ -259,6 +281,20 @@ async function loadEverything() {
     await new Promise((r) => setTimeout(r, 50))
   }
   scene.remove(m)
+  // and the splats' drawing, loaded the first time a frame has them - drawn alone, unpicked, and
+  // a failure let go: their variants below draw them again, each reporting its own
+  const s = scene.add(splats(0))
+  Object.assign(renderer, { bloom: false, fxaa: false, ambientOcclusion: false, groundShadow: false })
+  for (let i = 0; i < 100; i++) {
+    try {
+      renderer.renderFrame(collect(scene, camera))
+    } catch {
+      break
+    }
+    if (!renderer.info.compiling) break
+    await new Promise((r) => setTimeout(r, 50))
+  }
+  scene.remove(s)
 }
 
 try {
@@ -291,6 +327,9 @@ try {
   // GPU text: Text's glyph hook, in its plane and facing the camera (a vertex hook too), haloed
   variants.push(['text', () => new Text({ text: 'Ag', size: 0.5 })])
   variants.push(['text facing camera+halo', () => new Text({ text: 'Ag', size: 0.5, facing: 'camera', halo: '#000000' })])
+  // Gaussian splats: a program for each degree of view-dependent colour, in each frame - linear output
+  // in two - and the picker's
+  for (const degree of [0, 1, 2, 3]) variants.push([`splats sh${degree}`, () => splats(degree)])
   // GPU labels over the frame: the text pass's own two programs
   const labels = labelBatch()
 
