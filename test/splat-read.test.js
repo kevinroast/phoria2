@@ -167,8 +167,14 @@ describe('splat formats', () => {
     const [first, ...rest] = await Promise.all([file, ...shifted, splatPLY(many, { little: false })].map((b) => read(b, 'ply', { up: 'y' })))
     expect(first.count).toBe(20000)
     expect(Array.from(first.positions.subarray(19999 * 3))).toEqual([19999, -9999.5, 0])
-    for (const d of rest) {
-      for (const key of ['positions', 'scales', 'rotations', 'opacities', 'colors', 'sh']) expect(d[key]).toEqual(first[key])
+    // compared a value at a time, by bits: toEqual on arrays this long takes seconds
+    const differs = (/** @type {ArrayLike<number>} */ x, /** @type {ArrayLike<number>} */ y) => {
+      if (x.length !== y.length) return `${x.length} long, not ${y.length}`
+      for (let i = 0; i < x.length; i++) if (!Object.is(x[i], y[i])) return `at ${i}: ${x[i]}, not ${y[i]}`
+      return null
+    }
+    for (const [n, d] of rest.entries()) {
+      for (const key of ['positions', 'scales', 'rotations', 'opacities', 'colors', 'sh']) expect(differs(d[key], first[key]), `file ${n + 1}'s ${key}`).toBeNull()
     }
   })
 
