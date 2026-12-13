@@ -59,6 +59,20 @@ float ltcIntegral(vec3 n, vec3 v, mat3 mInv, vec3 corners[4]) {
     mat3 coatLobe = mat3(vec3(c1.x, 0.0, c1.y), vec3(0.0, 1.0, 0.0), vec3(c1.z, 0.0, c1.w));
     float coatF = 0.04 * c2.x + 0.96 * c2.y;
 #endif
+#ifdef SPOT_SHADOWS
+    // their shadows first, in a loop of their own: looked up in the loop below, among the integrals
+    // over each rectangle, a light's soft shadow cost up to half as much again (D3D, three lights).
+    // The loop's length is read from a uniform - it is always NUM_RECT - so D3D's compiler keeps it a
+    // loop: one it can count it copies out, the whole shadow lookup once for each light, and the
+    // shader then takes over twice as long to compile
+    vec3 rectLit[NUM_RECT];
+    for (int i = 0; i < NUM_RECT; i++) rectLit[i] = vec3(1.0);
+    int shadowed = uRectShadow[0] > -2.0 ? NUM_RECT : 0;
+    for (int i = 0; i < shadowed; i++) {
+      float tile = uRectShadow[i];
+      if (tile >= 0.0) rectLit[i] = spotShadow(int(tile), surfaceNormal, length(uRectPosition[i] - vWorldPosition), 1.0);
+    }
+#endif
     for (int i = 0; i < NUM_RECT; i++) {
       vec3 hw = uRectHalfWidth[i], hh = uRectHalfHeight[i];
       vec3 toLight = uRectPosition[i] - vWorldPosition;
@@ -70,13 +84,12 @@ float ltcIntegral(vec3 n, vec3 v, mat3 mInv, vec3 corners[4]) {
       corners[3] = uRectPosition[i] + hw + hh;
       float d = length(toLight);
       vec3 l = toLight / max(d, 1e-4);
-      // it shines from its front face only - chosen, not branched round, so the shadow lookup below
-      // stays in uniform control flow (a branch there makes D3D's compiler flatten it, slowly)
+      // it shines from its front face only
       vec3 emitted = dot(toLight, facing) < 0.0 ? uRectColor[i] : vec3(0.0);
       vec3 radiance = emitted;
 #ifdef SPOT_SHADOWS
       float tile = uRectShadow[i];
-      if (tile >= 0.0) radiance *= spotShadow(int(tile), surfaceNormal, d, 1.0);
+      radiance *= rectLit[i];
 #ifdef CAUSTICS
       if (tile >= 0.0 && tile == uCausticTile) radiance += emitted * causticBent();
 #endif

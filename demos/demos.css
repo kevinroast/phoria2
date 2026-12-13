@@ -717,6 +717,19 @@ body.gallery {
   color: #ffc46b;
 }
 
+/* the watch's part names: small capitals over a rule, on leader lines */
+.watch-callout {
+  padding: 1px 2px 3px;
+  border-bottom: 1px solid currentColor;
+  color: #f1dcc4;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  text-shadow: 0 1px 3px #000;
+}
+
 /* the cells poster: a white page under the title, the two cells side by side (stacked when narrow) */
 .cells-poster {
   position: fixed;

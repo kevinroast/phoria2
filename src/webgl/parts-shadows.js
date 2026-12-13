@@ -137,7 +137,7 @@ float shadowAt(vec3 n, vec3 l, float turned) {
   for (int i = 0; i <= SOFT_SEARCH; i++) {
     vec2 o = softSearchTap(i, reach, spin);
     float z = c.z + dot(slope, o);
-    float gi = (z - texture(uShadowDepth, c.xy + o).r) * uShadowSoft.y;
+    float gi = (z - textureLod(uShadowDepth, c.xy + o, 0.0).r) * uShadowSoft.y;
     gaps[i] = gi > tiny ? gi : 0.0;
   }
   // the edge as wide as the nearest casters are far - or, finding none, the plain lookup below
@@ -149,7 +149,7 @@ float shadowAt(vec3 n, vec3 l, float turned) {
     for (int i = 0; i < SOFT_FILTER_MAX; i++) {
       if (i >= taps) break;
       vec2 o = softTap(i, taps, spin + 1.7) * radius;
-      soft += texture(uShadowMap, vec3(c.xy + o, c.z + dot(slope, o)));
+      soft += shadowTap(uShadowMap, vec3(c.xy + o, c.z + dot(slope, o)));
     }
     return soft / float(taps);
   }
@@ -157,7 +157,7 @@ float shadowAt(vec3 n, vec3 l, float turned) {
 #endif
   float lit = 0.0;
   for (int x = -1; x <= 1; x++) {
-    for (int y = -1; y <= 1; y++) lit += texture(uShadowMap, vec3(c.xy + vec2(x, y) * uShadowTexel * 1.5, c.z));
+    for (int y = -1; y <= 1; y++) lit += shadowTap(uShadowMap, vec3(c.xy + vec2(x, y) * uShadowTexel * 1.5, c.z));
   }
   return lit / 9.0;
 }
@@ -204,7 +204,7 @@ float spotShadowAt(int k, vec3 n, float distance, float turned) {
     for (int i = 0; i <= SOFT_SEARCH; i++) {
       vec2 o = shaped * softSearchTap(i, reach, spin);
       float z = c.z + dot(slope, o);
-      float d = texture(uSpotShadowDepth, clamp(c.xy + o, lo, hi)).r;
+      float d = textureLod(uSpotShadowDepth, clamp(c.xy + o, lo, hi), 0.0).r;
       float gi = d < z ? softDistance(z, softness.y, softness.z) - softDistance(d, softness.y, softness.z) : 0.0;
       gaps[i] = gi > tiny ? gi : 0.0;
     }
@@ -218,7 +218,7 @@ float spotShadowAt(int k, vec3 n, float distance, float turned) {
     for (int i = 0; i < SOFT_FILTER_MAX; i++) {
       if (i >= taps) break;
       vec2 o = shaped * (softTap(i, taps, spin + 1.7) * radius);
-      soft += texture(uSpotShadowMap, vec3(clamp(c.xy + o, lo, hi), c.z + dot(slope, o)));
+      soft += shadowTap(uSpotShadowMap, vec3(clamp(c.xy + o, lo, hi), c.z + dot(slope, o)));
     }
     return soft / float(taps);
     }
@@ -226,7 +226,7 @@ float spotShadowAt(int k, vec3 n, float distance, float turned) {
 #endif
   float lit = 0.0;
   for (int x = -1; x <= 1; x++) {
-    for (int y = -1; y <= 1; y++) lit += texture(uSpotShadowMap, vec3(clamp(c.xy + vec2(x, y) * uSpotShadowTexel * 1.5, lo, hi), c.z));
+    for (int y = -1; y <= 1; y++) lit += shadowTap(uSpotShadowMap, vec3(clamp(c.xy + vec2(x, y) * uSpotShadowTexel * 1.5, lo, hi), c.z));
   }
   return lit / 9.0;
 }
@@ -268,7 +268,7 @@ float pointShadowAt(vec3 light, vec3 n, float distance, float turned) {
       vec2 t = softSearchTap(i, reach, spin);
       vec3 ray = dir + u * t.x + w * t.y;
       float zt = z * clamp(facing / dot(n, normalize(ray)), 0.5, 2.0);
-      float gi = zt - softDistance(texture(uPointShadowDepth, ray).r, near, far);
+      float gi = zt - softDistance(textureLod(uPointShadowDepth, ray, 0.0).r, near, far);
       gaps[i] = gi > tiny ? gi : 0.0;
     }
     float gap = softGap(gaps);
@@ -281,7 +281,7 @@ float pointShadowAt(vec3 light, vec3 n, float distance, float turned) {
       vec2 t = softTap(i, taps, spin + 1.7) * radius;
       vec3 ray = dir + u * t.x + w * t.y;
       float zt = z * clamp(facing / dot(n, normalize(ray)), 0.5, 2.0);
-      soft += texture(uPointShadowMap, vec4(ray, 0.5 * ((far + near) / (far - near) - 2.0 * far * near / ((far - near) * zt)) + 0.5));
+      soft += shadowTap(uPointShadowMap, vec4(ray, 0.5 * ((far + near) / (far - near) - 2.0 * far * near / ((far - near) * zt)) + 0.5));
     }
     return soft / float(taps);
     }
@@ -290,7 +290,7 @@ float pointShadowAt(vec3 light, vec3 n, float distance, float turned) {
   float spread = uPointShadowTexel * 1.5;
   float lit = 0.0;
   for (int x = -1; x <= 1; x++) {
-    for (int y = -1; y <= 1; y++) lit += texture(uPointShadowMap, vec4(dir + (u * float(x) + w * float(y)) * spread, depth));
+    for (int y = -1; y <= 1; y++) lit += shadowTap(uPointShadowMap, vec4(dir + (u * float(x) + w * float(y)) * spread, depth));
   }
   return lit / 9.0;
 }

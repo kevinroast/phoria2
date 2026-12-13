@@ -1172,6 +1172,22 @@ vec3 perturbNormal(vec3 n, vec3 m, vec2 uv) {
 #pragma part shadow-soft
 #endif
 
+// A shadow map's comparison, read with no screen derivatives (the maps have one level, so the same
+// answer as texture()). With texture() - and textureLod(), which ANGLE turns into the same D3D call
+// - Direct3D can't keep a lookup inside a branch or a loop that stops early, and runs it flattened:
+// every light in a loop then paid for the one light's shadow, and every pixel for the soft search, the
+// filter at its longest and the plain lookup, whichever it needed.
+#if defined(SHADOW) || defined(SPOT_SHADOWS)
+float shadowTap(sampler2DShadow map, vec3 c) {
+  return textureGrad(map, c, vec2(0.0), vec2(0.0));
+}
+#endif
+#ifdef POINT_SHADOW
+float shadowTap(samplerCubeShadow map, vec4 c) {
+  return textureGrad(map, c, vec3(0.0), vec3(0.0));
+}
+#endif
+
 #ifdef SHADOW
 #pragma part shadow
 #endif
