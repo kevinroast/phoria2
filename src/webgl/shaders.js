@@ -528,6 +528,15 @@ void main() {
   n = skinTurn * n;
 #endif
 #ifdef HOOK_VERTEX
+  // besides local and n, a hook reads where the node's origin - or the instance's - is in the world, and
+  // can move the vertex in world units after it is placed: wind, waves, sway that mustn't scale with
+  // each instance. Outside the hook's block, so a hook declaring its own of either name still compiles
+#ifdef INSTANCED
+  vec3 origin = (uModel * vec4(instanceMatrix[3].xyz, 1.0)).xyz;
+#else
+  vec3 origin = uModel[3].xyz;
+#endif
+  vec3 move = vec3(0.0);
   {
     int index = gl_InstanceID;
 //@hook vertex
@@ -551,6 +560,9 @@ void main() {
   vColor *= srgbToLinear(color);
 #endif
   vec4 world = uModel * placed;
+#ifdef HOOK_VERTEX
+  world.xyz += move;
+#endif
   vWorldPosition = world.xyz;
   vNormal = uNormalMatrix * placedNormal;
 #ifdef REFRACTION

@@ -628,7 +628,7 @@ Three hooks, each optional. What each can use (✎ = change it; everything else 
 
 | | Mesh / InstancedMesh | Points | Lines |
 |---|---|---|---|
-| `vertex` - each vertex, before it is placed | ✎ `local` (vec3, own space), ✎ `n` (vec3 normal), `uv` (vec2), `index` (int: the instance) | ✎ `local`, ✎ `size` (float, times the material's), `index` (int: the point) | ✎ `local`, `along` (float: 0 at a segment's start, 1 at its end), `index` (int: the segment) - runs once per end, so a segment moves but stays straight |
+| `vertex` - each vertex, before it is placed | ✎ `local` (vec3, own space), ✎ `n` (vec3 normal), `uv` (vec2), `index` (int: the instance), `origin` (vec3: where the node's or instance's origin is in the world), ✎ `move` (vec3: a move in world units, after it is placed - sway and waves the same size whatever each instance's scale) | ✎ `local`, ✎ `size` (float, times the material's), `index` (int: the point) | ✎ `local`, `along` (float: 0 at a segment's start, 1 at its end), `index` (int: the segment) - runs once per end, so a segment moves but stays straight |
 | `fragment` - each pixel, before lighting | ✎ `base` (vec4: linear colour, alpha), ✎ `emissive` (vec3), ✎ `normal` (vec3: the shading normal, world space, facing the viewer - bend it for relief lit per pixel), `vUv`, `vWorldPosition`, `vNormal`, `vColor`; `discard` | ✎ `base`, `pointUv` (vec2, 0-1 across the point), `index` (int); `discard` | ✎ `base`, `distance` (float: along the line, in the geometry's units), `index` (int: the segment); `discard` |
 | `lit` - each pixel, after lighting | ✎ `color` (vec3, linear, lit), ✎ `base.a` | ✎ `color`, ✎ `base.a` | ✎ `color`, ✎ `base.a` |
 
@@ -729,6 +729,13 @@ shader: {
   fragment: 'base.rgb = srgb(vec3(0.25, 0.9, 1.0)) * 0.15; emissive += srgb(vec3(0.25, 0.9, 1.0)) * fresnel(vNormal, vWorldPosition, 2.5) * 2.0;',
   lit: 'base.a *= 0.3 + 0.7 * fresnel(vNormal, vWorldPosition, 1.5);',
 }
+
+// wind through instanced trees: each sways from its own place in the world, more the higher up -
+// `move` is in world units, so a small bush and a tall tree bend alike, and gusts run across them
+// (vertex hooks move shadows too - pad the bounds by how far)
+shader: { bounds: 0.1, vertex: `
+  float gust = 0.5 + 0.5 * sin(dot(origin.xz, vec2(0.6, 0.3)) - uTime * 1.5);
+  move.xz += vec2(0.06, 0.03) * gust * max(0.0, local.y + 0.5);` }
 
 // instances as a meter: each bar's height from one sine, a phase apart by index, remapped and saturated
 shader: { vertex: 'float h = saturate(remap(sin(uTime * 2.0 + float(index) * 0.5), -1.0, 1.0, 0.05, 1.0)); local.y = (local.y + 0.5) * h - 0.5;' }
