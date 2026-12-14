@@ -585,6 +585,8 @@ Each effect also takes maps that vary it across the surface: `transmissionMap` (
 `sheenColorMap`, `sheenRoughnessMap` (alpha), `iridescenceMap` (red), `specularIntensityMap` (alpha),
 `specularColorMap`, `anisotropyMap` (red-green direction, blue strength) and `translucencyMap` (alpha)/`translucencyColorMap`.
 A map scales its factor, so its effect must be on (`clearcoat: 1` for a `clearcoatMap`); specular's maps need no factor.
+Under a `normalMap` or `bumpMap`, highlights are widened where the relief is finer than a pixel, so a
+shiny grained surface gives a sheen as it turns, not sparkles; seen close it is as sharp as ever.
 glTF models bring all of these, factors and textures, from their `KHR_materials_*` extensions. Maps that
 are the same texture (glTF packs a coat and its roughness, or a sheen's colour and roughness, in one image)
 share one texture unit. A draw has 16 units: a material with more maps than that leaves in a frame with

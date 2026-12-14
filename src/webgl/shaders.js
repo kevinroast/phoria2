@@ -1492,6 +1492,19 @@ void main() {
 #endif
 #endif
   roughness = clamp(roughness, 0.04, 1.0);
+#if defined(NORMAL_MAP) || defined(BUMP_MAP)
+  // A map's relief finer than a pixel throws glints that flick on and off as the thing turns: where
+  // the mapped normal changes fast across the pixel, the highlight is widened to cover the spread
+  // (Tokuyoshi and Kaplanyan, "Improved Geometric Specular Antialiasing") - a sparkle becomes a
+  // sheen. Capped, so a hard edge in the map can't turn a surface matt; nothing where the normal is
+  // steady, so a map seen close is as sharp as it was.
+  {
+    vec3 nx = dFdx(n), ny = dFdy(n);
+    float spread = min(0.5 * (dot(nx, nx) + dot(ny, ny)), 0.18);
+    float a2 = roughness * roughness;
+    roughness = sqrt(sqrt(min(a2 * a2 + spread, 1.0)));
+  }
+#endif
   float a = roughness * roughness;
   vec3 diffuse = base.rgb * (1.0 - metalness);
   vec3 f0 = mix(surfaceSpecular.rgb, base.rgb, metalness);
