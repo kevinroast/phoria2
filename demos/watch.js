@@ -312,7 +312,41 @@ float show = 1.0 - smoothstep(0.08, 0.25, px), soft = max(3.0 * px, 0.04);
 fSlope = e * t * smoothstep(0.5, 0.5 - soft, abs(t)) * uRidge * show;
 fShade = 1.0 - 0.06 * smoothstep(0.5 - soft, 0.5, abs(t)) * show;`
 
-const RINGS = brushing(true), RAYS = brushing(false)
+/**
+ * The grain of a blasted surface, as a normal map: soft pits and pimples scattered over a square,
+ * their slopes worked out here. Each is a smooth dome several pixels across - nothing in the picture
+ * as fine as a pixel - so its mipmaps carry it down to a flat surface without sparkling on the way.
+ * It repeats without a seam (the domes wrap round its edges), a few times across the plate.
+ */
+function grain() {
+  const N = 512, heights = new Float32Array(N * N)
+  for (let i = 0; i < 9000; i++) {
+    const cx = Math.random() * N, cy = Math.random() * N, r = 3 + Math.random() * 4, up = Math.random() < 0.5 ? 1 : -1
+    for (let y = Math.floor(cy - r); y <= cy + r; y++) {
+      for (let x = Math.floor(cx - r); x <= cx + r; x++) {
+        const d = Math.hypot(x - cx, y - cy) / r
+        if (d < 1) heights[((y + N) % N) * N + (x + N) % N] += up * (1 - d * d) ** 2
+      }
+    }
+  }
+  const canvas = document.createElement('canvas')
+  canvas.width = canvas.height = N
+  const g = /** @type {CanvasRenderingContext2D} */ (canvas.getContext('2d')), image = g.createImageData(N, N)
+  const at = (/** @type {number} */ x, /** @type {number} */ y) => heights[((y + N) % N) * N + (x + N) % N]
+  for (let y = 0; y < N; y++) {
+    for (let x = 0; x < N; x++) {
+      const dx = (at(x + 1, y) - at(x - 1, y)) * 1.5, dy = (at(x, y + 1) - at(x, y - 1)) * 1.5, l = Math.hypot(dx, dy, 1), o = (y * N + x) * 4
+      image.data[o] = 127.5 - 127.5 * dx / l
+      image.data[o + 1] = 127.5 - 127.5 * dy / l
+      image.data[o + 2] = 127.5 + 127.5 / l
+      image.data[o + 3] = 255
+    }
+  }
+  g.putImageData(image, 0, 0)
+  return new Texture({ image: canvas, wrap: 'repeat', repeat: [1.6, 1.6], anisotropy: 16 })
+}
+
+const RINGS = brushing(true), RAYS = brushing(false), GRAIN = grain()
 const METALS = {
   // the wheels: brass, grained in circles
   brass: { color: '#e9c26e', metalness: 1, roughness: 0.3, anisotropy: 0.75, anisotropyMap: RINGS },
@@ -337,6 +371,8 @@ const METALS = {
   // thin film's colours for the fire. As glass they only showed the bridge under them
   jewel: { color: '#f6f9ff', metalness: 1, roughness: 0.03, flatShading: true, iridescence: 0.45, iridescenceThickness: 420 },
   slot: { color: '#0c0c0e', metalness: 1, roughness: 0.5 },
+  // the panels over the plate: blackened and blasted to a pebbled grain, with a satin sheen
+  blasted: { color: '#26272b', metalness: 0.6, roughness: 0.55, normalMap: GRAIN, normalScale: 1.3 },
 }
 
 // ---- the movement, in centimetres across a plate lying in x, y with z up off it
@@ -358,6 +394,9 @@ const CENTRE = [0, 0]
 const BARREL = off(CENTRE, MODULE.barrel * (TEETH.barrel + TEETH.centrePinion), 40)
 const THIRD = off(CENTRE, MODULE.centre * (TEETH.centre + TEETH.thirdPinion), 145)
 const FOURTH = off(THIRD, MODULE.third * (TEETH.third + TEETH.fourthPinion), -100)
+// an intermediate wheel, turned by the third wheel's own teeth: it drives nothing, but it runs
+const IDLER_TEETH = 20
+const IDLER = off(THIRD, MODULE.third * (TEETH.third + IDLER_TEETH), 110)
 const ESCAPE = off(FOURTH, MODULE.fourth * (TEETH.fourth + TEETH.escapePinion), -75)
 const PALLET = off(ESCAPE, 0.27, -20)
 const BALANCE = off(PALLET, 0.34, -20)
@@ -368,6 +407,38 @@ const WINDER = off(BARREL, (RATCHET.teeth + CROWN_WHEEL.teeth) * RATCHET.m, -20)
 // heights off the plate
 const Z = { barrel: 0.04, third: 0.085, fourth: 0.125, centre: 0.165, escape: 0.205, bridge: 0.235, bridgeTop: 0.295, balance: 0.36, spring: 0.425, cock: 0.49, cockTop: 0.55 }
 const PLATE_R = 1.42
+
+// the finger bridges' lines, each from its foot at the plate's edge to its jewel, as [x, y, width] -
+// the bridges are made from them, and the panels on the plate are cut to run beside them
+const FINGERS = {
+  train: [[-1.1, 0.47, 0.3], [-0.82, 0.42, 0.15], [THIRD[0], THIRD[1], 0.2], [-0.2, 0.13, 0.12], [0, 0, 0.21]],
+  fourth: [[-1.17, -0.27, 0.3], [-0.88, -0.2, 0.13], [FOURTH[0], FOURTH[1], 0.2]],
+  escape: [[-0.85, -0.88, 0.3], [-0.66, -0.71, 0.12], [ESCAPE[0], ESCAPE[1], 0.19]],
+  pallet: [[-0.4, -1.13, 0.28], [-0.33, -0.9, 0.11], [PALLET[0], PALLET[1], 0.17]],
+  cock: [[0.8, -0.93, 0.32], [0.5, -0.85, 0.16], [BALANCE[0], BALANCE[1], 0.22]],
+  idler: [[-0.86, 0.9, 0.2], [-0.76, 0.86, 0.11], [IDLER[0], IDLER[1], 0.17]],
+}
+// the barrel bridge lies along the plate's edge between these angles (degrees); its inner edge runs
+// from the end of that arc back to its start, through these points
+const BARREL_BRIDGE = { from: -12, to: 105, radius: PLATE_R - 0.07 }
+const BARREL_EDGE = (() => {
+  const end = (/** @type {number} */ degrees) => [BARREL_BRIDGE.radius * Math.cos(degrees * Math.PI / 180), BARREL_BRIDGE.radius * Math.sin(degrees * Math.PI / 180), 0]
+  return [end(BARREL_BRIDGE.to), [-0.15, 0.95, 0], [0.05, 0.55, 0], [0.3, 0.1, 0], [0.75, -0.15, 0], [1.1, -0.28, 0], end(BARREL_BRIDGE.from)]
+})()
+
+/**
+ * The line beside a finger: its points from foot to jewel, moved out to one side by half its width
+ * and a gap more - the edge of whatever lies next to it.
+ * @param {number[][]} path as finger() takes it @param {1 | -1} side 1 to the right of the way it runs, -1 the left @param {number} gap @param {number} [n] @returns {P2[]}
+ */
+function beside(path, side, gap, n = 48) {
+  const line = curve(/** @type {[number, number, number][]} */ (path)).points(n)
+  return line.map((q, i) => {
+    const a = line[Math.max(0, i - 1)], b = line[Math.min(n - 1, i + 1)]
+    const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, d = side * (q[2] / 2 + gap)
+    return /** @type {P2} */ ([q[0] + (b[1] - a[1]) / l * d, q[1] - (b[0] - a[0]) / l * d])
+  })
+}
 
 /**
  * The angle a wheel takes from the one driving it, so their teeth mesh: a tooth of the driver on
@@ -405,7 +476,7 @@ const STONE = turned([[0.05, 0], [0.05, 0.006], [0.04, 0.016], [0.025, 0.023], [
 export default function run({ canvas, gui }) {
   const view = new View({
     canvas, background: '#06070c', fxaa: true, refine: true,
-    camera: { position: [0.83, 5.66, 4.45], target: [0, 0.42, 0.15], fov: 30, near: 1, far: 90 },
+    camera: { position: [0.82, 6.74, 4.42], target: [0, 0.42, 0.15], fov: 30, near: 1, far: 90 },
     orbit: { minDistance: 3.2, maxDistance: 18, minPitch: 0.1, maxPitch: 1.5, autoRotate: 0.05 },
     // the glints off polished steel and the bevels glow a little; the lit metal doesn't
     bloom: { strength: 0.3, radius: 0.6, threshold: 1.5 },
@@ -478,16 +549,79 @@ export default function run({ canvas, gui }) {
   // ---- the plate everything stands on, with pillars under the bridges' feet
   const plated = parts(L.plate)
   plated.add(METALS.plate, solid(ring(PLATE_R, 128), [], 0.12, 0.012), { z: -0.06 })
+  // dark blasted panels riveted over the plate: each has a bridge's outline for a side, a channel of
+  // bare plate left beside that bridge, and runs out to the plate's edge. They are low enough for the wheels to turn over them
+  const PANEL = 0.034, CHANNEL = 0.04, EDGE = PLATE_R - 0.07
+  const rivet = turned([[0.032, 0], [0.032, 0.005], [0.025, 0.013], [0.012, 0.018], [0, 0.019]], 16)
+  const degrees = (/** @type {P2} */ q) => Math.atan2(q[1], q[0]) * 180 / Math.PI
+  const polar = (/** @type {number} */ r, /** @type {number} */ deg) => /** @type {P2} */ ([r * Math.cos(deg * Math.PI / 180), r * Math.sin(deg * Math.PI / 180)])
+  /** Is a point inside an outline? @param {P2} q @param {P2[]} shape */
+  const inside = (q, shape) => {
+    let odd = false
+    for (let i = 0, j = shape.length - 1; i < shape.length; j = i++) {
+      const [xi, yi] = shape[i], [xj, yj] = shape[j]
+      if ((yi > q[1]) !== (yj > q[1]) && q[0] < (xj - xi) * (q[1] - yi) / (yj - yi) + xi) odd = !odd
+    }
+    return odd
+  }
+  /**
+   * A panel between two sides, each a line of points from the plate's edge inwards: the first on its
+   * clockwise side, the second on its anticlockwise one. It is the plate between them, from the edge
+   * in as far as `inner`, with rivets along its outer edge.
+   * @param {P2[]} first @param {P2[]} second @param {number} inner
+   */
+  const panel = (first, second, inner) => {
+    const reach = (/** @type {P2[]} */ side) => {
+      const kept = []
+      for (const q of side) {
+        if (Math.hypot(q[0], q[1]) < inner) break
+        if (Math.hypot(q[0], q[1]) <= EDGE) kept.push(q)
+      }
+      return kept
+    }
+    const a = reach(first), b = reach(second)
+    const from = degrees(a[0])
+    let to = degrees(b[0])
+    while (to < from) to += 360
+    /** @type {P2[]} */
+    const shape = [...a].reverse()
+    // round the plate's edge to the second side, in along it, and back across the inner end
+    for (let k = 0, n = Math.ceil((to - from) / 2); k <= n; k++) shape.push(polar(EDGE, from + (to - from) * k / n))
+    shape.push(...b)
+    const [ia, ib] = [a[a.length - 1], b[b.length - 1]], ra = Math.hypot(ia[0], ia[1]), rb = Math.hypot(ib[0], ib[1])
+    const da = degrees(ia)
+    let db = degrees(ib)
+    while (db < da) db += 360
+    for (let k = 1, n = Math.ceil((db - da) / 3); k < n; k++) shape.push(polar(rb + (ra - rb) * k / n, db + (da - db) * k / n))
+    plated.add(METALS.blasted, solid(shape, [], PANEL, 0.006), { z: PANEL / 2 })
+    const set = 0.075, turn = set / EDGE * 180 / Math.PI, count = Math.max(1, Math.round((to - from) / 14))
+    const rivets = Array.from({ length: count + 1 }, (_, k) => polar(EDGE - set, from + turn + (to - from - 2 * turn) * k / count))
+    rivets.push(polar((ra + rb) / 2 + set, (da + db) / 2))
+    // none where a bridge's foot stands
+    const clear = (/** @type {P2} */ q) => Object.values(FINGERS).every(([foot]) => Math.hypot(q[0] - foot[0], q[1] - foot[1]) > foot[2] / 2 + 0.06)
+    for (const q of rivets) if (inside(q, shape) && clear(q)) plated.add(METALS.steel, rivet, { x: q[0], y: q[1], z: PANEL })
+  }
+  const barrelEdge = beside(BARREL_EDGE, 1, CHANNEL, 96)
+  // three large pieces: each runs on under the bridges within it, their pillars coming up through it
+  panel(barrelEdge, beside(FINGERS.fourth, -1, CHANNEL), 0.72)
+  panel(beside(FINGERS.fourth, 1, CHANNEL), beside(FINGERS.pallet, -1, CHANNEL), 0.76)
+  panel(beside(FINGERS.pallet, 1, CHANNEL), [...barrelEdge].reverse(), 0.95)
 
-  plated.add(METALS.steel, solid(finger([[-0.95, 0.82, 0.13], [-0.82, 1.0, 0.07], [-0.55, 1.08, 0.045], [-0.3, 0.98, 0.04]], 32), [], 0.03, 0.006), { z: 0.015 })
-  plated.add(METALS.steel, solid(finger([[-1.12, -0.62, 0.13], [-1.0, -0.72, 0.06], [-0.78, -1.02, 0.04]], 24), [], 0.03, 0.006), { z: 0.015 })
+  plated.add(METALS.steel, solid(finger([[-1.15, -0.56, 0.1], [-1.12, -0.64, 0.055], [-1.07, -0.72, 0.04]], 16), [], 0.03, 0.006), { z: PANEL + 0.015 })
+
+  // the setting lever and its spring by the crown, screwed down on the panel there
+  plated.add(METALS.steel, solid(finger([[1.1, -0.4, 0.1], [1.04, -0.52, 0.13], [0.93, -0.64, 0.09]], 24), [], 0.03, 0.006), { z: PANEL + 0.015 })
+  plated.add(METALS.steel, solid(finger([[1.0, -0.42, 0.05], [0.95, -0.5, 0.022], [0.9, -0.56, 0.018]], 16), [], 0.02, 0.004), { z: PANEL + 0.01 })
+  // posts standing on the plate between the wheels, as a movement's pillars and stops do
+  const post = turned([[0.03, 0], [0.03, 0.012], [0.018, 0.016], [0.018, 0.085], [0.012, 0.092], [0, 0.092]], 16)
+  for (const [x, y] of [[-0.96, 0.08], [-0.93, -0.45], [-0.6, -0.97], [-0.36, 1]]) plated.add(METALS.gold, post, { x, y, z: PANEL })
 
   // ---- the going train. Each arbor is a group that turns: its wheel, its pinion and its steel staff
   const staff = (/** @type {number} */ from, /** @type {number} */ to, r = 0.02) => placed(flat(cylinder({ radius: r, height: to - from, segments: 16, axis: 'z' })), { z: (from + to) / 2 })
   const collet = turned([[0, 0], [0.05, 0], [0.05, 0.012], [0.035, 0.022], [0, 0.022]], 24)
   const turning = {
     barrel: arbor(L.train, BARREL), centre: arbor(L.train, CENTRE), third: arbor(L.train, THIRD), fourth: arbor(L.train, FOURTH),
-    escape: arbor(L.escapement, ESCAPE), fork: arbor(L.escapement, PALLET), balance: arbor(L.balance, BALANCE),
+    escape: arbor(L.escapement, ESCAPE), fork: arbor(L.escapement, PALLET), balance: arbor(L.balance, BALANCE), idler: arbor(L.train, IDLER),
   }
   // the barrel: a toothed drum with the mainspring inside, its lid grained from the middle
   let made = parts(turning.barrel)
@@ -509,6 +643,11 @@ export default function run({ canvas, gui }) {
   made.add(METALS.steel, staff(0, Z.bridge))
   made.add(METALS.gold, collet, { z: Z.fourth + 0.014 })
 
+  made = parts(turning.idler)
+  made.add(METALS.brass, wheel(IDLER_TEETH, MODULE.third, 3), { z: Z.third })
+  made.add(METALS.steel, staff(0, Z.bridge, 0.016))
+  made.add(METALS.gold, collet, { z: Z.third + 0.014 })
+
   // ---- the escapement: the escape wheel, and the fork that lets it past a tooth at a time
   made = parts(turning.escape)
   made.add(METALS.steel, solid(clubToothed(ESCAPE_TEETH, 0.185, 0.125), windows(4, 0.04, 0.1, 0.024), 0.02, 0.004, false), { z: Z.escape })
@@ -525,6 +664,14 @@ export default function run({ canvas, gui }) {
     made.add(METALS.jewel, flat(extrude({ shape: [[-0.03, -0.012], [0.03, -0.012], [0.03, 0.012], [-0.03, 0.012]], depth: 0.03 })), { x: -0.19 * Math.cos(towards) - side * 0.165 * Math.sin(towards), y: -0.19 * Math.sin(towards) + side * 0.165 * Math.cos(towards), z: Z.escape, turn: towards + Math.PI + side * 0.5 })
   }
   made.add(METALS.steel, staff(0, Z.bridge, 0.014))
+
+  // the banking pins: a post either side of the lever, which it comes to rest against
+  {
+    const stops = parts(L.escapement), pin = flat(cylinder({ radius: 0.012, height: Z.escape + 0.02, segments: 12, axis: 'z' }))
+    for (const side of [1, -1]) {
+      stops.add(METALS.gold, pin, { x: PALLET[0] + 0.17 * Math.cos(towards) - side * 0.052 * Math.sin(towards), y: PALLET[1] + 0.17 * Math.sin(towards) + side * 0.052 * Math.cos(towards), z: (Z.escape + 0.02) / 2 })
+    }
+  }
 
   // ---- the balance: a three-armed wheel with timing screws round its rim, on a staff with the
   // roller and its jewel pin below - and the hairspring above, its inner end turning with it
@@ -603,29 +750,33 @@ n.xy = wind * n.xy;`,
     to.add(METALS.jewel, STONE, { x: at[0], y: at[1], z: z + 0.004 })
   }
   const thick = Z.bridgeTop - Z.bridge, mid = (Z.bridge + Z.bridgeTop) / 2
+  const steady = turned([[0.02, 0], [0.02, 0.006], [0.012, 0.013], [0, 0.014]], 12)
   /** A finger bridge from its foot to its jewel. @param {number[][]} path @param {P2} over */
   const bridge = (path, over) => {
     bridged.add(METALS.bridge, solid(finger(path), [], thick, 0.014), { z: mid })
     bridged.add(METALS.pillar, flat(cylinder({ radius: 0.075, height: Z.bridge, segments: 24, axis: 'z' })), { x: path[0][0], y: path[0][1], z: Z.bridge / 2 })
     screwed(bridged, large, METALS.steel, path[0][0], path[0][1], Z.bridgeTop, 0.075)
+    // a steady pin either side of the screw, across the foot
+    const along = Math.atan2(path[1][1] - path[0][1], path[1][0] - path[0][0])
+    for (const side of [1, -1]) bridged.add(METALS.gold, steady, { x: path[0][0] - side * 0.108 * Math.sin(along), y: path[0][1] + side * 0.108 * Math.cos(along), z: Z.bridgeTop })
     jewel(bridged, over, Z.bridgeTop)
   }
-  bridge([[-1.1, 0.47, 0.3], [-0.82, 0.42, 0.15], [THIRD[0], THIRD[1], 0.2], [-0.2, 0.13, 0.12], [0, 0, 0.21]], THIRD)
+  bridge(FINGERS.train, THIRD)
   jewel(bridged, CENTRE, Z.bridgeTop)
-  bridge([[-1.17, -0.27, 0.3], [-0.88, -0.2, 0.13], [FOURTH[0], FOURTH[1], 0.2]], FOURTH)
-  bridge([[-0.85, -0.88, 0.3], [-0.66, -0.71, 0.12], [ESCAPE[0], ESCAPE[1], 0.19]], ESCAPE)
-  bridge([[-0.4, -1.13, 0.28], [-0.33, -0.9, 0.11], [PALLET[0], PALLET[1], 0.17]], PALLET)
+  bridge(FINGERS.fourth, FOURTH)
+  bridge(FINGERS.escape, ESCAPE)
+  bridge(FINGERS.pallet, PALLET)
+  bridge(FINGERS.idler, IDLER)
   // the barrel's bridge: along the plate's edge on the crown's side, its inner edge a curve the
   // barrel's teeth show past
   {
     /** @type {P2[]} */
     const outer = []
     for (let i = 0; i <= 40; i++) {
-      const a = (-12 + 117 * i / 40) * Math.PI / 180
-      outer.push([(PLATE_R - 0.07) * Math.cos(a), (PLATE_R - 0.07) * Math.sin(a)])
+      const a = (BARREL_BRIDGE.from + (BARREL_BRIDGE.to - BARREL_BRIDGE.from) * i / 40) * Math.PI / 180
+      outer.push([BARREL_BRIDGE.radius * Math.cos(a), BARREL_BRIDGE.radius * Math.sin(a)])
     }
-    const first = outer[0], last = outer[outer.length - 1]
-    const inner = curve([[last[0], last[1], 0], [-0.15, 0.95, 0], [0.05, 0.55, 0], [0.3, 0.1, 0], [0.75, -0.15, 0], [1.1, -0.28, 0], [first[0], first[1], 0]]).points(48)
+    const inner = curve(/** @type {[number, number, number][]} */ (BARREL_EDGE)).points(48)
     bridged.add(METALS.bridge, solid([...outer, ...inner.slice(1, -1).map((p) => /** @type {P2} */ ([p[0], p[1]]))], [], thick, 0.014), { z: mid })
     for (const [x, y, clear] of [[1.17, -0.1, 1], [1.02, 0.72, 0], [0.3, 1.2, 1], [-0.2, 1.17, 1]]) {
       // a pillar under each screw, but for the one over the barrel
@@ -642,18 +793,29 @@ n.xy = wind * n.xy;`,
     winding.add(METALS.steel, flat(cylinder({ radius: 0.09, height: 0.02, segments: 32, axis: 'z' })), { x: WINDER[0], y: WINDER[1], z: Z.bridgeTop + 0.033 })
     screwed(winding, large, METALS.bronze, BARREL[0], BARREL[1], Z.bridgeTop + 0.043, 0.075)
     screwed(winding, small, METALS.bronze, WINDER[0], WINDER[1], Z.bridgeTop + 0.043, 0.05)
+    // the click: a pawl held against the ratchet's teeth by a spring, so the mainspring can't unwind
+    const lift = Z.bridgeTop + 0.017
+    winding.add(METALS.steel, solid(finger([[0.2, 0.95, 0.11], [0.27, 0.86, 0.06], [0.322, 0.78, 0.024]], 20), [], 0.03, 0.006), { z: lift })
+    winding.add(METALS.steel, solid(finger([[0, 1.12, 0.085], [0.07, 1.09, 0.03], [0.13, 1.04, 0.018], [0.17, 1.0, 0.016]], 24), [], 0.022, 0.004), { z: lift - 0.003 })
+    screwed(winding, small, METALS.steel, 0.2, 0.95, lift + 0.015, 0.05)
+    screwed(winding, small, METALS.bronze, 0, 1.12, lift + 0.008, 0.05)
+    jewel(bridged, [0.5, 1.12], Z.bridgeTop)
     // and three bronze screws for show along the bridge
     for (const [x, y] of [[0.68, 1.08], [1.24, 0.3], [0.9, -0.07]]) screwed(bridged, small, METALS.bronze, x, y, Z.bridgeTop, 0.05)
   }
   // the balance cock: an arm over the balance from a tall foot, with its jewel and the regulator
   {
-    const foot = /** @type {P2} */ ([0.8, -0.93]), cockThick = Z.cockTop - Z.cock
-    cocked.add(METALS.bridge, solid(finger([[foot[0], foot[1], 0.32], [0.5, -0.85, 0.16], [BALANCE[0], BALANCE[1], 0.22]]), [], cockThick, 0.014), { z: (Z.cock + Z.cockTop) / 2 })
+    const foot = /** @type {P2} */ ([FINGERS.cock[0][0], FINGERS.cock[0][1]]), cockThick = Z.cockTop - Z.cock
+    cocked.add(METALS.bridge, solid(finger(FINGERS.cock), [], cockThick, 0.014), { z: (Z.cock + Z.cockTop) / 2 })
     cocked.add(METALS.pillar, flat(cylinder({ radius: 0.11, height: Z.cock, segments: 32, axis: 'z' })), { x: foot[0], y: foot[1], z: Z.cock / 2 })
     screwed(cocked, large, METALS.bronze, foot[0], foot[1], Z.cockTop, 0.075)
     const tail = Math.atan2(foot[1] - BALANCE[1], foot[0] - BALANCE[0]) + 0.5
     cocked.add(METALS.steel, solid(finger([[0, 0, 0.19], [0.14, 0, 0.05], [0.34, 0, 0.035]], 16), [ring(0.07, 24)], 0.012, 0.003), { x: BALANCE[0], y: BALANCE[1], z: Z.cockTop + 0.006, turn: tail })
     jewel(cocked, BALANCE, Z.cockTop + 0.004)
+    // the stud: the hairspring's outer end is pinned in a post hung from an arm of the cock
+    cocked.add(METALS.steel, solid(finger([[0, 0, 0.27], [0.1, 0, 0.25], [0.2, 0, 0.06], [0.32, 0, 0.06]], 24), [ring(0.095, 24)], 0.01, 0.003), { x: BALANCE[0], y: BALANCE[1], z: Z.cockTop + 0.025, turn: Math.PI })
+    cocked.add(METALS.steel, flat(cylinder({ radius: 0.017, height: Z.cockTop + 0.02 - (Z.spring - 0.012), segments: 12, axis: 'z' })), { x: BALANCE[0] - 0.32, y: BALANCE[1], z: (Z.cockTop + 0.02 + Z.spring - 0.012) / 2 })
+    cocked.add(METALS.gold, steady, { x: BALANCE[0] - 0.32, y: BALANCE[1], z: Z.cockTop + 0.03 })
   }
 
   // ---- the crystal: a shallow dome of glass in the bezel
@@ -675,7 +837,7 @@ n.xy = wind * n.xy;`,
   /** @type {Label[]} */
   const labels = []
   const name = (/** @type {Group} */ on, /** @type {string} */ text, /** @type {P2} */ at, /** @type {number} */ z, /** @type {P2} */ offset) =>
-    labels.push(on.add(new Label({ text, position: [at[0], at[1], z], place: 'above', offset, leader: true, className: 'watch-callout', overlap: 'dim', visible: false })))
+    labels.push(on.add(new Label({ text, position: [at[0], at[1], z], place: 'above', offset, leader: true, className: 'watch-callout', overlap: 'dim', visible: true })))
   name(L.balance, 'Balance wheel', [BALANCE[0] + 0.3, BALANCE[1] - 0.28], Z.balance, [70, 30])
   name(L.balance, 'Hairspring', [BALANCE[0] - 0.18, BALANCE[1] + 0.05], Z.spring, [-110, 50])
   name(L.cock, 'Balance cock', [0.6, -0.88], Z.cockTop, [120, -20])
@@ -688,14 +850,19 @@ n.xy = wind * n.xy;`,
   name(L.winding, 'Ratchet wheel', [BARREL[0] + 0.1, BARREL[1] + 0.25], Z.bridgeTop + 0.04, [60, -80])
   name(L.winding, 'Crown wheel', [WINDER[0] + 0.1, WINDER[1]], Z.bridgeTop + 0.04, [110, -40])
   name(L.bridges, 'Train bridge', [-0.85, 0.42], Z.bridgeTop, [-110, -30])
+  name(L.train, 'Intermediate wheel', [IDLER[0] + 0.02, IDLER[1] + 0.13], Z.third, [-60, -90])
+  name(L.winding, 'Click', [0.26, 0.87], Z.bridgeTop + 0.04, [-30, -110])
   name(L.plate, 'Main plate', [-0.1, -1.32], 0, [-40, 90])
   name(L.case, 'Crown', [PLATE_R + 0.6, 0], 0.42, [40, -50])
 
   // ---- running it
-  const settings = { running: true, speed: 1, turntable: true, glass: true, exploded: 0, labels: false, aperture: 0.045 }
+  const settings = { running: true, speed: 1, turntable: true, glass: true, exploded: 1, labels: true, aperture: 0.045 }
   const controls = /** @type {import('phoria2').OrbitControl} */ (view.controls)
   const camera = view.camera
   let time = 0, lifted = -1, back = 1
+  // it opens taken apart, holds a moment, then comes together - unless the slider is touched first
+  const OPENING = { hold: 0.6, close: 2.2 }
+  let opening = 0
 
   /** Every moving part, at a time. @param {number} t */
   const pose = (t) => {
@@ -715,6 +882,7 @@ n.xy = wind * n.xy;`,
     turning.escape.rotation.z = escape
     turning.fourth.rotation.z = fourth
     turning.third.rotation.z = third
+    turning.idler.rotation.z = meshed(third, TEETH.third, IDLER_TEETH, THIRD, IDLER)
     turning.centre.rotation.z = centre
     turning.barrel.rotation.z = meshed(centre, TEETH.centrePinion, TEETH.barrel, CENTRE, BARREL)
   }
@@ -722,16 +890,26 @@ n.xy = wind * n.xy;`,
 
   const turn = () => { controls.autoRotate = settings.running && settings.turntable ? 0.05 : 0 }
   camera.aperture = settings.aperture
-  gui.add(settings, 'running').name('running (paused, it refines)').onChange(turn)
+  gui.add(settings, 'running').name('running (if paused adds depth blur)').onChange(turn)
   gui.add(settings, 'speed', 0.05, 4, 0.05)
   gui.add(settings, 'turntable').onChange(turn)
   gui.add(settings, 'glass').name('crystal').onChange((on) => { crystal.visible = on })
-  gui.add(settings, 'exploded', 0, 1, 0.01).name('exploded view')
+  const explode = gui.add(settings, 'exploded', 0, 1, 0.01).name('exploded view').onChange(() => { opening = Infinity })
   gui.add(settings, 'labels').name('part names').onChange((on) => { for (const l of labels) l.visible = on })
-  gui.add(settings, 'aperture', 0, 0.15, 0.005).name('lens aperture (paused)').onChange((v) => { camera.aperture = v })
+  gui.add(settings, 'aperture', 0, 0.15, 0.005).name('lens DOF blur (when paused)').onChange((v) => { camera.aperture = v })
 
   return view.start((dt) => {
     if (settings.running) pose(time += dt * settings.speed)
+    // (not counted while the shaders are still being made, when nothing can be seen, nor in one long frame)
+    if (opening < OPENING.hold + OPENING.close && !view.renderer.info.compiling) {
+      opening += Math.min(dt, 0.1)
+      // the slider runs down evenly and the layers follow it exactly; the easing below then starts
+      // them gently and settles them gently
+      const k = Math.max(0, Math.min(1, (opening - OPENING.hold) / OPENING.close))
+      settings.exploded = Math.round((1 - k) * 100) / 100
+      explode.updateDisplay()
+      if (lifted >= 0) lifted = settings.exploded + 1e-6
+    }
     // the layers ease apart and back
     const to = settings.exploded
     if (lifted !== to) {
@@ -739,8 +917,9 @@ n.xy = wind * n.xy;`,
       const e = lifted * lifted * (3 - 2 * lifted)
       for (const { group, lift } of layers) group.position.z = lift * e
       // the camera looks at the middle of the stack, and steps back to take it in
-      camera.target.set(0, 0.42 + e * 2, 0.15)
+      // (where it stands round its target is read first: moving the target would change it)
       const { yaw, pitch, distance } = controls.spherical
+      camera.target.set(0, 0.42 + e * 2, 0.15)
       controls.spherical = { yaw, pitch, distance: distance / back * (back = 1 + e * 1.1) }
     }
   })

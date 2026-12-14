@@ -72,7 +72,7 @@ export const DEMOS = [
   { name: 'explosion', title: 'a fuel tank blown up - fuel cloud first, then the flame front, a rising fireball, soot and a blast wave', hint: 'Detonate or space · drag to orbit' },
   { name: 'paint', title: 'a paint cannon - spray the wall! paint splats and drips on the canvas texture', hint: 'Drag on the wall to spray · drag floor to orbit' },
   { name: 'tumbler', title: 'whisky tumbler - glass over glass, liquid and ice on classic checkerboard, softbox highlights, glass shadow' },
-  { name: 'watch', title: 'inside a mechanical watch - a ticking gear train and balance, grained and striped metals, soft shadows, a glass crystal', hint: 'Drag to orbit, zoom wheel · pause it and the picture refines' },
+  { name: 'watch', title: 'a mechanical watch - ticking gear train and balance, grained metals, glass crystal', hint: 'Drag to orbit, zoom wheel · pause it and the picture refines' },
   { name: 'gears', title: 'drawing with gears - roll a toothed wheel round a ring and the pen draws a pattern', orbit: false, hint: 'Drag round the ring to draw · tap a hole to move the pen' },
 
   { section: 'Integrations', name: 'physics', title: 'a brick tower - integrated with Rapier a WebAssembly physics engine', hint: 'Click to fire a ball, or a bomb · hover a brick' },

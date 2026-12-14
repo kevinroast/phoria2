@@ -13,7 +13,7 @@ import { DEMOS, slug } from '../demos/registry.js'
 
 const WIDTH = 960, HEIGHT = 600, SCALE = 0.5
 // seconds to let a demo run first - longer for those that load models or build up to something
-const WAIT = { viewer: 7, 'guided-tour': 4, 'point-lights': 7, 'fog-shadows': 5, fireworks: 6, paint: 7, particles: 5, textures: 5, lights: 5, artemis: 4, cpu: 4, volcano: 5, engine: 4.5, skull: 5, 'advanced-materials': 5, glass: 6, vase: 6, 'viewer-passes': 5, 'render-textures': 4, 'custom-element': 5, maths: 5, science: 5, 'live-ops': 5, 'model-files': 6 }
+const WAIT = { watch: 7, viewer: 7, 'guided-tour': 4, 'point-lights': 7, 'fog-shadows': 5, fireworks: 6, paint: 7, particles: 5, textures: 5, lights: 5, artemis: 4, cpu: 4, volcano: 5, engine: 4.5, skull: 5, 'advanced-materials': 5, glass: 6, vase: 6, 'viewer-passes': 5, 'render-textures': 4, 'custom-element': 5, maths: 5, science: 5, 'live-ops': 5, 'model-files': 6 }
 // several views on one page: captured from the page, not one view's toImage() - for cells, the
 // whole poster: both cells, their titles and the paper behind them
 const PAGE = ['dashboard', 'live-ops', 'chartlab', 'cells', 'colour', 'cad', 'schematic', 'custom-element', 'maths', 'science']
@@ -31,6 +31,17 @@ const PAGE = ['dashboard', 'live-ops', 'chartlab', 'cells', 'colour', 'cad', 'sc
 const TILES = `const grid = document.querySelector('.demo-dashboard')
   Object.assign(grid.style, { inset: '12px', scrollbarWidth: 'none' })`
 const PREPARE = {
+  // the watch closed up after its opening, stopped, from close enough that the movement fills the
+  // card - without its part names, which are too small to read there
+  watch: `(async () => {
+    const boxes = [...document.querySelectorAll('.panel input[type=checkbox], input[type=checkbox]')]
+    const named = (text) => boxes.find((b) => b.closest('label, div')?.textContent.toLowerCase().includes(text))
+    for (const text of ['part names', 'running']) { const b = named(text); if (b?.checked) b.click() }
+    view.controls.autoRotate = 0
+    view.camera.target.set(0, 0.42, 0.1)
+    view.controls.spherical = { yaw: 0.19, pitch: 0.8, distance: 5.1 }
+    await new Promise((r) => setTimeout(r, 400))
+  })()`,
   // the guided tour from its cold aisle, between the walls of server lights
   'guided-tour': `(async () => {
     go(1)
