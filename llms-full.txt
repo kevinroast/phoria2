@@ -118,7 +118,7 @@ const view = new View({ canvas: '#c', orbit: true })
 |---|---|---|
 | `canvas` | a new full-window canvas | element or CSS selector |
 | `camera` | `'perspective'`: a three-quarter view from the front right and above | a preset - `'perspective'`, `'isometric'`, `'top'`, `'front'`, `'side'` (fitted to the scene on the first frame, unless you place or frame the camera first) - camera options (`{ position, target, fov }`), or a camera |
-| `orbit` | `false` | `true`, or options: `{ autoRotate, inertia, smoothing, minDistance, maxDistance, minPitch, maxPitch, pan, zoom, mode }` - `pan` and `zoom` on (`true`), pitch limits just short of straight down and up (about ±PI/2). `autoRotate`: `true` (a slow turn) or radians per second; it pauses while the user drags. `inertia`: how much of a fling's speed is kept each 1/60 s - 0.85 by default, 0 stops dead, 0.95 glides a long way (`true` and `false` are the default and 0). `smoothing`: seconds the camera takes to catch up with a drag (0.05 by default) - it turns a little each frame, so it moves evenly whatever the mouse's rate; 0 follows each move as it comes. `mode`: `'orbit'` (the default; `'map'` with `camera: 'top'`) or `'map'` - drags pan and the view never turns, for plans. `minDistance`/`maxDistance` limit zooming: the distance to the target, or for an orthographic camera the height of the view. `rotateSpeed` (radians a pixel of drag, 0.005), `zoomSpeed` (the share of the distance a wheel step moves, 0.1), `zoomToCursor` (true: the wheel zooms towards the point under the pointer). Left-drag orbits, right-drag pans, wheel zooms |
+| `orbit` | `false` | `true`, or options: `{ autoRotate, inertia, smoothing, minDistance, maxDistance, minPitch, maxPitch, pan, zoom, mode, targetBounds }` - `pan` and `zoom` on (`true`); `pan: 'ground'` pans across the level plane through the target, so it keeps its height (a tilted map); `targetBounds: { min, max }` is the world box the target stays in as you pan, pitch limits just short of straight down and up (about ±PI/2). `autoRotate`: `true` (a slow turn) or radians per second; it pauses while the user drags. `inertia`: how much of a fling's speed is kept each 1/60 s - 0.85 by default, 0 stops dead, 0.95 glides a long way (`true` and `false` are the default and 0). `smoothing`: seconds the camera takes to catch up with a drag (0.05 by default) - it turns a little each frame, so it moves evenly whatever the mouse's rate; 0 follows each move as it comes. `mode`: `'orbit'` (the default; `'map'` with `camera: 'top'`) or `'map'` - drags pan and the view never turns, for plans. `minDistance`/`maxDistance` limit zooming: the distance to the target, or for an orthographic camera the height of the view. `rotateSpeed` (radians a pixel of drag, 0.005), `zoomSpeed` (the share of the distance a wheel step moves, 0.1), `zoomToCursor` (true: the wheel zooms towards the point under the pointer). Left-drag orbits, right-drag pans, wheel zooms |
 | `background` | transparent | a colour |
 | `highlight` | none | a colour mixed into whatever is under the pointer |
 | `tooltip` | none | `(hit) => content` - see Interaction |
@@ -169,6 +169,9 @@ Methods:
 - `rayAt(x, y)` / `rayAt(event)` - the world `Ray` through a canvas position, for placing things:
   `ray.at(ray.intersectPlane([0, 1, 0], [0, 0, 0]))` is the point on the floor under the pointer
   (`intersectPlane` returns null when the ray runs along the plane or away from it).
+- `project(point)` - where a world point is on the canvas: `{ x, y, depth, visible }`, CSS pixels from its top left -
+  for placing HTML of your own beside something, or keeping a game cursor in view. `screenBounds(node | box)` - the
+  rectangle a node or a `Box3` covers on the canvas (`{ left, top, right, bottom, width, height }`), or null.
 - `await view.toImage()` - a PNG `Blob` of the picture, labels included - complete: what a scene loads the first time it needs it (shadows, glass and advanced materials, labels) is waited for. `toImage({ samples: 64 })` refines it first, as `refine` does - antialiased, soft shadows exact - whether or not the view refines. Another size: `toImage({ scale: 2 })` (twice the canvas's pixels, for print), `{ width: 320 }` or `{ height: 1080 }` (the other follows the canvas's shape) - drawn again at that size, lines, points and labels scaled with it; the canvas is put back after.
 - `await view.explain()` - a plain-text report of what is drawn, with warnings ("nothing in view",
   "no lights", labels hidden...). Use it to debug a blank or wrong picture.
@@ -883,6 +886,27 @@ and `target` yourself; the orbit always turns about wherever the target is.
 - **Which way is up on screen**: from `'top'`, screen right is +x and screen up is -z (north on a
   map is -z). From `'front'`, right is +x and up is +y.
 - **Fly to something, or back to the start**: `view.frame()` with a `duration` (see View).
+- **A board game's camera** - a fixed tilt that turns in steps, pans across the board and stays over it.
+  `view.controls` moves by `rotate(dYaw, dPitch, { duration })` (radians; with a duration it eases
+  there, and quick turns add up - two presses, two steps; `controls.turning` says one is under way),
+  `panBy(dx, dy)` (screen pixels) and `zoomBy(factor)`:
+
+  ```js
+  const view = new View({ canvas, camera: 'isometric', orbit: { mode: 'map', pan: 'ground', targetBounds: board.bounds } })
+  const held = new Set()
+  addEventListener('keydown', (e) => {
+    held.add(e.key)
+    if (e.key === 'q' || e.key === 'e') view.controls.rotate((e.key === 'q' ? -1 : 1) * Math.PI / 3, 0, { duration: 0.35 })
+  })
+  addEventListener('keyup', (e) => held.delete(e.key))
+  view.start((dt) => {   // held keys pan, 600 px a second, the way the screen faces
+    const x = (held.has('d') ? 1 : 0) - (held.has('a') ? 1 : 0), y = (held.has('s') ? 1 : 0) - (held.has('w') ? 1 : 0)
+    if (x || y) view.controls.panBy(-x * 600 * dt, -y * 600 * dt)
+  })
+  ```
+
+  With `mode: 'map'` drags pan and nothing else turns the view; an orthographic camera's zoom limits
+  (`minDistance`, `maxDistance`) are the view's height.
 - **Where framing would go**: `view.framing(target, { padding, direction })` returns
   `{ position, target, height? }` without moving the camera - for a camera that eases after
   something that keeps changing size (`camera.position.lerp(aim.position, 0.1)`, the same for target).

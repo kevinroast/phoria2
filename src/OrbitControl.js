@@ -1,4 +1,5 @@
 import { Vec3 } from './value/Vec3.js'
+import { Box3 } from './value/Box3.js'
 import { checkOneOf, checkOptions, checkRange, describe, fail } from './validate.js'
 
 /** @import { Camera } from './scene/cameras.js' */
@@ -14,7 +15,13 @@ export const DRAG_START = 4
  * @property {number} [zoomSpeed] fraction of the distance per wheel step (default 0.1)
  * @property {boolean} [zoom] false to leave the wheel scrolling the page (default true)
  * @property {boolean} [zoomToCursor] the wheel zooms towards the point under the pointer (default true)
- * @property {boolean} [pan] right-drag (or two-finger drag) pans (default true)
+ * @property {boolean | 'screen' | 'ground'} [pan] right-drag (or two-finger drag) pans (default true). How it
+ *   moves: 'screen' (true) moves the camera and target across the screen; 'ground' across the level
+ *   plane through the target, so the target keeps its height - for a tilted map, whose turns should be
+ *   about a point on the ground. An orthographic camera's picture moves the same either way
+ * @property {{ min: ArrayLike<number>, max: ArrayLike<number> }} [targetBounds] where the target may go:
+ *   panning and zooming to the pointer stop at this world box's edges, so a map can't be lost off screen
+ *   (default none)
  * @property {number | boolean} [inertia] how much of a fling carries on after release: the fraction of its speed kept
  *   every 1/60 s - 0 stops dead, 0.95 glides a long way (default 0.85); true is the default, false is 0
  * @property {number} [smoothing] seconds the camera takes to catch up with a drag (to about two thirds of the way):
@@ -31,7 +38,7 @@ export const DRAG_START = 4
  */
 
 const OPTIONS = ['enabled', 'mode', 'rotateSpeed', 'zoomSpeed', 'zoom', 'zoomToCursor', 'pan', 'inertia', 'smoothing', 'autoRotate',
-  'minDistance', 'maxDistance', 'minPitch', 'maxPitch']
+  'minDistance', 'maxDistance', 'minPitch', 'maxPitch', 'targetBounds']
 const HINTS = {
   enableDamping: "use 'inertia' (0 to turn it off)",
   enableRotate: "use mode: 'map' to make dragging pan instead of turning",
@@ -41,10 +48,29 @@ const HINTS = {
   screenSpacePanning: 'panning always follows the screen',
   dampingFactor: "use 'smoothing' (seconds to catch up with a drag) or 'inertia' (the glide after it)",
   target: 'set camera.target - the control orbits around it',
+  bounds: "use 'targetBounds' - where the target may go",
+  panBounds: "use 'targetBounds' - where the target may go",
 }
 const LIMIT = Math.PI / 2 - 0.001
 // fastest fling, radians per second
 const MAX_FLING = 4
+
+/** An eased turn's progress at t (0-1): slow to start and to stop. @param {number} t */
+const easeTurn = (t) => t * t * (3 - 2 * t)
+
+/**
+ * A world box for targetBounds, from a Box3 or { min, max }; null for none.
+ * @param {unknown} value
+ * @returns {Box3 | null}
+ */
+function boxOf(value) {
+  if (value == null) return null
+  const v = /** @type {{ min?: unknown, max?: unknown }} */ (value)
+  if (typeof value !== 'object' || !v.min || !v.max) fail('OrbitControl', `'targetBounds' is { min: [x, y, z], max: [x, y, z] }, got ${describe(value)}`)
+  const box = new Box3(Vec3.fromInput(/** @type {any} */ (v.min), 'OrbitControl targetBounds.min'), Vec3.fromInput(/** @type {any} */ (v.max), 'OrbitControl targetBounds.max'))
+  for (let k = 0; k < 3; k++) if (box.min[k] > box.max[k]) fail('OrbitControl', `'targetBounds' min is above max on ${'xyz'[k]}`)
+  return box
+}
 
 /** How much of a fling's speed is kept each 1/60 s, by default. */
 const INERTIA = 0.85
@@ -58,6 +84,9 @@ const UNDRIVEN_MS = 100
 function checkSettings(o) {
   const owner = 'OrbitControl'
   if (o.mode !== undefined) checkOneOf(owner, 'mode', o.mode, ['orbit', 'map'])
+  if (o.pan !== undefined && typeof o.pan !== 'boolean' && o.pan !== 'screen' && o.pan !== 'ground') {
+    fail(owner, `'pan' is true, false, 'screen' or 'ground', got ${describe(o.pan)}`)
+  }
   if (o.rotateSpeed !== undefined) checkRange(owner, 'rotateSpeed', o.rotateSpeed, 0)
   if (o.zoomSpeed !== undefined) checkRange(owner, 'zoomSpeed', o.zoomSpeed, 0)
   // the share of speed kept each 1/60 s: 1 would never slow down
@@ -91,7 +120,13 @@ export class OrbitControl {
   zoomSpeed = 0.1
   zoom = true
   zoomToCursor = true
+  /** Right-drag pans: true or 'screen' across the screen, 'ground' across the level plane through the target. @type {boolean | 'screen' | 'ground'} */
   pan = true
+  /** @type {Box3 | null} */ #targetBounds = null
+  /** Where the target may go: panning and zooming to the pointer stop at this box's edges; null for anywhere. @returns {Box3 | null} */
+  get targetBounds() { return this.#targetBounds }
+  /** @param {Box3 | { min: ArrayLike<number>, max: ArrayLike<number> } | null} v */
+  set targetBounds(v) { this.#targetBounds = boxOf(v) }
   #inertia = INERTIA
   /** How much of a fling carries on after release (0 to 0.99); true is the default glide, false none. @returns {number} */
   get inertia() { return this.#inertia }
@@ -113,6 +148,8 @@ export class OrbitControl {
   #velocity = { yaw: 0, pitch: 0 }
   // the drag not yet applied, which update() turns and pans towards: radians, and pan in CSS pixels
   #pending = { yaw: 0, pitch: 0, x: 0, y: 0 }
+  /** turns under way, each eased over its duration: radians, and seconds gone @type {{ yaw: number, pitch: number, duration: number, t: number }[]} */
+  #turns = []
   #lastUpdate = 0
   #lastMove = 0
   #panning = false
@@ -134,7 +171,9 @@ export class OrbitControl {
     this.camera = camera
     this.element = element
     checkSettings(options)
-    Object.assign(this, options)
+    const { targetBounds, ...settings } = options
+    Object.assign(this, settings)
+    this.targetBounds = targetBounds ?? null
     // the limits must still make sense with the defaults they're paired with
     if (this.minDistance > this.maxDistance) fail('OrbitControl', `'minDistance' (${this.minDistance}) is more than 'maxDistance' (${this.maxDistance})`)
     if (this.minPitch > this.maxPitch) fail('OrbitControl', `'minPitch' (${this.minPitch}) is more than 'maxPitch' (${this.maxPitch})`)
@@ -215,10 +254,44 @@ export class OrbitControl {
       t[2] + distance * Math.cos(pitch) * Math.cos(yaw))
   }
 
-  /** Orbit by angles in radians. @param {number} dYaw @param {number} dPitch */
-  rotate(dYaw, dPitch) {
+  /**
+   * Orbit by angles in radians - at once, or over `duration` seconds, easing in and out. Turns given
+   * while one is under way add to it: two quick presses of a "turn 60°" key turn 120°. A turn over
+   * time needs update() each frame (the View calls it); with `still` passed to update() - the View's
+   * reduced motion - it finishes at once.
+   * @example view.controls.rotate(Math.PI / 3, 0, { duration: 0.35 }) // a sixth of a turn, eased
+   * @param {number} dYaw @param {number} dPitch
+   * @param {{ duration?: number }} [options]
+   */
+  rotate(dYaw, dPitch, { duration = 0 } = {}) {
+    if (duration > 0 && Number.isFinite(duration)) {
+      this.#turns.push({ yaw: dYaw, pitch: dPitch, duration, t: 0 })
+      // nothing calling update() would leave it unturned: turn now
+      if (performance.now() - this.#lastUpdate >= UNDRIVEN_MS) this.#finishTurns()
+      return
+    }
     const s = this.spherical
     this.spherical = { yaw: s.yaw + dYaw, pitch: s.pitch + dPitch, distance: s.distance }
+  }
+
+  /** Is a turn given a duration still under way? */
+  get turning() {
+    return this.#turns.length > 0
+  }
+
+  /** Each turn under way a step further, or all the way. @param {number} dt @param {boolean} [now] */
+  #stepTurns(dt, now = false) {
+    for (const turn of this.#turns) {
+      const before = easeTurn(Math.min(1, turn.t / turn.duration))
+      turn.t = now ? turn.duration : turn.t + dt
+      const k = easeTurn(Math.min(1, turn.t / turn.duration)) - before
+      if (k) this.rotate(turn.yaw * k, turn.pitch * k)
+    }
+    this.#turns = this.#turns.filter((turn) => turn.t < turn.duration)
+  }
+
+  #finishTurns() {
+    this.#stepTurns(0, true)
   }
 
   /** Scale the distance to the target (0.9 moves closer). Orthographic cameras zoom their view height. @param {number} factor */
@@ -248,6 +321,16 @@ export class OrbitControl {
     const m = this.camera.worldMatrix
     const right = new Vec3(m[0], m[1], m[2]).normalize().multiplyScalar(x * before * this.camera.aspect * k)
     const move = new Vec3(m[4], m[5], m[6]).normalize().multiplyScalar(y * before * k).add(right)
+    this.#moveTarget(move)
+  }
+
+  /** Move the camera and target together, the target kept inside targetBounds. @param {Vec3} move */
+  #moveTarget(move) {
+    const box = this.#targetBounds
+    if (box) {
+      const t = this.target
+      for (let k = 0; k < 3; k++) move[k] = Math.min(box.max[k], Math.max(box.min[k], t[k] + move[k])) - t[k]
+    }
     this.camera.position.add(move)
     this.target.add(move)
   }
@@ -262,7 +345,12 @@ export class OrbitControl {
     return cam.viewHeightAt(this.spherical.distance) / 2
   }
 
-  /** Move the camera and target together by screen pixels; the scene follows the pointer. @param {number} dx @param {number} dy */
+  /**
+   * Move the camera and target together by screen pixels; the scene follows the pointer. With
+   * `pan: 'ground'` they move across the level plane through the target, as far as moves the ground
+   * there by those pixels, so the target keeps its height. They stop at targetBounds.
+   * @param {number} dx @param {number} dy
+   */
   panBy(dx, dy) {
     this.camera.updateWorld()
     const m = this.camera.worldMatrix
@@ -271,9 +359,18 @@ export class OrbitControl {
     const cam = /** @type {any} */ (this.camera)
     const height = this.element.clientHeight || 1
     const worldPerPixel = cam.viewHeightAt(this.spherical.distance) / height
-    const move = right.multiplyScalar(-dx * worldPerPixel).add(up.multiplyScalar(dy * worldPerPixel))
-    this.camera.position.add(move)
-    this.target.add(move)
+    if (this.pan === 'ground') {
+      // screen up, flattened onto the ground: a step of s along it moves the ground there up the
+      // screen by s times its level length, so divide by that squared. Looking near level, it
+      // would run away to the horizon: the screen's way then
+      const level = Math.hypot(up[0], up[2])
+      if (level > 0.1) {
+        right[1] = 0
+        right.normalize()
+        up.set(up[0] / level / level, 0, up[2] / level / level)
+      }
+    }
+    this.#moveTarget(right.multiplyScalar(-dx * worldPerPixel).add(up.multiplyScalar(dy * worldPerPixel)))
   }
 
   /**
@@ -284,6 +381,7 @@ export class OrbitControl {
   update(dt, still = false) {
     this.#lastUpdate = performance.now()
     if (!this.enabled) return
+    if (this.#turns.length) this.#stepTurns(dt, still)
     this.#catchUp(dt)
     if (this.#pointers.size === 0) {
       const v = this.#velocity
@@ -342,6 +440,7 @@ export class OrbitControl {
   stop() {
     this.#velocity = { yaw: 0, pitch: 0 }
     this.#pending = { yaw: 0, pitch: 0, x: 0, y: 0 }
+    this.#turns = []
   }
 
   dispose() {

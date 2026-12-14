@@ -267,3 +267,83 @@ describe('smoothing', () => {
     expect(round(control.spherical.yaw)).toBe(0)
   })
 })
+
+describe('turns over time, panning across the ground, and bounds on the target', () => {
+  it('turns over a duration, eased, adding quick turns together', () => {
+    const { control } = orbit({ smoothing: 0 })
+    control.update(0)
+    control.rotate(Math.PI / 3, 0, { duration: 0.4 })
+    expect(control.turning).toBe(true)
+    expect(round(control.spherical.yaw)).toBe(0)
+    control.update(0.1)
+    // a quarter of the time, eased: less than a quarter of the way
+    const early = control.spherical.yaw
+    expect(early).toBeGreaterThan(0)
+    expect(early).toBeLessThan(Math.PI / 3 / 4)
+    // a second press while turning: they add up
+    control.rotate(Math.PI / 3, 0, { duration: 0.4 })
+    for (let i = 0; i < 10; i++) control.update(0.1)
+    expect(control.turning).toBe(false)
+    expect(round(control.spherical.yaw)).toBe(round(2 * Math.PI / 3))
+    expect(round(control.spherical.distance)).toBe(10)
+  })
+
+  it('turns at once with nothing calling update, with still (reduced motion), and stops for stop()', () => {
+    const undriven = orbit().control
+    undriven.rotate(Math.PI / 2, 0, { duration: 1 })
+    expect(round(undriven.spherical.yaw)).toBe(round(Math.PI / 2))
+    const { control } = orbit()
+    control.update(0)
+    control.rotate(Math.PI / 2, 0, { duration: 1 })
+    control.update(0.016, true)
+    expect(round(control.spherical.yaw)).toBe(round(Math.PI / 2))
+    control.rotate(Math.PI / 2, 0, { duration: 1 })
+    control.update(0.016)
+    control.stop()
+    expect(control.turning).toBe(false)
+    const at = control.spherical.yaw
+    control.update(0.5)
+    expect(control.spherical.yaw).toBe(at)
+  })
+
+  it("pans across the ground with pan: 'ground', the target keeping its height, the picture moving the same", () => {
+    // an orthographic camera tilted down 45 degrees, looking along -z
+    const make = (pan) => orbit({ mode: 'map', pan }, new OrthographicCamera({ height: 10, position: [0, 10, 10], target: [0, 0, 0] }))
+    const ground = make('ground'), screen = make(true)
+    for (const { element } of [ground, screen]) drag(element, [150, 75], [150, 45])
+    expect(round(ground.camera.target[1])).toBe(0)
+    expect(screen.camera.target[1]).not.toBeCloseTo(0, 3)
+    // the same picture: both targets on the same line of sight
+    const sight = (c) => { const t = c.camera.target; return [round(t[0]), round(t[2] - t[1])] }
+    expect(sight(ground)).toEqual(sight(screen))
+    // 30 px of a 150 px canvas showing 10 units is 2 units up the screen: 2 / sin 45 along the ground
+    expect(round(ground.camera.target[2])).toBe(round(2 * Math.SQRT2))
+    // sideways moves along x, level
+    drag(ground.element, [150, 75], [120, 75])
+    expect(round(ground.camera.target[0])).toBe(2)
+    expect(round(ground.camera.target[1])).toBe(0)
+  })
+
+  it('keeps the target inside targetBounds as it pans and zooms to the pointer', () => {
+    const { control, element, camera } = orbit({ mode: 'map', pan: 'ground', targetBounds: { min: [-1, -1, -1], max: [1, 1, 1] } },
+      new OrthographicCamera({ height: 10, position: [0, 10, 10], target: [0, 0, 0] }))
+    const offset = camera.position.clone().sub(camera.target)
+    drag(element, [150, 75], [450, 75])
+    expect(round(camera.target[0])).toBe(-1)
+    // the camera moved with it, keeping its angle
+    expect(camera.position.clone().sub(camera.target).toArray().map(round)).toEqual(offset.toArray().map(round))
+    control.zoomAt(0.5, 1, 1)
+    expect(camera.target[0]).toBeLessThanOrEqual(1)
+    expect(camera.target[2]).toBeGreaterThanOrEqual(-1)
+    control.targetBounds = null
+    drag(element, [150, 75], [450, 75])
+    expect(camera.target[0]).toBeLessThan(-1)
+  })
+
+  it('says what is wrong with pan and targetBounds', () => {
+    expect(() => orbit({ pan: 'sideways' })).toThrow("'pan' is true, false, 'screen' or 'ground', got 'sideways'")
+    expect(() => orbit({ targetBounds: [0, 0, 0] })).toThrow("'targetBounds' is { min: [x, y, z], max: [x, y, z] }")
+    expect(() => orbit({ targetBounds: { min: [1, 0, 0], max: [0, 1, 1] } })).toThrow("'targetBounds' min is above max on x")
+    expect(() => orbit({ panBounds: {} })).toThrow("use 'targetBounds'")
+  })
+})

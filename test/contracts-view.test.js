@@ -111,7 +111,7 @@ contract('OrbitControl', {
     zoomSpeed: { value: 0.2, read: (c) => c.zoomSpeed, default: 0.1, bad: 'fast', error: 'zoomSpeed' },
     zoom: { value: false, read: (c) => c.zoom, default: true },
     zoomToCursor: { value: false, read: (c) => c.zoomToCursor, default: true },
-    pan: { value: false, read: (c) => c.pan, default: true },
+    pan: { value: 'ground', read: (c) => c.pan, default: true, bad: 'sideways', error: 'pan' },
     inertia: { value: 0.5, read: (c) => c.inertia, default: 0.85, bad: 2, error: 'inertia' },
     smoothing: { value: 0.1, read: (c) => c.smoothing, default: 0.05, bad: 2, error: 'smoothing' },
     autoRotate: { value: 0.5, read: (c) => c.autoRotate, default: false, bad: 'spin', error: 'autoRotate' },
@@ -119,6 +119,7 @@ contract('OrbitControl', {
     maxDistance: { value: 20, read: (c) => c.maxDistance, default: Infinity, bad: 'far', error: 'maxDistance' },
     minPitch: { value: -0.5, read: (c) => c.minPitch, bad: 'low', error: 'minPitch' },
     maxPitch: { value: 1, read: (c) => c.maxPitch, bad: 'high', error: 'maxPitch' },
+    targetBounds: { value: { min: [-1, -1, -1], max: [1, 1, 1] }, read: (c) => c.targetBounds && [...c.targetBounds.min, ...c.targetBounds.max], expect: [-1, -1, -1, 1, 1, 1], default: null, bad: 'box', error: 'targetBounds' },
   },
 })
 
