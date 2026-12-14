@@ -408,7 +408,7 @@ Generators return a `Geometry`; each takes one options object (a number is the m
 | `torus({ radius, tube, segments, tubeSegments })`, `icosphere({ radius, detail })` | |
 | `torusKnot({ radius, tube, p, q })` | a tube along a knot round Y: winds `p` times round the ring and `q` through its hole (2, 3: the trefoil) - the classic material swatch |
 | `lathe({ points, segments, axis })` | a profile of `[radius, y]` pairs, bottom up, turned about Y - pistons, bottles, bolts (listed top down, it faces inward) |
-| `extrude({ shape, holes, depth, axis })` | an outline of `[x, y]` pairs (and hole outlines) pushed along Z, centred - plates, brackets, logos |
+| `extrude({ shape, holes, depth, bevel, axis })` | an outline of `[x, y]` pairs (and hole outlines) pushed along Z, centred - plates, brackets, logos; `bevel` rounds the edges round its front and back (a size, or `{ size, segments }`, 3 steps by default; up to half the depth) - chunky, toy-like pieces that catch the light |
 | `grid({ size, divisions })`, `axes({ size })` | a floor grid, and x, y, z lines from the origin (red, green, blue: `vertexColors: true`) - for `Lines` |
 | `fromPolygons({ points, polygons, smooth })` | a mesh from faces: `points` as `[x, y, z]`, each polygon `{ vertices, uvs }` - indices into `points`, 3 or more, counter-clockwise seen from the front; `smooth` shares normals so curved surfaces look round. A phoria (v1) model can be passed whole |
 | `edges(geometry, { angle })` | the edges of any geometry, for `Lines`: where faces turn more than `angle` degrees (default 1) - 30 keeps round surfaces clean, outlining a part as a drawing does |
@@ -419,7 +419,7 @@ to suit. An extruded outline is drawn as seen from the axis's + end, centred alo
 
 **Outlines** for `extrude` and `lathe` - lists of `[x, y]` points, anticlockwise, to spread together or
 cut as holes: `outline.circle(radius | { radius, segments, center })`, `outline.rect({ width, height,
-radius, center })` (`radius` rounds the corners), `outline.polygon({ radius, sides, angle })`,
+radius, center })` (`radius` rounds the corners), `outline.polygon({ radius, sides, angle, round, segments })` (`round` rounds the corners - each one's radius),
 `outline.arc({ radius, from, to, center })` (angles in radians from +x; both ends included, for joining
 into a shape), `outline.gear({ radius, teeth, depth })`.
 
@@ -430,6 +430,8 @@ extrude({
   holes: [outline.circle(0.2), outline.circle({ radius: 0.09, center: [0, 1.4] })],
   depth: 0.16, axis: 'x',
 })
+// a hex tile: rounded corners, its top and bottom edges bevelled, lying flat
+extrude({ shape: outline.polygon({ radius: 1, sides: 6, round: 0.12 }), depth: 0.3, bevel: 0.06, axis: 'y' })
 ```
 
 Your own: `new Geometry({ positions, normals?, uvs?, uvs2?, colors?, indices? })` - flat arrays, xyz per

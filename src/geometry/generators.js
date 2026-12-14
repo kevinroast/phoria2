@@ -18,7 +18,7 @@ export const GENERATOR_OPTIONS = {
   torusKnot: ['radius', 'tube', 'p', 'q', 'segments', 'tubeSegments'],
   icosphere: ['radius', 'detail'],
   lathe: ['points', 'segments', 'axis'],
-  extrude: ['shape', 'holes', 'depth', 'axis'],
+  extrude: ['shape', 'holes', 'depth', 'bevel', 'axis'],
   axes: ['size'],
   grid: ['size', 'divisions'],
 }
@@ -105,6 +105,9 @@ export const GENERATOR_OPTIONS = {
  * @property {ArrayLike<number>[]} shape the outline, as [x, y] pairs, either way round
  * @property {ArrayLike<number>[][]} [holes] outlines cut out of it, each as [x, y] pairs
  * @property {number} [depth] along the axis, default 1
+ * @property {number | { size?: number, segments?: number }} [bevel] rounds the edges round the front
+ *   and back faces: the rounding's size, or `{ size, segments }` - segments the steps round it,
+ *   default 3. At most half the depth; keep it under half the outline's narrowest part. Default 0
  * @property {Axis} [axis] the axis it is pushed along, default 'z'; the outline is drawn as seen
  *   looking back down the axis from its + end, with y up ('y': seen from above, y away from you)
  */
@@ -589,7 +592,10 @@ export function extrude(options) {
     amount: "extrude(): use 'depth'",
     points: "extrude(): use 'shape' for the outline, as [x, y] pairs",
     outline: "extrude(): use 'shape' for the outline, as [x, y] pairs",
-    bevelEnabled: "extrude() has no bevel - round the shape's corners instead",
+    bevelEnabled: "extrude(): use 'bevel' - its size, or { size, segments }",
+    bevelSize: "extrude(): use bevel: { size }",
+    bevelSegments: "extrude(): use bevel: { segments }",
+    bevelThickness: "extrude(): use bevel: { size } - the same both ways",
   })
   const shape = withoutRepeats(pairs(owner, 'shape', o.shape, 3))
   if (o.holes !== undefined && !Array.isArray(o.holes)) fail(owner, `'holes' must be a list of outlines, got ${describe(o.holes)}`)
@@ -598,6 +604,7 @@ export function extrude(options) {
   const depth = size(owner, 'depth', o.depth, 1)
   const axis = axisOf(owner, o.axis, 'z')
   const front = depth / 2
+  const bevel = bevelOf(owner, o.bevel, depth)
 
   // the outline counter-clockwise and the holes clockwise, so every side faces out of the solid
   const outline = area(shape) < 0 ? [...shape].reverse() : shape
@@ -613,6 +620,12 @@ export function extrude(options) {
   const w = x1 - x0 || 1, h = y1 - y0 || 1
 
   const m = new Builder()
+  const source = { type: 'extrude', shape: shape.map((p) => [...p]), holes: holes.map((hole) => hole.map((p) => [...p])), depth }
+  if (bevel.size > 0) {
+    bevelled(m, outline, cutouts, front, bevel.size, bevel.segments, [x0, x1, y0, y1])
+    m.turn('z', axis)
+    return m.build({ ...source, bevel: bevel.segments === BEVEL_SEGMENTS ? bevel.size : bevel, ...(axis !== 'z' && { axis }) })
+  }
   // front and back, from one triangulation
   const tris = triangulate(outline, cutouts)
   for (const [z, nz] of [[front, 1], [-front, -1]]) {
@@ -648,11 +661,111 @@ export function extrude(options) {
     }
   }
   m.turn('z', axis)
-  return m.build({ type: 'extrude', shape: shape.map((p) => [...p]), holes: holes.map((hole) => hole.map((p) => [...p])), depth, ...(axis !== 'z' && { axis }) })
+  return m.build({ ...source, ...(axis !== 'z' && { axis }) })
 }
 
 // corners turning less than this (about 30 degrees) are shaded smooth
 const CREASE = Math.cos(Math.PI / 6)
+
+// steps round an extrude's bevel when its segments aren't given
+const BEVEL_SEGMENTS = 3
+
+/**
+ * An extrude's bevel option as a size and a number of steps.
+ * @param {string} owner @param {unknown} value @param {number} depth
+ * @returns {{ size: number, segments: number }}
+ */
+function bevelOf(owner, value, depth) {
+  if (value === undefined) return { size: 0, segments: BEVEL_SEGMENTS }
+  const o = typeof value === 'number' ? { size: value } : value
+  if (!o || typeof o !== 'object' || Array.isArray(o)) fail(owner, `'bevel' must be a size or { size, segments }, got ${describe(value)}`)
+  const b = /** @type {Record<string, unknown>} */ (o)
+  for (const key of Object.keys(b)) if (key !== 'size' && key !== 'segments') fail(owner, `'bevel' takes size and segments, got '${key}'`)
+  const s = size(owner, 'bevel.size', b.size, 0, true)
+  if (s > depth / 2) fail(owner, `'bevel' must be at most half the depth (${depth / 2}), got ${s}`)
+  return { size: s, segments: count(owner, 'bevel.segments', b.segments, BEVEL_SEGMENTS, 1, 32) }
+}
+
+/**
+ * An extruded outline with its front and back edges rounded: each face is the outline drawn in by
+ * the bevel, and the sides run round a quarter circle from each face out to the outline itself, and
+ * straight between. The outline runs anticlockwise and its holes clockwise, so each edge's
+ * right-hand normal points out of the solid, and drawing in goes against it.
+ * @param {Builder} m @param {[number, number][]} outline @param {[number, number][][]} cutouts
+ * @param {number} front half the depth @param {number} bevel @param {number} segments
+ * @param {number[]} box the outline's bounds, [x0, x1, y0, y1], for the faces' uvs
+ */
+function bevelled(m, outline, cutouts, front, bevel, segments, [x0, x1, y0, y1]) {
+  const w = x1 - x0 || 1, h = y1 - y0 || 1
+  const rings = [outline, ...cutouts]
+  const normals = rings.map((ring) => ring.map(([ax, ay], i) => {
+    const [bx, by] = ring[(i + 1) % ring.length], l = Math.hypot(bx - ax, by - ay) || 1
+    return /** @type {[number, number]} */ ([(by - ay) / l, -(bx - ax) / l])
+  }))
+  // how far each corner moves as the outline is drawn in by 1: along both its edges' normals at once
+  const mitres = normals.map((ns) => ns.map((own, i) => {
+    const prev = ns[(i + ns.length - 1) % ns.length]
+    const k = 1 + prev[0] * own[0] + prev[1] * own[1] || 1
+    return [(prev[0] + own[0]) / k, (prev[1] + own[1]) / k]
+  }))
+  /** @param {number} r @param {number} i @param {number} d @returns {[number, number]} */
+  const inset = (r, i, d) => [rings[r][i][0] - mitres[r][i][0] * d, rings[r][i][1] - mitres[r][i][1] * d]
+
+  // the faces: the outline and its holes drawn in by the bevel, triangulated together
+  const faces = rings.map((ring, r) => ring.map((_, i) => inset(r, i, bevel)))
+  const tris = triangulate(faces[0], faces.slice(1))
+  const flat = faces.flat()
+  for (const [z, nz] of [[front, 1], [-front, -1]]) {
+    const start = m.count
+    for (const [x, y] of flat) m.vertex(x, y, z, 0, 0, nz, nz > 0 ? (x - x0) / w : (x1 - x) / w, (y1 - y) / h)
+    for (let t = 0; t < tris.length; t += 3) {
+      if (nz > 0) m.indices.push(start + tris[t], start + tris[t + 1], start + tris[t + 2])
+      else m.indices.push(start + tris[t], start + tris[t + 2], start + tris[t + 1])
+    }
+  }
+
+  // the profile from the front face's edge round to the back's: how far in, where along z, and the
+  // normal's share out of the side and along z, at each step
+  /** @type {{ d: number, z: number, out: number, nz: number }[]} */
+  const profile = []
+  for (let k = 0; k <= segments; k++) {
+    const a = k / segments * Math.PI / 2
+    profile.push({ d: bevel * (1 - Math.sin(a)), z: front - bevel + bevel * Math.cos(a), out: Math.sin(a), nz: Math.cos(a) })
+  }
+  // with no straight side between the quarter circles, they meet on a row already there
+  for (let k = front - bevel > 0 ? segments : segments - 1; k >= 0; k--) {
+    const a = k / segments * Math.PI / 2
+    profile.push({ d: bevel * (1 - Math.sin(a)), z: -front + bevel - bevel * Math.cos(a), out: Math.sin(a), nz: -Math.cos(a) })
+  }
+  // v by distance round the profile, 0 at the front face's edge and 1 at the back's
+  const vs = [0]
+  for (let k = 1; k < profile.length; k++) vs.push(vs[k - 1] + Math.hypot(profile[k].d - profile[k - 1].d, profile[k].z - profile[k - 1].z))
+  const total = vs[vs.length - 1] || 1
+
+  // the sides: a strip down the profile per edge, sharing normals with the next edge across a gentle corner
+  rings.forEach((ring, r) => {
+    const n = ring.length, ns = normals[r]
+    const lengths = ring.map(([ax, ay], i) => Math.hypot(ring[(i + 1) % n][0] - ax, ring[(i + 1) % n][1] - ay))
+    const perimeter = lengths.reduce((t, l) => t + l, 0) || 1
+    let along = 0
+    for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n
+      const [na, nb] = [smoothed(ns[(i + n - 1) % n], ns[i]), smoothed(ns[j], ns[i])]
+      const u0 = along / perimeter, u1 = (along + lengths[i]) / perimeter
+      const start = m.count
+      profile.forEach((p, k) => {
+        const [ax, ay] = inset(r, i, p.d), [bx, by] = inset(r, j, p.d)
+        m.vertex(ax, ay, p.z, na[0] * p.out, na[1] * p.out, p.nz, u0, vs[k] / total)
+        m.vertex(bx, by, p.z, nb[0] * p.out, nb[1] * p.out, p.nz, u1, vs[k] / total)
+      })
+      for (let k = 0; k < profile.length - 1; k++) {
+        const a = start + k * 2, d = a + 1, b = a + 2, c = a + 3
+        m.indices.push(a, b, c, a, c, d)
+      }
+      along += lengths[i]
+    }
+  })
+}
 
 /**
  * A 2D normal where a span meets its neighbour: the two averaged across a gentle corner, its own at

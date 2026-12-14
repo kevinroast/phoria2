@@ -58,3 +58,25 @@ if (missing.length) {
   process.exit(1)
 }
 console.log(`check-dist: all ${names.length} GLSL parts are in ${dir}`)
+
+// And the classes keep their names: error messages and view.explain() name a node or a material by
+// its constructor's name, which a minifier shortens unless told not to (keepNames in vite.config.js) -
+// 'Mesh: ...' would read 'Gn: ...'. Checked on the library build's entries, where the exports are.
+if (process.argv[2] === undefined) {
+  const { pathToFileURL } = await import('node:url')
+  const renamed = []
+  const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
+  const entries = Object.values(pkg.exports).map((e) => e.import).filter(Boolean).map((f) => f.replace('./dist/', ''))
+  for (const file of entries) {
+    let mod
+    try { mod = await import(pathToFileURL(join(dir, file)).href) } catch { continue }   // entries that need a browser to load
+    for (const [key, value] of Object.entries(mod)) {
+      if (typeof value === 'function' && /^class\b/.test(Function.prototype.toString.call(value)) && value.name !== key) renamed.push(`${file}: ${key} is named '${value.name}'`)
+    }
+  }
+  if (renamed.length) {
+    console.error(`check-dist: classes renamed by the minifier - errors and explain() would show these names:\n  ${renamed.join('\n  ')}`)
+    process.exit(1)
+  }
+  console.log('check-dist: exported classes keep their names')
+}

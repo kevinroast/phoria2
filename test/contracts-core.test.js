@@ -386,6 +386,7 @@ contract('extrude()', {
     shape: { value: [[0, 0], [2, 0], [0, 2]], read: src('shape'), bad: [[0, 0]], error: 'shape' },
     holes: { value: [[[0.2, 0.2], [0.4, 0.2], [0.2, 0.4]]], read: src('holes'), default: [], bad: 'none', error: 'holes' },
     depth: { value: 3, read: src('depth'), default: 1, bad: 0, error: 'depth' },
+    bevel: { value: 0.1, read: (g) => g.source.bevel ?? 0, default: 0, bad: 0.6, error: 'bevel' },
     axis: { value: 'y', read: (g) => g.source.axis ?? 'z', default: 'z', bad: 'up', error: 'axis' },
   },
 })
@@ -413,6 +414,9 @@ shapeContract('polygon', {
   radius: { value: 2, read: far, default: 1, bad: 0, error: 'radius' },
   sides: { value: 3, read: (p) => p.length, default: 6, bad: 2, error: 'sides' },
   angle: { value: Math.PI / 2, read: first, expect: [0, 1], default: [1, 0], bad: 'up', error: 'angle' },
+  round: { value: 0.2, read: (p) => p.length, expect: 54, default: 6, bad: 0.9, error: 'round' },
+  // corners only round with round, so check what segments does on a rounded one
+  segments: { value: 2, check: (_, v) => expect(outline.polygon({ round: 0.2, segments: v })).toHaveLength(6 * (v + 1)), bad: 0, error: 'segments' },
   center: { value: [0, 2], read: first, expect: [1, 2], bad: [Infinity, 0], error: 'center' },
 })
 shapeContract('arc', {

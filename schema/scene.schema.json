@@ -1783,6 +1783,17 @@
             "depth": {
               "type": "number"
             },
+            "bevel": {
+              "description": "Rounds the edges round the front and back faces: its size, or { size, segments }.",
+              "oneOf": [
+                { "type": "number", "minimum": 0 },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": { "size": { "type": "number", "minimum": 0 }, "segments": { "type": "integer", "minimum": 1, "maximum": 32 } }
+                }
+              ]
+            },
             "axis": {
               "$ref": "#/$defs/axis"
             }

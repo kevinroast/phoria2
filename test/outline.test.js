@@ -35,6 +35,29 @@ describe('outline', () => {
     expect(r4(square)).toEqual([[1, 1], [-1, 1], [-1, -1], [1, -1]])
   })
 
+  it('polygon: corners rounded by round, touching the sides it had', () => {
+    const hex = outline.polygon({ radius: 1, round: 0.2, segments: 4 })
+    expect(hex).toHaveLength(6 * 5)
+    expect(area(hex)).toBeGreaterThan(0)
+    // every point lies inside the sharp hexagon, and each arc meets the sides where they were:
+    // the first arc's ends lie on the sides either side of the corner on +x
+    const apothem = Math.cos(Math.PI / 6)
+    for (const [x, y] of hex) {
+      for (let i = 0; i < 6; i++) {
+        const a = (i + 0.5) / 6 * 2 * Math.PI
+        expect(x * Math.cos(a) + y * Math.sin(a)).toBeLessThanOrEqual(apothem + 1e-9)
+      }
+    }
+    const [first, last] = [hex[0], hex[4]]
+    expect(first[0] * Math.cos(-Math.PI / 6) + first[1] * Math.sin(-Math.PI / 6)).toBeCloseTo(apothem)
+    expect(last[0] * Math.cos(Math.PI / 6) + last[1] * Math.sin(Math.PI / 6)).toBeCloseTo(apothem)
+    // the corner is pulled in, the middle of the arc on the line to it
+    expect(hex[2][1]).toBeCloseTo(0)
+    expect(hex[2][0]).toBeCloseTo(1 - 0.2 / apothem + 0.2)
+    // round 0 is the sharp polygon
+    expect(outline.polygon({ round: 0 })).toEqual(outline.polygon())
+  })
+
   it('arc: both ends included, anticlockwise, or clockwise when to is below from', () => {
     const up = outline.arc({ radius: 1, from: 0, to: Math.PI, segments: 2 })
     expect(r4(up)).toEqual([[1, 0], [0, 1], [-1, 0]])
@@ -73,6 +96,8 @@ describe('outline', () => {
     expect(() => outline.circle({ center: 'middle' })).toThrow("'center' must be [x, y], got 'middle'")
     expect(() => outline.rect({ width: 2, height: 1, radius: 0.6 })).toThrow("'radius' must be from 0 to half the shorter side (0.5), got 0.6")
     expect(() => outline.polygon({ sides: 2 })).toThrow("'sides' must be a whole number 3 or more, got 2")
+    expect(() => outline.polygon({ radius: 1, sides: 4, round: 0.8 })).toThrow("'round' must be from 0 to 0.707107 for this radius and sides, got 0.8")
+    expect(() => outline.polygon({ cornerRadius: 0.1 })).toThrow("'round' (polygon)")
     expect(() => outline.arc({ from: 1, to: 1 })).toThrow("'from' and 'to' are the same angle")
     expect(() => outline.arc({ startAngle: 0 })).toThrow("use 'from' (radians)")
     expect(() => outline.gear({ radius: 1, depth: 1 })).toThrow("'depth' must be less than the radius (1), got 1")

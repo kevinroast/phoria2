@@ -11,7 +11,7 @@ const TAU = Math.PI * 2
 export const OUTLINE_OPTIONS = {
   circle: ['radius', 'segments', 'center'],
   rect: ['size', 'width', 'height', 'radius', 'segments', 'center'],
-  polygon: ['radius', 'sides', 'angle', 'center'],
+  polygon: ['radius', 'sides', 'angle', 'round', 'segments', 'center'],
   arc: ['radius', 'from', 'to', 'segments', 'center'],
   gear: ['radius', 'teeth', 'depth', 'center'],
 }
@@ -23,7 +23,7 @@ const HINTS = {
   centre: "use 'center'",
   startAngle: "use 'from' (radians)",
   endAngle: "use 'to' (radians)",
-  cornerRadius: "use 'radius' for the corners' rounding",
+  cornerRadius: "use 'radius' (rect) or 'round' (polygon) for the corners' rounding",
   n: "use 'sides' (polygon) or 'segments'",
 }
 
@@ -96,11 +96,15 @@ function rect(options) {
  * @property {number} [radius] to the corners, default 1
  * @property {number} [sides] default 6
  * @property {number} [angle] turns it, radians; default 0, a corner on +x
+ * @property {number} [round] rounds the corners: each one's radius, default 0 (sharp)
+ * @property {number} [segments] points round each rounded corner, default 8
  * @property {ArrayLike<number>} [center] [x, y], default [0, 0]
  */
 
 /**
- * A regular polygon's outline - a hex nut, a triangle, an octagon.
+ * A regular polygon's outline - a hex nut, a triangle, an octagon - sharp-cornered or rounded.
+ * `radius` still reaches the sharp corners, so rounding takes a little off them.
+ * @example extrude({ shape: outline.polygon({ radius: 1, sides: 6, round: 0.12 }), depth: 0.3, bevel: 0.06, axis: 'y' }) // a chunky hex tile
  * @example extrude({ shape: outline.polygon({ radius: 0.2, sides: 6 }), holes: [outline.circle(0.1)], depth: 0.1 }) // a nut
  * @param {number | PolygonOptions} [options] a number sets the radius
  * @returns {Point2[]}
@@ -111,11 +115,31 @@ function polygon(options) {
   const radius = checkLength(owner, 'radius', o.radius, 1)
   const sides = checkCount(owner, 'sides', o.sides, 6, 3)
   const angle = o.angle === undefined ? 0 : checkNumber(owner, 'angle', o.angle)
+  const round = checkLength(owner, 'round', o.round, 0, true)
+  // the most rounding that fits: each corner's arc reaching the middle of its sides
+  const most = radius * Math.cos(Math.PI / sides)
+  if (round > most) fail(owner, `'round' must be from 0 to ${+most.toFixed(6)} for this radius and sides, got ${round}`)
+  const segments = checkCount(owner, 'segments', o.segments, 8, 1)
   const [cx, cy] = point(owner, 'center', o.center)
-  return Array.from({ length: sides }, (_, i) => {
+  if (round === 0) {
+    return Array.from({ length: sides }, (_, i) => {
+      const a = angle + i / sides * TAU
+      return /** @type {Point2} */ ([cx + Math.cos(a) * radius, cy + Math.sin(a) * radius])
+    })
+  }
+  // each corner's arc is centred on the line to the corner, as far in as keeps it touching both
+  // sides, and turns through the polygon's outside angle
+  const centre = radius - round / Math.cos(Math.PI / sides)
+  /** @type {Point2[]} */
+  const out = []
+  for (let i = 0; i < sides; i++) {
     const a = angle + i / sides * TAU
-    return /** @type {Point2} */ ([cx + Math.cos(a) * radius, cy + Math.sin(a) * radius])
-  })
+    for (let j = 0; j <= segments; j++) {
+      const t = a - Math.PI / sides + j / segments * TAU / sides
+      out.push([cx + Math.cos(a) * centre + Math.cos(t) * round, cy + Math.sin(a) * centre + Math.sin(t) * round])
+    }
+  }
+  return out
 }
 
 /**

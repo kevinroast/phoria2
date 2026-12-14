@@ -137,6 +137,9 @@ export default defineConfig(({ mode }) => ({
             // it is bundled into core
             manualChunks: (id) => (/[\\/]src[\\/](?!particles|charts|gltf|motion|edit|element|models|splat[\\/]|explain|snapshot|tooltip|keyboard|debug|hdr|ktx2|irradiance|labels\.|labelLayout|text[\\/]|webgl[\\/](?:passes|picking|bloom|effects|ltc|caustics|blue-noise|parts-|text\.|splat-gpu\.))/.test(id) ? 'core' : undefined),
             chunkFileNames: '[name].js',
+            // class names kept through minifying: error messages and explain() name a class by its
+            // constructor's name - 'Mesh: ...', not 'Gn: ...'
+            minify: { compress: { keepNames: { function: false, class: true } }, mangle: { keepNames: { function: false, class: true } } },
             // licence comments (/*! ... */) kept: vendored code's notices ship with it (src/splat/zstd.js)
             comments: { legal: true, annotation: true, jsdoc: false },
           },

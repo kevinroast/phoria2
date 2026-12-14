@@ -512,7 +512,57 @@ describe('extrude', () => {
     expect(find(block, [1, 1, 0.5], [0, 1, 0])).toBeGreaterThanOrEqual(0)
   })
 
+  it('bevels the edges round its faces, a quarter circle each, the outline kept', () => {
+    const g = extrude({ shape: square, depth: 1, bevel: 0.2 })
+    expectWellFormed(g)
+    expectOutward(g)
+    expectUVsUpright(g)
+    expectBounds(g, [-1, -1, -0.5], [1, 1, 0.5])
+    // each slice across z is the square drawn in by d, and d runs straight between the profile's
+    // steps (three round each quarter circle): the slices' area is a quadratic there, so Simpson's
+    // rule sums it exactly
+    const slice = (d) => (2 - 2 * d) ** 2
+    let rounded = 0
+    for (let k = 0; k < 3; k++) {
+      const [a0, a1] = [k / 3 * Math.PI / 2, (k + 1) / 3 * Math.PI / 2]
+      const [d0, d1] = [0.2 * (1 - Math.sin(a0)), 0.2 * (1 - Math.sin(a1))]
+      rounded += (0.2 * (Math.cos(a0) - Math.cos(a1))) / 6 * (slice(d0) + 4 * slice((d0 + d1) / 2) + slice(d1))
+    }
+    expect(volume(g)).toBeCloseTo(4 * 0.6 + 2 * rounded, 6)
+    // the front face is the outline drawn in by the bevel, facing +z; the side faces straight out
+    expect(find(g, [0.8, 0.8, 0.5], [0, 0, 1])).toBeGreaterThanOrEqual(0)
+    expect(find(g, [1, 1, 0.3], [1, 0, 0])).toBeGreaterThanOrEqual(0)
+    // half way round the bevel the normal is half way between
+    const s = Math.SQRT1_2
+    expect(g.toJSON()).toEqual({ type: 'extrude', shape: square, holes: [], depth: 1, bevel: 0.2 })
+    const steps = extrude({ shape: square, depth: 1, bevel: { size: 0.2, segments: 2 } })
+    expect(find(steps, [1 - 0.2 * (1 - s), 1 - 0.2 * (1 - s), 0.3 + 0.2 * s], [s, 0, s])).toBeGreaterThanOrEqual(0)
+    expect(steps.toJSON().bevel).toEqual({ size: 0.2, segments: 2 })
+    // bevel 0 is the plain extrude
+    expect(extrude({ shape: square, bevel: 0 }).positions).toEqual(extrude({ shape: square }).positions)
+  })
+
+  it('bevels holes and round outlines, smooth round them, and meets in the middle at half the depth', () => {
+    const washer = extrude({ shape: circle(1, 48), holes: [circle(0.5, 32)], depth: 0.2, bevel: 0.05 })
+    expectWellFormed(washer)
+    expectOutward(washer, ([x, y]) => { const r = Math.hypot(x, y) || 1; return [x / r * 0.75, y / r * 0.75, 0] })
+    const disc = extrude({ shape: circle(1, 24), depth: 0.4, bevel: 0.2 })
+    expectWellFormed(disc)
+    // half the depth: no straight side, the quarter circles meet round the middle
+    expectBounds(disc, [-1, -1, -0.2], [1, 1, 0.2])
+    expect(find(disc, [1, 0, 0], [1, 0, 0])).toBeGreaterThanOrEqual(0)
+    const tile = extrude({ shape: circle(1, 6), depth: 0.3, bevel: 0.05, axis: 'y' })
+    expectWellFormed(tile)
+    expectOutward(tile)
+    expect(tile.toJSON()).toMatchObject({ bevel: 0.05, axis: 'y' })
+  })
+
   it('rejects bad options helpfully', () => {
+    expect(() => extrude({ shape: square, depth: 1, bevel: 0.6 })).toThrow("'bevel' must be at most half the depth (0.5), got 0.6")
+    expect(() => extrude({ shape: square, bevel: -1 })).toThrow("'bevel.size' must be 0 or more, got -1")
+    expect(() => extrude({ shape: square, bevel: { size: 0.1, steps: 2 } })).toThrow("'bevel' takes size and segments, got 'steps'")
+    expect(() => extrude({ shape: square, bevel: 'round' })).toThrow("'bevel' must be a size or { size, segments }")
+    expect(() => extrude({ shape: square, bevelEnabled: true })).toThrow("use 'bevel'")
     expect(() => extrude({ shape: [[0, 0], [1, 0]] })).toThrow("extrude(): 'shape' needs at least 3 points, got 2")
     expect(() => extrude({ shape: square, holes: square })).toThrow("'holes' is a list of outlines - for one hole, holes: [outline]")
     expect(() => extrude({ shape: square, holes: [[[0, 0], [0.5, 0]]] })).toThrow("'holes[0]' needs at least 3 points")
