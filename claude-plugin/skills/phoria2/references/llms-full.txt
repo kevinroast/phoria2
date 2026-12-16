@@ -1677,8 +1677,8 @@ An `Emitter` is a `Points` node that runs itself. Options: `max` (most alive at 
 (born per second, 100), `origin`, `originSpread` (a radius), `velocity`, `velocitySpread` (a number
 spreads in every direction - explosions; `[x, y, z]` per axis), `lifetime` (seconds or `[min, max]`),
 `color` (one, or a list each particle fades through), `gravity`, `drag` (share of velocity lost per
-second), `follow` (a node whose position is the origin each frame - a trail), `onParticle(p)`
-(every live particle each frame; return false to remove it), `seed` (a number: the same random
+second), `follow` (a node whose position is the origin each frame - a trail), `onParticle(p, dt)`
+(every live particle each frame, with its time step - scale a force by `dt`; return false to remove it), `seed` (a number: the same random
 choices in the same order every load - stepped by the same `dt`, exactly the same; `clear()` starts
 them again), plus node and material options; the default material is small additive points.
 `burst(count, spawnOptions)`, `clear()`, `set(options)`, `count`, `seed`.

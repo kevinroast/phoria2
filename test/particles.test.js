@@ -57,6 +57,16 @@ describe('Emitter', () => {
     expect(e.count).toBe(0)
   })
 
+  it('gives onParticle the time step, to scale a force by', () => {
+    /** @type {number[]} */
+    const steps = []
+    const e = new Emitter({ rate: 0, lifetime: 10, onParticle: (p, dt) => { steps.push(dt); p.velocity[0] += 2 * dt } })
+    e.burst(1)
+    e.step(0.1)
+    e.step(0.25)
+    expect(steps).toEqual([0.1, 0.25])
+  })
+
   it('bursts with one-off settings, then goes back to its own', () => {
     const e = new Emitter({ rate: 0, velocity: [0, 1, 0], lifetime: 10 })
     e.burst(1, { origin: [5, 0, 0], velocity: [0, 0, 0] })

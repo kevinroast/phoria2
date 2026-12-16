@@ -49,14 +49,15 @@ import { seeded } from '../math/random.js'
  *   material?: Material | MaterialOptions,
  *   frustumCulled?: boolean,
  *   renderOrder?: number,
- *   onParticle?: ((p: Particle) => boolean | void) | null,
+ *   onParticle?: ((p: Particle, dt: number) => boolean | void) | null,
  *   sort?: boolean,
  *   seed?: number | null,
  * } & LookOptions} EmitterOptions
  * max: most live particles at once (default 1000). rate: particles born per second (default 100).
  * gravity: acceleration, e.g. [0, -9.8, 0] (default none). drag: share of velocity lost per second
  * (default 0). follow: a node whose position becomes the origin each frame - a trail that stays
- * behind it. onParticle: called for every live particle each frame after it moves; return false to
+ * behind it. onParticle: called for every live particle each frame after it moves, with the frame's
+ * time step in seconds (scale a force by it, or it is stronger on a faster screen); return false to
  * remove it (a particle hitting something). sort: draw furthest first, for soft particles with
  * blending 'normal' (smoke) that would otherwise layer wrongly. seed: the same random choices - where
  * each particle starts, its speed, life, size and spin - in the same order every time, so the effect
@@ -123,7 +124,7 @@ export class Emitter extends Points {
   /** @type {[number, number]} */ lifetime = [1, 1]
   /** A node whose position becomes the origin each frame. @type {Node | null} */
   follow = null
-  /** @type {((p: Particle) => boolean | void) | null} */
+  /** @type {((p: Particle, dt: number) => boolean | void) | null} */
   onParticle = null
 
   #max
@@ -189,7 +190,7 @@ export class Emitter extends Points {
    * Change several settings at once - a preset, say. Vectors are copied into the emitter's own,
    * so anything bound to `emitter.gravity` and friends stays bound. Live particles carry on.
    * @param {SpawnOptions & LookOptions & { rate?: number, gravity?: Vec3Input, drag?: number, follow?: Node | null,
-   *   onParticle?: ((p: Particle) => boolean | void) | null }} options
+   *   onParticle?: ((p: Particle, dt: number) => boolean | void) | null }} options
    * @returns {this}
    */
   set(options) {
@@ -322,7 +323,7 @@ export class Emitter extends Points {
         particle.velocity.set(v[i3], v[i3 + 1], v[i3 + 2])
         particle.age = ages[i]
         particle.lifetime = lives[i]
-        if (hook(particle) === false) {
+        if (hook(particle, dt) === false) {
           this.#remove(i)
           alive--
           continue
@@ -480,7 +481,7 @@ export class Emitter extends Points {
     }
   }
 
-  /** @param {LookOptions & { rate?: number, gravity?: Vec3Input, drag?: number, follow?: Node | null, onParticle?: ((p: Particle) => boolean | void) | null }} o */
+  /** @param {LookOptions & { rate?: number, gravity?: Vec3Input, drag?: number, follow?: Node | null, onParticle?: ((p: Particle, dt: number) => boolean | void) | null }} o */
   #setBehaviour(o) {
     this.#setLooks(o)
     const owner = 'Emitter'
