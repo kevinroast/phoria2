@@ -414,6 +414,7 @@ Generators return a `Geometry`; each takes one options object (a number is the m
 | `extrude({ shape, holes, depth, bevel, axis })` | an outline of `[x, y]` pairs (and hole outlines) pushed along Z, centred - plates, brackets, logos; `bevel` rounds the edges round its front and back (a size, or `{ size, segments }`, 3 steps by default; up to half the depth) - chunky, toy-like pieces that catch the light |
 | `grid({ size, divisions })`, `axes({ size })` | a floor grid, and x, y, z lines from the origin (red, green, blue: `vertexColors: true`) - for `Lines` |
 | `fromPolygons({ points, polygons, smooth })` | a mesh from faces: `points` as `[x, y, z]`, each polygon `{ vertices, uvs }` - indices into `points`, 3 or more, counter-clockwise seen from the front; `smooth` shares normals so curved surfaces look round. A phoria (v1) model can be passed whole |
+| `merge([{ geometry, position, rotation, scale, color }, ...])` | several shapes as one geometry, each placed and coloured as it goes in - a model built of pieces, drawn in one call rather than one a piece (and one a shadow). Colours need `material: { vertexColors: true }`. Keep pieces that move apart (an arm, a wheel) as meshes of their own |
 | `edges(geometry, { angle })` | the edges of any geometry, for `Lines`: where faces turn more than `angle` degrees (default 1) - 30 keeps round surfaces clean, outlining a part as a drawing does |
 
 `axis: 'x' | 'y' | 'z'` lays `cylinder`, `lathe` and `extrude` along another axis - no rotating the mesh
