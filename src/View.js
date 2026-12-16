@@ -235,6 +235,8 @@ export class View {
   #imageFactor = 1
   /** While toImage({ labels: false }) draws: GPU labels left out of the picture, as HTML ones are. */
   #withoutLabels = false
+  /** whenComplete(), while it is waited for: everyone who asks meanwhile shares it. @type {Promise<View> | null} */
+  #completing = null
   /** The toImage() calls made, one after another: each draws the canvas at its own size. @type {Promise<unknown>} */
   #images = Promise.resolve()
   #explicitPixelRatio = false
@@ -661,7 +663,7 @@ export class View {
   /** Canvas height in CSS pixels. */
   get height() { return this.#height }
 
-  /** Resolves when every texture in the scene has loaded. @returns {Promise<void>} */
+  /** Resolves when every texture in the scene has loaded - whenComplete() waits for shaders too. @returns {Promise<void>} */
   get ready() {
     return this.scene.ready
   }
@@ -844,6 +846,39 @@ export class View {
    */
   render() {
     return this.#render(false)
+  }
+
+  /**
+   * Resolves (with the view) once it has drawn a complete picture: every texture in the scene loaded,
+   * and the shaders and code of everything in view. Until then parts of the scene can be missing, for
+   * a few seconds the first time a page with many materials opens - so keep a loading screen up
+   * until it. Unlike step(), it never holds the page up. The canvas can be hidden meanwhile. Call it
+   * again after adding more, to wait for that. A texture that fails to load rejects it, as it does
+   * `ready` (the textures alone); a view disposed of first never settles it.
+   *
+   *     view.whenComplete().then(() => loading.remove())
+   * @returns {Promise<View>}
+   */
+  whenComplete() {
+    if (!this.#completing) {
+      const done = () => { this.#completing = null }
+      this.#completing = this.#complete()
+      this.#completing.then(done, done)
+    }
+    return this.#completing
+  }
+
+  /** @returns {Promise<View>} */
+  async #complete() {
+    await this.scene.ready
+    while (!this.#disposed) {
+      // drawing is what asks for the programs and the code a scene needs; a load can ask for more
+      this.render()
+      const loading = loadsInFlight()
+      if (!loading && !this.renderer.info.compiling) return this
+      await (loading ?? new Promise((r) => setTimeout(r, 16)))
+    }
+    return new Promise(() => {})
   }
 
   /** @param {boolean} wait wait for shaders, for a complete frame (step, toImage) */

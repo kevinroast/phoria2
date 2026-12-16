@@ -172,6 +172,7 @@ Methods:
 - `project(point)` - where a world point is on the canvas: `{ x, y, depth, visible }`, CSS pixels from its top left -
   for placing HTML of your own beside something, or keeping a game cursor in view. `screenBounds(node | box)` - the
   rectangle a node or a `Box3` covers on the canvas (`{ left, top, right, bottom, width, height }`), or null.
+- `await view.whenComplete()` - the view has drawn a complete picture: its textures loaded and the shaders of everything in view compiled, without holding the page up. Until then what isn't ready is left out, for a few seconds on a first visit with many materials: `view.whenComplete().then(() => loading.remove())` for a loading screen (the canvas can be hidden meanwhile). Call it again after adding more. (`view.ready` and `scene.ready` are the textures alone.)
 - `await view.toImage()` - a PNG `Blob` of the picture, labels included - complete: what a scene loads the first time it needs it (shadows, glass and advanced materials, labels) is waited for. `toImage({ samples: 64 })` refines it first, as `refine` does - antialiased, soft shadows exact - whether or not the view refines. Another size: `toImage({ scale: 2 })` (twice the canvas's pixels, for print), `{ width: 320 }` or `{ height: 1080 }` (the other follows the canvas's shape) - drawn again at that size, lines, points and labels scaled with it; the canvas is put back after.
 - `await view.explain()` - a plain-text report of what is drawn, with warnings ("nothing in view",
   "no lights", labels hidden...). Use it to debug a blank or wrong picture.
