@@ -1,8 +1,12 @@
 import * as quat from '../math/quat.js'
-import { describe, fail } from '../validate.js'
+import { checkOneOf, describe, fail } from '../validate.js'
 import { plainResults } from './plain.js'
 
 /** @import { QuatInput } from '../types.js' */
+
+/** @typedef {'XYZ' | 'XZY' | 'YXZ' | 'YZX' | 'ZXY' | 'ZYX'} EulerOrder */
+const ORDERS = /** @type {EulerOrder[]} */ (['XYZ', 'XZY', 'YXZ', 'YZX', 'ZXY', 'ZYX'])
+const AXES = { X: [1, 0, 0], Y: [0, 1, 0], Z: [0, 0, 1] }
 
 /**
  * A rotation quaternion [x, y, z, w]: a Float32Array(4) with accessors and chainable methods.
@@ -89,9 +93,21 @@ export class Quat extends Float32Array {
     return this.set(0, 0, 0, 1)
   }
 
-  /** Euler angles in radians, XYZ order. @param {number} x @param {number} y @param {number} z @returns {this} */
-  setFromEuler(x, y, z) {
-    quat.fromEulerXYZ(this, x, y, z)
+  /**
+   * Euler angles in radians: the turns about x, y and z, whatever the order they are made in. Each is
+   * about the node's own axis as the ones before left it. XYZ unless told otherwise, as `rotation`
+   * is; 'YXZ' is a vehicle's or a character's - heading (y), then nose up or down (x), then roll (z).
+   * @param {number} x @param {number} y @param {number} z @param {EulerOrder} [order]
+   * @returns {this}
+   */
+  setFromEuler(x, y, z, order = 'XYZ') {
+    if (order === 'XYZ') quat.fromEulerXYZ(this, x, y, z)
+    else {
+      checkOneOf('Quat.setFromEuler()', 'order', order, ORDERS)
+      const angles = { X: x, Y: y, Z: z }, turn = quat.create()
+      super.set([0, 0, 0, 1])
+      for (const axis of /** @type {('X' | 'Y' | 'Z')[]} */ ([...order])) quat.multiply(this, this, quat.setAxisAngle(turn, AXES[axis], angles[axis]))
+    }
     return this.changed()
   }
 

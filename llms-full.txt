@@ -66,8 +66,8 @@ warning names what to write instead: do that.
   `Vec3` (`set`, `copy`, `clone`, `add`, `sub`, `multiplyScalar`, `normalize`, `negate`, `lerp`, `cross`,
   `dot`, `len` - not `length`, which a typed array already has - `distanceTo`, `applyQuaternion`,
   `equals`, `toArray`; the in-place ones return it, to chain), `Euler` (`rotation`, XYZ order) and
-  `Quat` (`node.quaternion`, in place of `rotation`: `setFromAxisAngle`, `setFromEuler`, `multiply`,
-  `slerp`, `invert`); `Mat4` for matrices. `Vec3`, `Quat` and `Mat4` are `Float32Array`s.
+  `Quat` (`node.quaternion`, in place of `rotation`: `setFromAxisAngle`, `setFromEuler(x, y, z, order)` -
+  `'XYZ'` by default, `'YXZ'` for a vehicle's heading, pitch and roll - `multiply`, `slerp`, `invert`); `Mat4` for matrices. `Vec3`, `Quat` and `Mat4` are `Float32Array`s.
 - **Colours**: `'#ff8800'`, `'#f80'`, `0xff8800`, CSS names (`'orange'`), `'rgb(255 136 0)'`, or
   `[r, g, b]` 0-1. Inputs are sRGB.
 - **Time** is seconds. Handlers get what they act on as an argument (arrow functions are fine).

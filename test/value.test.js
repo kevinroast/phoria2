@@ -85,6 +85,19 @@ describe('Quat and Euler', () => {
     }
   })
 
+  it('turns in the order asked for, each about the axis the last left', () => {
+    const angle = { X: 0.4, Y: -0.9, Z: 1.3 }, axis = { X: [1, 0, 0], Y: [0, 1, 0], Z: [0, 0, 1] }
+    for (const order of /** @type {const} */ (['XYZ', 'XZY', 'YXZ', 'YZX', 'ZXY', 'ZYX'])) {
+      const want = new Quat()
+      for (const a of /** @type {('X' | 'Y' | 'Z')[]} */ ([...order])) want.multiply(new Quat().setFromAxisAngle(axis[a], angle[a]))
+      close(new Quat().setFromEuler(angle.X, angle.Y, angle.Z, order).toArray(), want.toArray())
+    }
+    // heading, then nose down: the nose (+z) still points along its heading, only lower
+    const nose = new Vec3(0, 0, 1).applyQuaternion(new Quat().setFromEuler(0.5, Math.PI / 2, 0, 'YXZ'))
+    close([...nose], [Math.cos(0.5), -Math.sin(0.5), 0])
+    expect(() => new Quat().setFromEuler(0, 0, 0, /** @type {any} */ ('yxz'))).toThrow("'order'")
+  })
+
   it('handles gimbal lock without NaN', () => {
     const e = new Euler().setFromQuat(new Quat().setFromEuler(0.5, Math.PI / 2, 0))
     expect(e.y).toBeCloseTo(Math.PI / 2)
