@@ -183,7 +183,10 @@ Methods:
   squares: give the light a tighter `shadowBounds`). `bounds`: world boxes (`'hovered'`: only what is
   under the pointer). `normals`: vertex normals (`'hovered'` for big meshes). `axes`, `camera` (the
   orbit's pivot). `stats`: fps, frame time, draw calls, triangles - `true` top left, or `'top-right'`,
-  `'bottom-left'`, `'bottom-right'`.
+  `'bottom-left'`, `'bottom-right'`. The same counts are on `view.renderer.info`: `drawCalls` and `triangles`
+  are the picture's own (each thing drawn once); `totalDrawCalls` and `totalTriangles` are everything the
+  frame sent to the GPU - the scene again for each shadow map and for the depth pass (ambient occlusion),
+  and the full-screen passes. Judge a slow GPU by the totals.
 
   ```js
   view.debug = { lights: true, shadows: true, bounds: 'hovered', stats: 'bottom-right' }

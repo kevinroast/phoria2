@@ -368,12 +368,16 @@ export class WebGLRenderer {
   /** @type {typeof AMBIENT_OCCLUSION | null} */ #ambientOcclusion = null
   /** @type {typeof GROUND_SHADOW | null} */ #groundShadow = null
   /**
-   * Counts from the last frame and the GPU caches; renderTextures is how many were drawn for it;
+   * Counts from the last frame and the GPU caches. drawCalls and triangles are the picture's own: what
+   * the scene's things take to draw once (render textures' scenes too). totalDrawCalls and
+   * totalTriangles are everything the frame sent to the GPU - those, and the scene drawn again for each
+   * shadow map and for the depth pass (ambient occlusion, the ground shadow), and the full-screen
+   * passes (bloom, tone mapping...): what a slow GPU feels. renderTextures is how many were drawn for it;
    * shadowMaps how many shadow maps (a light's, or the ground shadow) were drawn, and shadowMapsKept
    * how many were as the frame before left them - nothing in their light or casters moved; glyphs the
    * letters of GPU labels sent to be drawn over it (those of hidden labels too, which draw nothing).
    */
-  info = { drawCalls: 0, triangles: 0, programs: 0, geometries: 0, textures: 0, compiling: 0, renderTextures: 0, shadowMaps: 0, shadowMapsKept: 0, glyphs: 0 }
+  info = { drawCalls: 0, triangles: 0, totalDrawCalls: 0, totalTriangles: 0, programs: 0, geometries: 0, textures: 0, compiling: 0, renderTextures: 0, shadowMaps: 0, shadowMapsKept: 0, glyphs: 0 }
   /** Of info.compiling, the draws left out while their GLSL loads (parts.js) - not compiling yet. */
   #waitingForParts = 0
   // The last draw's program and material, in this run of draws. A draw with the same two sets none of
@@ -588,6 +592,8 @@ export class WebGLRenderer {
     gpu.resources.owner = this
     this.info.drawCalls = 0
     this.info.triangles = 0
+    const drawn = gpu.programs.bound.drawn
+    drawn.calls = drawn.triangles = 0
     this.info.compiling = 0
     this.#waitingForParts = 0
     this.info.renderTextures = 0
@@ -604,7 +610,9 @@ export class WebGLRenderer {
       const drawer = gpu.loadText()
       const width = target ? target.width : this.canvas.width, height = target ? target.height : this.canvas.height
       if (drawer) {
-        this.info.drawCalls += drawer.draw(text, target ? target.framebuffer : null, width, height, !!target?.srgb)
+        const calls = drawer.draw(text, target ? target.framebuffer : null, width, height, !!target?.srgb)
+        this.info.drawCalls += calls
+        drawn.calls += calls
         this.info.glyphs = text.count
       }
     }
@@ -621,6 +629,8 @@ export class WebGLRenderer {
     // targets no frame has used lately go
     gpu.targets.sweep(gpu.users.size)
 
+    this.info.totalDrawCalls = drawn.calls
+    this.info.totalTriangles = drawn.triangles
     this.info.programs = gpu.programs.count
     this.info.geometries = gpu.resources.counts.geometries
     this.info.textures = gpu.resources.counts.textures
@@ -1120,10 +1130,12 @@ export class WebGLRenderer {
     // the node as this renderer draws it: its own order, apart from a copy's or another view's
     let key = this.#splatKeys.get(node)
     if (!key) this.#splatKeys.set(node, key = {})
-    this.info.drawCalls += drawer.draw(node.splats, {
+    const calls = drawer.draw(node.splats, {
       geometry: item.geometry, key, modelView, projection: frame.camera.projection, width: state.width, height: state.height,
       linear: !!state.linear, opacity: item.material.opacity, worldMatrix: item.worldMatrix, clip: item.clip?.plane ?? null,
     }, gs)
+    this.info.drawCalls += calls
+    this.#gpu.programs.bound.drawn.calls += calls
     this.#lastProgram = null
   }
 
@@ -1309,6 +1321,7 @@ export class WebGLRenderer {
       // a quad a segment, and two arrowheads where there are any
       gl.drawArraysInstanced(gl.TRIANGLES, 0, arrows ? 12 : 6, Math.min(buffers.count, Math.floor(geometry.drawnCount / 2)))
       this.info.drawCalls++
+      this.#gpu.programs.bound.drawn.calls++
       return
     }
 
@@ -1338,6 +1351,7 @@ export class WebGLRenderer {
       }
       if (round) gs.set(gl.BLEND, false)
       this.info.drawCalls++
+      this.#gpu.programs.bound.drawn.calls++
       return
     }
 

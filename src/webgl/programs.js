@@ -143,6 +143,7 @@ export class Programs {
     this.#empty ??= gl.createVertexArray()
     this.bound.bindVertexArray(this.#empty)
     gl.drawArrays(mode, 0, count)
+    this.bound.drawn.calls++
   }
 
   /**

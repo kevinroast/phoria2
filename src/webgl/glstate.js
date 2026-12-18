@@ -17,6 +17,12 @@
 export class Bound {
   /** @type {WebGLProgram | null | undefined} undefined: not known */ #program
   /** @type {WebGLVertexArrayObject | null | undefined} undefined: not known */ #array
+  /**
+   * Every draw sent to the context since a renderer last zeroed it - at the start of its frame - and
+   * the mesh triangles in them: the shadow maps', the depth pass's and the full-screen passes' too.
+   * renderer.info's totals.
+   */
+  drawn = { calls: 0, triangles: 0 }
 
   /** @param {WebGL2RenderingContext} gl */
   constructor(gl) {

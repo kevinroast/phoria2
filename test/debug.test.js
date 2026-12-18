@@ -1,7 +1,7 @@
 // Debug drawing: helpers for a person checking a scene - lights, shadow cameras, bounds, normals, axes,
 // the orbit target and a stats readout - drawn after the scene but never part of it: not picked,
 // explained, framed or kept in the last frame.
-import { afterAll, afterEach, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
 import { DirectionalLight, Mesh, PerspectiveCamera, PointLight, Scene, SpotLight, View, box, plane } from '../src/index.js'
 import { collect } from '../src/frame.js'
 import { DebugDraw } from '../src/debug.js'
@@ -62,6 +62,30 @@ describe('view.debug', () => {
     expect(() => { view.debug = /** @type {any} */ ({ stats: 'middle' }) }).toThrow('debug.stats')
     expect(() => { view.debug = /** @type {any} */ ({ shadows: 'boxes' }) }).toThrow("debug.shadows is true, false or 'texels'")
     expect(() => { view.debug = /** @type {any} */ ({ fps: true }) }).toThrow("use 'stats: true'")
+  })
+
+  it('counts the picture\'s own draws, and in its totals the shadow map\'s as well', async () => {
+    const view = viewOf()
+    const crate = view.scene.add(new Mesh({ geometry: box(1), castShadow: true }))
+    view.scene.add(new Mesh({ geometry: plane(6), receiveShadow: true }))
+    view.render()
+    const { info } = view.renderer
+    // two meshes, drawn once each: a box's 12 triangles and a plane's 2
+    expect([info.drawCalls, info.triangles]).toEqual([2, 14])
+    expect(info.totalDrawCalls).toBeGreaterThanOrEqual(2)
+    expect(info.totalTriangles).toBe(14)
+    const before = info.totalDrawCalls
+    // a shadow map draws the caster again: the picture's own counts stay, the totals grow
+    view.scene.add(new DirectionalLight({ direction: [0, -1, 0], castShadow: true }))
+    // (its code loads first; the crate moved, so the map is drawn, not kept)
+    await vi.waitFor(() => {
+      crate.position.x += 0.01
+      view.render()
+      expect(info.shadowMaps).toBe(1)
+    })
+    expect([info.drawCalls, info.triangles]).toEqual([2, 14])
+    expect(info.totalDrawCalls).toBeGreaterThan(before)
+    expect(info.totalTriangles).toBe(14 + 12)
   })
 
   it('draws its helpers after the scene but leaves them out of the frame kept, so they are never picked or counted', async () => {

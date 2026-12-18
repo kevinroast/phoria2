@@ -494,6 +494,8 @@ export class Resources {
       else gl.drawElements(gl.TRIANGLES, elements, buffers.indexType, 0)
     } else if (instances) gl.drawArraysInstanced(gl.TRIANGLES, 0, elements, count)
     else gl.drawArrays(gl.TRIANGLES, 0, elements)
+    this.bound.drawn.calls++
+    this.bound.drawn.triangles += elements / 3 * count
     return elements / 3 * count
   }
 
