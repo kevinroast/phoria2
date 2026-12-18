@@ -977,6 +977,10 @@ view.on('hover', (hit) => show(hit?.datum))                 // fires when the th
   ```
 - **Tooltip** content: a string (new lines kept), an HTML element, or `{ title, rows }` with rows as
   an object `{ name: value }`. Return null for none. Styled by the `.phoria-tooltip` class.
+- **Hover under a still pointer:** when the scene or camera moves under a pointer that hasn't, what is
+  under it is looked at again - at once in a small scene, and about ten times a second where picking is
+  done on the GPU (big scenes, shader hooks, cut-outs), since a GPU pick every frame can make motion
+  judder. A pointer that moves is always answered at once.
 - **highlight** tints the hovered node, instance or point. A drag never counts as a click.
 - Per node: `tooltip`, `highlight`, `onHover`, `onClick` options on any node apply to it and its
   children. A node's `highlight` is the colour for its subtree; it tints the mesh, instance or point

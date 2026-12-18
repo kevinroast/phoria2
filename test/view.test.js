@@ -285,6 +285,51 @@ describe('View picking and events', () => {
     expect(() => view.on(/** @type {any} */ ('mouseover'), () => {})).toThrow("use 'hover'")
   })
 
+  it('picks on the GPU under a still pointer only so often, however many frames are drawn - and at once when it moves', async () => {
+    // a vertex hook: picked on the GPU, however small the scene
+    const view = viewOf({ renderMode: 'always' })
+    view.scene.add(new Mesh({ geometry: box(1), material: { shader: { vertex: 'local.y += 0.0;' } } }))
+    view.on('hover', () => {})
+    let picks = 0
+    const pickAsync = view.renderer.pickAsync.bind(view.renderer)
+    view.renderer.pickAsync = (...args) => {
+      picks++
+      return pickAsync(...args)
+    }
+    const landed = () => new Promise((r) => setTimeout(r, 20))
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(5000)
+    try {
+      // (the picking code loads on the first pick, which is then made again)
+      frame()
+      view.canvas.dispatch('pointermove', { clientX: 140, clientY: 75 })
+      frame()
+      await landed()
+      frame()
+      await landed()
+      picks = 0
+      view.canvas.dispatch('pointermove', { clientX: 150, clientY: 75 })
+      frame()
+      await landed()
+      expect(picks).toBe(1)
+      // frame after frame under the same pointer, no time passing: no more picks
+      for (let i = 0; i < 6; i++) frame()
+      await landed()
+      expect(picks).toBe(1)
+      // the pointer moves: at once
+      view.canvas.dispatch('pointermove', { clientX: 160, clientY: 75 })
+      frame()
+      await landed()
+      expect(picks).toBe(2)
+      // and still again, a tenth of a second on: once more
+      clock.mockReturnValue(5100)
+      for (let i = 0; i < 6; i++) frame()
+      await landed()
+      expect(picks).toBe(3)
+    } finally {
+      clock.mockRestore()
+    }
+  })
+
   it('tells hover handlers as the thing under the pointer changes, and highlights it', () => {
     const view = viewOf({ highlight: '#ffffff' })
     const cube = view.scene.add(new Mesh({ geometry: box(1), name: 'cube' }))

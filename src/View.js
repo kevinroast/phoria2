@@ -161,6 +161,10 @@ const OWN_CONTEXTS = 4
 // above this many things to test (instances, triangles, points, segments), picking goes to the
 // GPU; below it, rays on the CPU are quicker than a GPU round trip
 const GPU_PICKING = 5000
+// under a pointer that hasn't moved, a scene in motion is picked on the GPU this often, not every
+// frame: each pick is a pass and a read-back, and one a frame can hold frames back from the screen -
+// a camera turned or panned by the keys judders, at a steady frame rate
+const STILL_PICK_MS = 100
 let ownContexts = 0
 
 /**
@@ -289,6 +293,10 @@ export class View {
   #systemReduced = false
   /** @type {{ x: number, y: number, clientX: number, clientY: number, event: PointerEvent } | null} */ #pointer = null
   #pickPending = false
+  // a frame was drawn under a pointer that hasn't moved: look under it again, when it is next due
+  #stillPick = false
+  // when the GPU last picked for hovering
+  #gpuPickAt = -Infinity
   // a hover pick is out on the GPU
   #hoverBusy = false
   #dragging = false
@@ -926,8 +934,9 @@ export class View {
     // every node
     if (this.renderMode === 'auto' && (fitting || !this.#watchFresh)) this.#watch.changed(this.scene, this.camera, this.time)
     this.#watchFresh = false
-    // things may have moved under a still pointer - or the keyboard's focus moved on screen
-    if ((this.#pointer || this.#keyFocus) && this.#needsHover()) this.#pickPending = true
+    // things may have moved under a still pointer - or the keyboard's focus moved on screen: looked
+    // at by the next tick, or when a GPU pick is next due
+    if ((this.#pointer || this.#keyFocus) && this.#needsHover()) this.#stillPick = true
     return frame
   }
 
@@ -1577,7 +1586,7 @@ export class View {
   // manual mode) while there is nothing to do.
   #schedule() {
     if (this.#rafId || this.#disposed || !this.#onScreen) return
-    if (this.renderMode === 'manual' && !(this.#running && this.#onFrame) && !this.#dirty && !this.#pickPending && !this.#refining()) return
+    if (this.renderMode === 'manual' && !(this.#running && this.#onFrame) && !this.#dirty && !this.#pickPending && !this.#stillPick && !this.#refining()) return
     this.#rafId = requestAnimationFrame(this.#tick)
   }
 
@@ -1597,6 +1606,7 @@ export class View {
         this.#worldFresh = true
       }
       this.#updateControls(dt)
+      if (this.#stillPick && this.#stillPickDue()) this.#pickPending = true
       if (this.#pickPending) this.#updateHover()
       let draw = this.#dirty || this.renderMode === 'always'
       if (!draw && this.renderMode === 'auto') {
@@ -1625,6 +1635,15 @@ export class View {
       !!this.lastFrame?.interactive || this.#debugHovers()
   }
 
+  /**
+   * Is it time to look again under a pointer that hasn't moved? At once on the CPU, and for the
+   * keyboard's focus (no pick at all); on the GPU, STILL_PICK_MS after the last. A pointer that moves,
+   * and anything else that asks for a pick, is never held back.
+   */
+  #stillPickDue() {
+    return !!this.#keyFocus || performance.now() - this.#gpuPickAt >= STILL_PICK_MS || !this.#gpuFrame()
+  }
+
   /** Does debug draw something for what is under the pointer? */
   #debugHovers() {
     return !!this.#debug && (this.#debug.bounds === 'hovered' || this.#debug.normals === 'hovered')
@@ -1634,6 +1653,7 @@ export class View {
   // waiting for it in big scenes, so hovering never stalls a frame
   #updateHover() {
     this.#pickPending = false
+    this.#stillPick = false
     if (!this.#needsHover()) {
       // nothing needs it any more (the last handler gone, tooltip(null), highlight = null): let go of
       // what was hovered - its tooltip, its highlight, the hand over it
@@ -1653,6 +1673,7 @@ export class View {
       this.#pickPending = true
       return
     }
+    if (frame) this.#gpuPickAt = performance.now()
     const request = frame ? this.renderer.pickAsync(frame, p.x, p.y) : undefined
     if (!request) return this.#setHovered(this.pick(p.x, p.y))
     this.#hoverBusy = true
