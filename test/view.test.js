@@ -127,6 +127,39 @@ describe('View drawing', () => {
     expect(dark.render().lights).toHaveLength(0)
   })
 
+  it('advances a scene two views show once a frame - by the first of them, and by the other once that is gone', () => {
+    const scene = new Scene()
+    let updates = 0, seconds = 0
+    scene.add(new Mesh({ geometry: box() })).onUpdate((_, dt) => { updates++; seconds += dt })
+    const main = viewOf({ scene }), mini = viewOf({ scene, labels: false })
+    for (let i = 0; i < 5; i++) frame()
+    // five frames, of which the first has no time before it
+    expect(updates).toBe(5)
+    expect(seconds).toBeCloseTo(0.064, 5)
+    expect(mini.labels).toBe(false)
+    main.dispose()
+    frame()
+    frame()
+    expect(updates).toBe(7)
+    expect(() => viewOf({ scene, labels: 'no' })).toThrow(/'labels' must be true or false/)
+  })
+
+  it("leaves a scene's clock to a view that draws each frame, not one drawn only when asked", () => {
+    const scene = new Scene()
+    let seconds = 0
+    scene.add(new Mesh({ geometry: box() })).onUpdate((_, dt) => { seconds += dt })
+    // the small view is made first, and drawn every fifth frame
+    const mini = viewOf({ scene, labels: false, renderMode: 'manual' })
+    frame()
+    viewOf({ scene })
+    for (let i = 0; i < 20; i++) {
+      if (i % 5 === 0) mini.invalidate()
+      frame()
+    }
+    // twenty frames 16ms apart, the first of the main view's with no time before it
+    expect(seconds).toBeCloseTo(0.304, 5)
+  })
+
   it('stops asking for frames once disposed', () => {
     const view = viewOf()
     const render = vi.spyOn(view, 'render')

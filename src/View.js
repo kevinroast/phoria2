@@ -81,6 +81,8 @@ const wakeText = () => {
  *   { keep, aspect }, where aspect is the width / height the camera was set up for (default: the canvas's shape
  *   when the camera was set or framed)
  * @property {ColorInput | null} [highlight] tint whatever is under the pointer with this colour (default none)
+ * @property {boolean} [labels] show the scene's labels and overlays (default true). false for a second view of a
+ *   scene another view shows - a minimap, an inset: an HTML label is one element, and sits over one canvas
  * @property {(hit: Hit) => TooltipContent} [tooltip] what to show for the thing under the pointer - see tooltip()
  * @property {number} [pixelRatio] default min(devicePixelRatio, 2)
  * @property {boolean} [antialias] (default true)
@@ -130,7 +132,9 @@ const wakeText = () => {
 
 const OPTIONS = ['canvas', 'scene', 'camera', 'orbit', 'background', 'renderMode', 'framing', 'highlight', 'tooltip', 'pixelRatio',
   'antialias', 'outlineAntialias', 'context', 'toneMapping', 'exposure', 'bloom', 'ambientOcclusion', 'groundShadow', 'fxaa', 'refine', 'autoLight', 'maxDelta', 'reducedMotion',
-  'keyboard', 'description', 'debug']
+  'keyboard', 'description', 'debug', 'labels']
+/** A scene's driving view not having advanced it for this long (ms), another view of it takes over. */
+const DRIVER_GONE_MS = 1000
 // what debug: true shows - everything but normals, which bristle on a big model
 /** @type {Required<DebugOptions>} */
 const DEBUG_ALL = { lights: true, shadows: true, bounds: true, normals: false, axes: true, camera: true, stats: 'top-left' }
@@ -199,6 +203,11 @@ export class View {
     this.#schedule()
   }
   maxDelta = 0.1
+  /**
+   * Does this view show the scene's labels and overlays? false for a second view of a scene another
+   * view shows (a minimap, an inset): an HTML label is one element, and sits over one canvas.
+   */
+  labels = true
   /** @type {RenderMode} */ #renderMode = 'auto'
   /**
    * When to draw. Changing it draws once in the new mode - which, for 'auto', takes the scene as it is
@@ -383,6 +392,10 @@ export class View {
     }
     if (options.highlight !== undefined) this.#setHighlight(options.highlight)
     if (options.tooltip !== undefined) this.tooltip(options.tooltip)
+    if (options.labels !== undefined) {
+      if (typeof options.labels !== 'boolean') fail('View', `'labels' must be true or false, got ${describe(options.labels)}`)
+      this.labels = options.labels
+    }
     if (options.description !== undefined) this.description = options.description
     if (options.keyboard !== undefined && options.keyboard !== false) this.#loadKeyboard(options.keyboard)
     if (options.debug !== undefined) this.debug = options.debug
@@ -698,7 +711,9 @@ export class View {
    * @returns {LabelStats | null}
    */
   #layOutLabels(frame) {
-    const all = frame.labels
+    // a view that shows none lays none out - and so takes none from the view that does
+    const all = this.labels ? frame.labels : []
+    if (!this.labels) frame.overlays = []
     const gpu = all.some((l) => l.style.render === 'gpu') ? all.filter((l) => l.style.render === 'gpu') : null
     const html = gpu ? all.filter((l) => l.style.render !== 'gpu') : all
     const text = gpu || this.#gpuLabels ? this.#gpuLabelsOf() : null
@@ -1548,6 +1563,7 @@ export class View {
     this.#disposed = true
     this.#running = false
     cancelAnimationFrame(this.#rafId)
+    if (this.scene.driven.view === this) this.scene.driven.view = null
     for (const fn of this.#cleanup) fn()
     this.controls?.dispose()
     this.#labels?.dispose()
@@ -1600,10 +1616,17 @@ export class View {
       if (this.#running) {
         this.time += dt
         this.#onFrame?.(dt, this.time)
-        this.scene.motionReduced = this.reducedMotion
-        this.scene.update(dt, this.time)
-        // its world matrices are current: the frame drawn in this tick needn't work them out again
-        this.#worldFresh = true
+        // a scene shown by several views is advanced by one of them, so its handlers run once a
+        // frame, not once a view
+        const driven = this.scene.driven
+        if (this.#drives()) {
+          driven.view = this
+          driven.at = this.#tickStarted
+          this.scene.motionReduced = this.reducedMotion
+          this.scene.update(dt, this.time)
+          // its world matrices are current: the frame drawn in this tick needn't work them out again
+          this.#worldFresh = true
+        }
       }
       this.#updateControls(dt)
       if (this.#stillPick && this.#stillPickDue()) this.#pickPending = true
@@ -1628,6 +1651,20 @@ export class View {
       // bad handler doesn't freeze the view. In manual mode it sleeps until something asks for a frame
       this.#schedule()
     }
+  }
+
+  /**
+   * Is this the view that advances its scene? The one that has been, while it still can: running,
+   * on screen, not disposed, showing this scene still. A view that draws each frame takes over from
+   * one that draws only when asked ('manual'), whose frames come too far apart to keep time by. And
+   * one silent for a while (a tab in the background wakes its views in any order) gives way.
+   */
+  #drives() {
+    const driven = this.scene.driven, other = /** @type {View | null} */ (driven.view)
+    if (other === this || !other) return true
+    if (other.#disposed || !other.#running || !other.#onScreen || other.scene !== this.scene) return true
+    if (other.renderMode === 'manual' && this.renderMode !== 'manual') return true
+    return this.#tickStarted - driven.at > DRIVER_GONE_MS
   }
 
   #needsHover() {

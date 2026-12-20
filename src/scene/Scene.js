@@ -46,6 +46,12 @@ export class Scene extends Node {
   backgroundBlur = 0
   /** @internal Set by the View drawing it, from its reducedMotion: charts' transitions and flows stand still. */
   motionReduced = false
+  /**
+   * @internal The view whose loop advances this scene, and when it last did (performance.now()): a
+   * scene shown by several views is advanced by one of them, once a frame.
+   * @type {{ view: object | null, at: number }}
+   */
+  driven = { view: null, at: 0 }
   /** @type {Fog | null} */
   #fog = null
 

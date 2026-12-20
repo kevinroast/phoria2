@@ -132,6 +132,7 @@ const view = new View({ canvas: '#c', orbit: true })
 | `refine` | `false` | while nothing changes, keep drawing and show the average once 16 samples are in: edges antialiased far past multisampling, soft shadows exact for a sun (its `shadowSoftness` an angle) and a rect light (its own size) - each sample's from a point across the light - and grain-free for spot and point lights. `true` (64 samples; 32 on touch screens) or `{ samples }`; any change starts again; needs float render targets. Also `view.refine` |
 | `autoLight` | `true` | light a scene that has no lights (a chart needs none of its own); `false` to leave it dark |
 | `pixelRatio` | `min(devicePixelRatio, 2)` | |
+| `labels` | `true` | show the scene's labels and overlays; `false` for a second view of a scene another view shows (see "Two views of one scene") |
 | `context` | `'auto'` | WebGL context: own for the first four views on a page, then one shared context - so a page can hold any number of views; `'own'` or `'shared'` to choose |
 | `antialias` | `true` | multisampled edges; `false` is cheaper (pair with `fxaa`) |
 | `debug` | off | helpers drawn over the scene - see `view.debug` below |
@@ -534,6 +535,24 @@ scene.add(new Mesh({ geometry: plane({ width: 3.2, depth: 2 }), rotation: [Math.
 - Its colours are the main view's. `mipmaps` (default true); `wrap` defaults to 'clamp'. `renderer.info.renderTextures` and
   `view.explain()` say how many were drawn. It can't be saved with `toJSON()` (its camera is a live
   object). `feed.dispose()` frees it.
+
+**Two views of one scene** - a minimap or an inset in its own canvas, laid out by the page like any
+element, where a render texture is a map inside the scene:
+
+```js
+const main = new View({ canvas, scene })
+const mini = new View({ canvas: small, scene, camera: 'top', labels: false, renderMode: 'manual' })
+setInterval(() => mini.invalidate(), 200)   // a map needn't be drawn every frame
+```
+
+- The scene is advanced by one of its views - one that draws each frame before a `'manual'` one,
+  another taking over if it stops, goes off screen or is disposed - so `onUpdate` handlers run once a
+  frame however many views show it.
+- Each view has its own camera, controls, effects, picking and events: `mini.on('click', ...)` and
+  `mini.rayAt(event)` are the small view's.
+- Give every view but one `labels: false`: an HTML label is one element, and sits over one canvas.
+- Each view with a WebGL context of its own (the first four) keeps its own copy of the scene's
+  geometry, textures and programs on the GPU; views given `context: 'shared'` keep one between them.
 
 **Baked occlusion and light maps**: occlusion and lighting baked in Blender, Unreal or Unity need
 every surface on its own patch of texture, so they come on a second UV set while the first tiles
