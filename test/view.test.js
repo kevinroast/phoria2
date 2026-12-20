@@ -89,6 +89,30 @@ describe('View drawing', () => {
     expect(asked).toHaveBeenCalledTimes(2)
   })
 
+  it('with update: n draws at most every nth frame, its frame function still run on each', () => {
+    const view = viewOf({ renderMode: 'always', update: 4 })
+    const drawn = vi.spyOn(view, 'render')
+    let ticks = 0
+    view.start(() => ticks++)
+    for (let i = 0; i < 9; i++) frame()
+    expect(ticks).toBe(9)
+    // the first, the fifth and the ninth
+    expect(drawn).toHaveBeenCalledTimes(3)
+    // a change waits for the next due frame, and isn't lost
+    const auto = viewOf({ update: 3 })
+    const cube = auto.scene.add(new Mesh({ geometry: box(1) }))
+    const pictures = vi.spyOn(auto, 'render')
+    frame()
+    expect(pictures).toHaveBeenCalledTimes(1)
+    cube.position.x = 2
+    frame()
+    expect(pictures).toHaveBeenCalledTimes(1)
+    frame()
+    frame()
+    expect(pictures).toHaveBeenCalledTimes(2)
+    expect(() => { view.update = 0 }).toThrow(/'update' is how many animation frames apart/)
+  })
+
   it('runs its frame function with the time, steps no more than maxDelta, and stops and starts', () => {
     const view = viewOf({ maxDelta: 0.05 })
     const calls = []

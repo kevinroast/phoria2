@@ -138,6 +138,7 @@ const view = new View({ canvas: '#c', orbit: true })
 | `debug` | off | helpers drawn over the scene - see `view.debug` below |
 | `keyboard` | `false` | `true` or `{ label: (hit) => text }`: use without a pointer, with a screen reader - see Interaction |
 | `description` | none | what the view shows, for screen readers (the canvas's label); made from the scene when `keyboard` is on |
+| `update` | `1` | draw at most every nth animation frame - a small second view (a minimap) needn't keep up with the screen; `view.update = n` later |
 | `maxDelta` | `0.1` | the longest step a frame takes, in seconds, so a tab coming back from the background doesn't jump |
 | `reducedMotion` | `'auto'` | as the system's reduced-motion setting: `frame()` jumps rather than glides, auto-rotation holds, charts change at once. `true` or `false` to choose |
 
@@ -541,8 +542,7 @@ element, where a render texture is a map inside the scene:
 
 ```js
 const main = new View({ canvas, scene })
-const mini = new View({ canvas: small, scene, camera: 'top', labels: false, renderMode: 'manual' })
-setInterval(() => mini.invalidate(), 200)   // a map needn't be drawn every frame
+const mini = new View({ canvas: small, scene, camera: 'top', labels: false, update: 6 })   // a map needn't be drawn every frame
 ```
 
 - The scene is advanced by one of its views - one that draws each frame before a `'manual'` one,

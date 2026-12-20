@@ -108,6 +108,8 @@ const wakeText = () => {
  *   until `samples` (default 64; 32 on touch screens), then the GPU rests; any change starts it
  *   again. Needs float render targets (nearly every device); without them, the plain frame. Default off
  * @property {boolean} [autoLight] light a scene that has no lights, with one console note (default true)
+ * @property {number} [update] draw at most every nth animation frame (default 1, every frame): a small second
+ *   view - a minimap - needn't keep up with the screen. As a RenderTexture's `update: n`
  * @property {number} [maxDelta] longest frame step in seconds, so a background tab doesn't jump (default 0.1)
  * @property {'auto' | boolean} [reducedMotion] cut motion short, for people it makes unwell: frame() jumps rather
  *   than glides, auto-rotation holds, and charts change at once with their flows still. Default 'auto': as the
@@ -132,7 +134,7 @@ const wakeText = () => {
 
 const OPTIONS = ['canvas', 'scene', 'camera', 'orbit', 'background', 'renderMode', 'framing', 'highlight', 'tooltip', 'pixelRatio',
   'antialias', 'outlineAntialias', 'context', 'toneMapping', 'exposure', 'bloom', 'ambientOcclusion', 'groundShadow', 'fxaa', 'refine', 'autoLight', 'maxDelta', 'reducedMotion',
-  'keyboard', 'description', 'debug', 'labels']
+  'keyboard', 'description', 'debug', 'labels', 'update']
 /** A scene's driving view not having advanced it for this long (ms), another view of it takes over. */
 const DRIVER_GONE_MS = 1000
 // what debug: true shows - everything but normals, which bristle on a big model
@@ -208,6 +210,21 @@ export class View {
    * view shows (a minimap, an inset): an HTML label is one element, and sits over one canvas.
    */
   labels = true
+  #update = 1
+  /** Animation frames since the loop last drew, for `update` - the first is drawn at once. */ #sinceDraw = Infinity
+
+  /**
+   * How often the loop draws: at most every nth animation frame - 1 (the default) every frame. For a
+   * small second view that needn't keep up with the screen (a minimap at 6: ten pictures a second on
+   * a 60Hz screen). Time, handlers, controls and hover go on every frame; render() draws at once.
+   * @returns {number}
+   */
+  get update() { return this.#update }
+  /** @param {number} n */
+  set update(n) {
+    if (typeof n !== 'number' || !Number.isInteger(n) || n < 1) fail('View', `'update' is how many animation frames apart it draws - a whole number, 1 or more, got ${describe(n)}`)
+    this.#update = n
+  }
   /** @type {RenderMode} */ #renderMode = 'auto'
   /**
    * When to draw. Changing it draws once in the new mode - which, for 'auto', takes the scene as it is
@@ -374,6 +391,7 @@ export class View {
     if (options.reducedMotion !== undefined) this.#setMotion(options.reducedMotion)
     if (options.maxDelta !== undefined) this.maxDelta = checkRange('View', 'maxDelta', options.maxDelta, 0, Infinity, { above: true })
     if (options.renderMode !== undefined) this.renderMode = options.renderMode
+    if (options.update !== undefined) this.update = options.update
     if (options.pixelRatio !== undefined) {
       this.#pixelRatio = checkRange('View', 'pixelRatio', options.pixelRatio, 0, Infinity, { above: true })
       this.#explicitPixelRatio = true
@@ -1631,14 +1649,17 @@ export class View {
       this.#updateControls(dt)
       if (this.#stillPick && this.#stillPickDue()) this.#pickPending = true
       if (this.#pickPending) this.#updateHover()
-      let draw = this.#dirty || this.renderMode === 'always'
-      if (!draw && this.renderMode === 'auto') {
+      // drawn every nth frame: between them nothing is drawn or looked at - what changed waits
+      const due = ++this.#sinceDraw >= this.#update
+      let draw = due && (this.#dirty || this.renderMode === 'always')
+      if (due && !draw && this.renderMode === 'auto') {
         // the scene's signature, just taken: drawing needn't take it again
         draw = this.#watchFresh = this.#watch.changed(this.scene, this.camera, this.time)
       }
       if (draw) {
+        this.#sinceDraw = 0
         this.render()
-      } else if (this.#refining()) {
+      } else if (due && this.#refining()) {
         // nothing changed: one more sample - or, if some of it was still compiling, the average restarts
         const n = this.#samples
         this.#samples = this.#refineSample(n, false, n + 1 === /** @type {Required<RefineOptions>} */ (this.#refine).samples) ? n + 1 : 0

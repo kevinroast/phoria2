@@ -39,6 +39,7 @@ contract('View', {
     fxaa: { value: true, read: (v) => v.fxaa, default: false },
     refine: { value: { samples: 64 }, read: (v) => v.refine?.samples ?? null, expect: 64, default: null, bad: 'yes', error: 'refine' },
     autoLight: { value: false, read: (v) => v.autoLight, default: true },
+    update: { value: 4, read: (v) => v.update, default: 1, bad: 0.5, error: "'update' is how many animation frames apart" },
     maxDelta: { value: 0.05, read: (v) => v.maxDelta, default: 0.1, bad: 'slow', error: 'maxDelta' },
     reducedMotion: { value: true, read: (v) => v.reducedMotion, default: false, bad: 'yes', error: 'reducedMotion' },
     keyboard: { value: true, only: 'it loads its code, then works the canvas - see accessibility.test.js', bad: 'yes', error: 'keyboard' },
