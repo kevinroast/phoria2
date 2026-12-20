@@ -551,6 +551,10 @@ const mini = new View({ canvas: small, scene, camera: 'top', labels: false, upda
 - Each view has its own camera, controls, effects, picking and events: `mini.on('click', ...)` and
   `mini.rayAt(event)` are the small view's.
 - Give every view but one `labels: false`: an HTML label is one element, and sits over one canvas.
+- What only one view should draw - a map's markers, a cursor the map leaves out, the one model an
+  inset is a portrait of - is a node's `showFrom`, which is asked for each camera:
+  `cursor.showFrom = (camera) => camera !== mini.camera`. A hidden subtree isn't drawn, picked or
+  given shadows in that view, and costs it nothing.
 - Each view with a WebGL context of its own (the first four) keeps its own copy of the scene's
   geometry, textures and programs on the GPU; views given `context: 'shared'` keep one between them.
 
