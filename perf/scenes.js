@@ -18,7 +18,7 @@ import { LineSegments2 } from 'three/addons/lines/LineSegments2.js'
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js'
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js'
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js'
-import { HEIGHT, WIDTH, canvas, cloud, complete, disposeThree, frames, garbage, median, orbiter, phoriaBare, picture, random, record, stage, sync, threeBare } from './harness.js'
+import { pickReady, HEIGHT, WIDTH, canvas, cloud, complete, disposeThree, frames, garbage, median, orbiter, phoriaBare, picture, random, record, stage, sync, threeBare } from './harness.js'
 
 const PI = Math.PI
 const HDR = 'hdr/studio_small_09_1k.hdr'
@@ -902,9 +902,7 @@ async function parts() {
   p.loopAlways = await loop('always', true)
   p.loopIdle = await loop('auto', false)
   view.render()
-  view.pick(points[0][0], points[0][1])
-  await new Promise((r) => setTimeout(r, 300))
-  view.render()
+  await pickReady(view, points[0])
   const hover = []
   for (const [x, y] of points) {
     const t = performance.now()

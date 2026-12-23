@@ -234,6 +234,21 @@ export function phoriaBare(c, camera, options = {}) {
   return new P.View({ canvas: c, renderMode: 'manual', pixelRatio: 1, autoLight: false, background: '#000000', camera: { ...camera, far: 2000 }, ...options })
 }
 
+/**
+ * Wait until a GPU pick answers: the picking code loads, and its shaders compile in the background,
+ * on first use - until then pickAsync() gives undefined, and timing it times nothing.
+ * @param {View} view @param {number[]} point
+ */
+export async function pickReady(view, [x, y]) {
+  for (let i = 0; i < 200; i++) {
+    view.render()
+    const request = view.renderer.pickAsync(/** @type {any} */ (view.lastFrame), x, y)
+    if (request !== undefined) return void await request
+    await new Promise((r) => setTimeout(r, 25))
+  }
+  throw new Error('picking was not ready in 5 seconds')
+}
+
 /** The three.js side: a renderer, a scene with a sky light and a sun, and a camera. */
 export function threeRenderer(c) {
   const t = threeBare(c, [0, 140, 300])

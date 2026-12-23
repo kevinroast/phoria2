@@ -8,7 +8,7 @@
 // The scenes since 1.9 are in scenes.js; what they all share is in harness.js.
 import * as P from 'phoria2'
 import * as THREE from 'three'
-import { canvas, cloud, disposeThree, firstPicture, frames, garbage, median, nextFrame, orbiter, perf, phoriaView, record, roundSprite, sync, threeRenderer, WIDTH, HEIGHT, stage } from './harness.js'
+import { pickReady, canvas, cloud, disposeThree, firstPicture, frames, garbage, median, nextFrame, orbiter, perf, phoriaView, record, roundSprite, sync, threeRenderer, WIDTH, HEIGHT, stage } from './harness.js'
 import { MORE_SCENES } from './scenes.js'
 
 const BARS = 100_000, POINTS = 1_000_000, VIEWS = 20, TILE_BARS = 400, SORTED = 100_000, MESHES = 2_000
@@ -71,9 +71,7 @@ async function bars() {
 
   // picking: phoria2 on the GPU - what the main thread spends on a hover, and a click's full wait
   const points = Array.from({ length: 12 }, (_, i) => [80 + ((i * 263) % 640), 80 + ((i * 151) % 440)])
-  view.pick(points[0][0], points[0][1])
-  await new Promise((r) => setTimeout(r, 300))
-  view.render()
+  await pickReady(view, points[0])
   const hover = [], click = []
   for (const [x, y] of points) {
     let t = performance.now()
