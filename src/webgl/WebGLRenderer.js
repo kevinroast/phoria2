@@ -844,6 +844,8 @@ export class WebGLRenderer {
       state.glassSelf = null
     }
     this.#endDraws()
+    // what is to be seen through cover, tinted over whatever hides it
+    if (frame.silhouettes?.length) this.#silhouettes(frame.silhouettes, frame, state)
     // outlines over everything
     if (outline && passes) passes.outlineComposite(outline, state.linear)
     gl.depthMask(true)
@@ -1439,6 +1441,83 @@ export class WebGLRenderer {
     this.#draw(this.#capItem(cap), frame, false, state)
     this.#endDraws()
     gl.disable(gl.STENCIL_TEST)
+  }
+
+  /**
+   * Show subtrees through what is in front of them (Node.silhouette): each one's shape, as a flat
+   * tint, over just the pixels where it is hidden. Their meshes are drawn twice into the finished
+   * picture's depth, writing none: first all of them where they are in view, marking those pixels in
+   * the stencil - nudged towards the camera, so a surface meets its own depth - then each where
+   * something is nearer, tinting every pixel not marked, once. So a shape's far side, behind its own
+   * near side, is left alone - and so is any of them that is in view, whichever is behind it.
+   * @param {import('../frame.js').FrameSilhouette[]} silhouettes @param {FrameDescription} frame @param {FrameState} state
+   */
+  #silhouettes(silhouettes, frame, state) {
+    const gl = this.gl
+    const programs = this.#gpu.programs
+    const encoded = (/** @type {number} */ c) => (state.linear ? c : c <= 0.0031308 ? c * 12.92 : 1.055 * c ** (1 / 2.4) - 0.055)
+    const drawn = silhouettes.map(({ items, color, opacity }) => {
+      const shapes = items.map((item) => shapeDefines(item, true))
+      for (const shape of shapes) shape.defines.push('TINT')
+      // the tint as it is written: premultiplied, in the picture's encoding
+      const tint = [encoded(color[0]) * opacity, encoded(color[1]) * opacity, encoded(color[2]) * opacity, opacity]
+      return { items, shapes, tint, masks: shapes.map(({ defines, hook }) => programs.get('silhouette', defines, CLIP_MASK, hook?.source)) }
+    })
+    if (!drawn.every(({ masks }) => masks.every((p) => programs.isReady(p)))) {
+      if (!state.wait) {
+        this.info.compiling++
+        return
+      }
+      for (const { shapes } of drawn) shapes.forEach(({ defines, hook }) => programs.ready('silhouette', defines, CLIP_MASK, hook?.source))
+    }
+    const shapesOnly = () => {
+      for (const { items, shapes, masks, tint } of drawn) {
+        items.forEach((item, i) => {
+          const program = masks[i], { hook, cutout } = shapes[i]
+          if (program.failed) return
+          this.#gpu.programs.bound.useProgram(program.program)
+          program.set('uViewProjection', frame.camera.viewProjection)
+          program.model(item.worldMatrix)
+          setPlacementUniforms(program, item, this.#gpu.resources)
+          setShapeUniforms(program, item, cutout, (t) => this.#gpu.resources.texture(t))
+          program.set('uTint', tint)
+          if (hook) setHookUniforms(program, item.material, frame.time ?? 0, frame.camera.position, (t) => this.#gpu.resources.texture(t))
+          this.#gpu.resources.drawWound(program, item.geometry, item.instances, item.worldMatrix, this.#rawFront)
+          this.info.drawCalls++
+        })
+      }
+    }
+    gl.enable(gl.STENCIL_TEST)
+    gl.enable(gl.SCISSOR_TEST)
+    gl.scissor(0, 0, state.width, state.height)
+    gl.clearStencil(0)
+    gl.clear(gl.STENCIL_BUFFER_BIT)
+    gl.disable(gl.SCISSOR_TEST)
+    gl.depthMask(false)
+    gl.enable(gl.DEPTH_TEST)
+    gl.disable(gl.CULL_FACE)
+    // where any of them is in view: marked, nothing drawn
+    gl.colorMask(false, false, false, false)
+    gl.depthFunc(gl.LEQUAL)
+    gl.enable(gl.POLYGON_OFFSET_FILL)
+    gl.polygonOffset(-1, -4)
+    gl.stencilFunc(gl.ALWAYS, 1, 0xff)
+    gl.stencilOp(gl.KEEP, gl.KEEP, gl.REPLACE)
+    shapesOnly()
+    gl.disable(gl.POLYGON_OFFSET_FILL)
+    // where something is in front, and none of them is in view: the tint, laid over once a pixel
+    gl.colorMask(true, true, true, true)
+    gl.depthFunc(gl.GREATER)
+    gl.stencilFunc(gl.EQUAL, 0, 0xff)
+    gl.stencilOp(gl.KEEP, gl.KEEP, gl.INCR)
+    gl.enable(gl.BLEND)
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
+    shapesOnly()
+    gl.depthFunc(gl.LEQUAL)
+    gl.disable(gl.STENCIL_TEST)
+    // render state was set directly, so what GLState remembers starts again
+    this.#beginDraws()
+    this.#endDraws()
   }
 
   /** A cap's square, laid on its plane over the cut and facing out of it. @param {FrameCap} cap @returns {DrawItem} */

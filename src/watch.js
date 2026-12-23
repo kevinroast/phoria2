@@ -32,10 +32,10 @@ const slotOf = (slot) => {
 }
 
 // the most numbers a node adds by itself with nothing unusual about it - its id, whether it is shown,
-// its overlay, no clip, its dissolve, its pointer bits, no highlight, no outline, its position, rotation
-// and scale (3 + 4 + 3) - and the most a drawable adds on top: its geometry (3), order, shadow bits, arrows (2),
+// its overlay, no clip, its dissolve, its pointer bits, no highlight, no outline, no silhouette, its
+// position, rotation and scale (3 + 4 + 3) - and the most a drawable adds on top: its geometry (3), order, shadow bits, arrows (2),
 // labels, data, instances (2), material
-const NODE = 18
+const NODE = 19
 const DRAWABLE = 12
 
 export class ChangeWatch {
@@ -211,6 +211,14 @@ export class ChangeWatch {
       v = this.#reserve(NODE)
       c = this.#count
     } else v[c++] = -3
+    const silhouette = node.silhouette
+    if (silhouette) {
+      this.#count = c
+      this.#pushAll(silhouette.color)
+      this.#push(silhouette.opacity)
+      v = this.#reserve(NODE)
+      c = this.#count
+    } else v[c++] = -6
     const p = node.position, q = node.quaternion, s = node.scale
     v[c++] = p[0]
     v[c++] = p[1]

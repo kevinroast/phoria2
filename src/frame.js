@@ -99,6 +99,14 @@ function worldBox(i) {
  */
 
 /**
+ * A subtree shown through what is in front of it (Node.silhouette): its meshes, tinted as one shape.
+ * @typedef {object} FrameSilhouette
+ * @property {Color} color linear
+ * @property {number} opacity how strongly the tint lies over what hides it
+ * @property {DrawItem[]} items
+ */
+
+/**
  * A subtree to outline: the meshes in it, drawn together, so the line runs round their joint silhouette.
  * @typedef {object} FrameOutline
  * @property {Color} color linear
@@ -257,6 +265,7 @@ function worldBox(i) {
  * @property {boolean} [wantsText] a Text is waiting for the code that lays text out
  * @property {boolean} draggable some node has an onDrag handler
  * @property {FrameOutline[]} outlines subtrees to draw an outline round, last of all
+ * @property {FrameSilhouette[]} silhouettes subtrees to show through what is in front of them, over the picture
  * @property {boolean} tooltips some node has its own tooltip
  * @property {Scene} scene what was collected - for render textures that draw the view's own scene
  * @property {[any, FrameClip | null, number][]} solids opaque meshes that cast a ground shadow, seen or not - all but
@@ -313,6 +322,7 @@ export function collect(scene, camera, { display = true, labels = display, light
     interactive: false,
     draggable: false,
     outlines: [],
+    silhouettes: [],
     tooltips: false,
     solids: [],
     glassy: [],
@@ -330,8 +340,9 @@ export function collect(scene, camera, { display = true, labels = display, light
    * @param {any} node @param {FrameClip | null} clip the plane cutting this subtree, from above
    * @param {FrameOutline | null} outline the outline drawn round this subtree, from above
    * @param {number} left how much of this subtree is left, 1-0, by the dissolve of the nodes above
+   * @param {FrameSilhouette | null} through the silhouette this subtree is shown through cover by, from above
    */
-  const visit = (node, clip, outline, left) => {
+  const visit = (node, clip, outline, left, through) => {
     // per-camera visibility decides what this frame draws, without touching the scene
     if (!node.shownTo(camera)) return
     // the nearest clip cuts this subtree
@@ -345,6 +356,8 @@ export function collect(scene, camera, { display = true, labels = display, light
         outline = { color: node.outline.color, width: node.outline.width, occlude: node.outline.occlude, items: [] }
         frame.outlines.push(outline)
       }
+      // and the nearest silhouette above shows everything under it through cover
+      if (node.silhouette) frame.silhouettes.push(through = { color: node.silhouette.color, opacity: node.silhouette.opacity, items: [] })
       if (node.overlay) frame.overlays.push(node.overlay)
       if (node.onDrag) frame.interactive = frame.draggable = true
       if (node.tooltip) frame.interactive = frame.tooltips = true
@@ -378,6 +391,7 @@ export function collect(scene, camera, { display = true, labels = display, light
         const blended = node.material.transparent || (node.drawMode === 'points' && node.material.map)
         ;(blended ? frame.transparent : frame.opaque).push(item)
         if (outline && node.drawMode === 'triangles') outline.items.push(item)
+        if (through && node.drawMode === 'triangles') through.items.push(item)
         if (item.clip?.cap && !blended) {
           const solids = capped.get(item.clip)
           if (solids) solids.push(item)
@@ -396,7 +410,7 @@ export function collect(scene, camera, { display = true, labels = display, light
     } else if (node.lightKind) {
       addLight(/** @type {Light} */ (node))
     }
-    for (const child of node.children) visit(child, clip, outline, left)
+    for (const child of node.children) visit(child, clip, outline, left, through)
   }
 
   /** A light, as its frame entry - unless its group is full. @param {any} node */
@@ -405,8 +419,9 @@ export function collect(scene, camera, { display = true, labels = display, light
     if (group && ++inGroup[group] > LIGHT_LIMITS[group]) return warnOnce(scene, OVER_LIMIT[group])
     frame.lights.push(node.toFrameLight())
   }
-  visit(scene, null, null, 1)
+  visit(scene, null, null, 1, null)
   frame.outlines = frame.outlines.filter((o) => o.items.length)
+  frame.silhouettes = frame.silhouettes.filter((s) => s.items.length)
   for (const [clip, items] of capped) frame.caps.push(capOf(clip, items))
 
   shadowsOf(frame, found, view, scene, lightSample)

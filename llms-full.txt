@@ -217,7 +217,8 @@ something changes):
 Everything in a scene is a node. Node options (all optional): `name`, `position`, `rotation`
 (Euler XYZ radians, `[x, y, z]`), `quaternion` (`[x, y, z, w]` or `{ x, y, z, w }`), `scale` (number or `[x, y, z]`), `visible`,
 `pickable` (default true), `userData`, `children`, `onUpdate`, `clip` (a section plane - see
-Cutaways), `dissolve` (0-1: fades the whole subtree as one - see Fading a whole model), `showFrom` (`(camera) => boolean`: draw the subtree only for the cameras it returns true
+Cutaways), `dissolve` (0-1: fades the whole subtree as one - see Fading a whole model), `outline` and
+`silhouette` (a line round the subtree, and its shape shown through what hides it - see Interaction), `showFrom` (`(camera) => boolean`: draw the subtree only for the cameras it returns true
 for - a wall seen from behind, a label on the near side), `matrixAutoUpdate` (default true; false
 keeps a still node's matrix as it is, until `updateMatrix()`), `matrix` (16 numbers, column by column: a still
 node's own matrix, as `toJSON()` writes one), plus the interaction options below.
@@ -1055,6 +1056,14 @@ chair.onDrag = (drag) => {
   solids are drawn once more, for their depth). Set it any time; `null` removes it. Outlines are antialiased - soft edges and round
   corners - as the canvas is; `outlineAntialias: false` on the View (or `view.renderer.outlineAntialias =
   false`, any time) draws them in hard pixel steps instead.
+- **Seen through cover**: `silhouette: '#ffcc00'` or `{ color, opacity }` (opacity above 0 and up to
+  1; default 0.5) on a node shows its subtree's shape, as a flat tint, wherever something solid is in
+  front of it - a figure behind a wall, a unit behind a hill or a tree. Where the subtree is in view
+  it is drawn as ever, untinted. Set it any time; `null` removes it. Its meshes tint as one shape,
+  each pixel once; and one silhouetted thing never tints another that is in view, so a crowd of
+  them in front of each other stays clean. It costs two more draws of each of its meshes. Things
+  drawn see-through (glass, water) don't count as cover. Use it with `outline` for what is selected:
+  `unit.outline = '#fff'; unit.silhouette = { color: '#f0481c', opacity: 0.45 }`.
 - `view.controls.cancel()` lets go of the orbit gesture in progress, for apps that take over a press.
 - **Keyboard and screen readers**: `keyboard: true` on the View makes the canvas a stop in the page's
   tab order. The arrow keys (and Home, End, PageUp, PageDown) step through what can be hovered or

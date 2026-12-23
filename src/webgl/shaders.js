@@ -180,7 +180,7 @@ void cutOut() {}
 `
 
 // depth or stencil only - of what isn't cut away. A define adds the output a pass needs beside it:
-// NORMALS, GLASS_FILTER, CAUSTIC_GLASS
+// NORMALS, GLASS_FILTER, CAUSTIC_GLASS - or TINT, one flat colour (a silhouette's)
 export const CLIP_ONLY_FRAGMENT = /* glsl */ `
 precision highp float;
 in vec3 vWorldPosition;
@@ -196,6 +196,9 @@ layout(location = 3) out vec4 fragCover;
 uniform vec3 uCausticGlass;
 uniform vec4 uCausticFrom;       // the light's position, w 1 (spot, rect); w 0 for the sun
 uniform vec3 uCausticDirection;  // the sun's way
+#endif
+#ifdef TINT
+uniform vec4 uTint; // as it is written: premultiplied, in the picture's encoding
 #endif
 #if defined(ALPHA_TEST) || defined(HOOK_FRAGMENT) || defined(THICKNESS_MAP) || defined(GLASS_MAP)
 in vec2 vUv;
@@ -299,6 +302,8 @@ ${HOOK_BASE_VALUE}
   fragTint = vec4(glassTint(thick, abs(dot(normal, toward)), GLASS_COLOUR), 1.0);
   float along = uCausticFrom.w > 0.5 ? length(vWorldPosition - uCausticFrom.xyz) : dot(vWorldPosition, uCausticDirection);
   fragCover = vec4(1.0, along, 0.0, 1.0);
+#elif defined(TINT)
+  fragColor = uTint;
 #else
   fragColor = vec4(1.0);
 #endif

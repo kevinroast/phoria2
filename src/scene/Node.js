@@ -39,6 +39,12 @@ const AXIS = new Vec3(), MOVE = new Vec3(), TURN = new Quat()
 const X_AXIS = [1, 0, 0], Y_AXIS = [0, 1, 0], Z_AXIS = [0, 0, 1]
 
 /** @typedef {{ color: Color, width: number, occlude: boolean }} Outline */
+/** @typedef {{ color: Color, opacity: number }} Silhouette */
+/**
+ * @typedef {object} SilhouetteOptions
+ * @property {ColorInput} [color] the tint (default '#ffcc00')
+ * @property {number} [opacity] how strongly it tints what is in front, above 0 and up to 1 (default 0.5)
+ */
 /**
  * @typedef {object} OutlineOptions
  * @property {ColorInput} [color] default '#ffcc00'
@@ -84,13 +90,15 @@ const X_AXIS = [1, 0, 0], Y_AXIS = [0, 1, 0], Z_AXIS = [0, 0, 1]
  *   hides the line where what it runs round is behind something - for inked edges
  * @property {ClipOptions | Clip | null} [clip] cut away everything in this subtree on one side of a plane in this
  *   node's space - for cutaways. The nearest clip above a mesh is the one that cuts it
+ * @property {ColorInput | SilhouetteOptions | null} [silhouette] show this subtree's shape, as a flat tint, wherever
+ *   something is in front of it - a figure behind a wall, a unit behind a hill. A colour, or { color, opacity }
  * @property {number} [dissolve] 0-1: how much of this subtree has faded away, as one thing - 0 all there (the
  *   default), 1 gone. In between its pixels thin out in a fine pattern, so a model of many meshes and materials
  *   fades as a whole, its shadow with it. Parents' and children's multiply
  */
 
 export const NODE_OPTIONS = ['name', 'position', 'rotation', 'quaternion', 'scale', 'visible', 'pickable',
-  'matrixAutoUpdate', 'matrix', 'children', 'userData', 'onUpdate', 'tooltip', 'highlight', 'highlightWhole', 'onHover', 'onClick', 'showFrom', 'clip', 'onDrag', 'outline', 'dissolve']
+  'matrixAutoUpdate', 'matrix', 'children', 'userData', 'onUpdate', 'tooltip', 'highlight', 'highlightWhole', 'onHover', 'onClick', 'showFrom', 'clip', 'onDrag', 'outline', 'dissolve', 'silhouette']
 
 // three.js habits that would otherwise fail with a plain "unknown option"
 export const NODE_HINTS = {
@@ -105,6 +113,7 @@ export const NODE_HINTS = {
   onDragStart: "use onDrag - drag.phase is 'start', 'move' or 'end'",
   onDragEnd: "use onDrag - drag.phase is 'start', 'move' or 'end'",
   selected: "outline what's selected: node.outline = '#ffcc00'",
+  xray: "to show a node through what is in front of it: node.silhouette = '#ffcc00'",
 }
 
 /** @type {Function[]} */
@@ -175,6 +184,8 @@ export class Node {
   onDrag = null
   /** @type {Outline | null} */
   #outline = null
+  /** @type {Silhouette | null} */
+  #silhouette = null
   /** @type {Color | null | false} */
   #highlight = null
   /** Hovering any part of this subtree tints all of it, not just the part under the pointer. */
@@ -249,6 +260,7 @@ export class Node {
     if (options.clip != null) this.#clip = Clip.fromInput(options.clip, owner)
     if (options.dissolve !== undefined) this.#dissolve = checkRange(owner, 'dissolve', options.dissolve, 0, 1)
     if (options.outline != null) this.#setOutline(options.outline)
+    if (options.silhouette != null) this.#setSilhouette(options.silhouette)
     if (options.children) for (const child of options.children) this.add(child)
   }
 
@@ -332,6 +344,44 @@ export class Node {
     const occlude = options.occlude ?? false
     if (typeof occlude !== 'boolean') fail(owner, `'outline.occlude' is true or false, got ${describe(occlude)}`)
     this.#outline = { color: Color.fromInput(options.color ?? '#ffcc00', owner), width, occlude }
+  }
+
+  /**
+   * This subtree's shape shown through whatever is in front of it, as a flat tint over that - so a
+   * figure behind a wall or a unit behind a hill can still be found - or null. Where the subtree is
+   * in view it is drawn as ever. Set a colour, { color, opacity } or null: opacity is how strongly
+   * the tint lies over what hides it (default 0.5). The subtree's meshes tint as one shape, each
+   * pixel once.
+   * @returns {Silhouette | null}
+   */
+  get silhouette() {
+    return this.#silhouette
+  }
+
+  /** @param {ColorInput | SilhouetteOptions | null} value */
+  set silhouette(value) {
+    this.#setSilhouette(value)
+  }
+
+  /** @param {ColorInput | SilhouetteOptions | null} value */
+  #setSilhouette(value) {
+    const owner = this.constructor.name
+    if (value == null) {
+      this.#silhouette = null
+      return
+    }
+    const options = typeof value === 'object' && !Array.isArray(value) && !ArrayBuffer.isView(value) && !(value instanceof Color)
+      ? /** @type {SilhouetteOptions} */ (value) : { color: /** @type {ColorInput} */ (value) }
+    checkOptions(owner, options, ['color', 'opacity'], {}, 'silhouette')
+    const opacity = options.opacity ?? 0.5
+    if (typeof opacity !== 'number' || !(opacity > 0) || opacity > 1) fail(owner, `'silhouette.opacity' is above 0 and up to 1, got ${describe(opacity)}`)
+    this.#silhouette = { color: Color.fromInput(options.color ?? '#ffcc00', owner), opacity }
+  }
+
+  /** The silhouette as a description gives it. */
+  #silhouetteJSON() {
+    const { color, opacity } = /** @type {Silhouette} */ (this.#silhouette)
+    return { color: color.getStyle(), opacity }
   }
 
   /** The outline as a description gives it: occlude only when it is on. */
@@ -735,6 +785,7 @@ export class Node {
       dissolve: this.#dissolve,
       onDrag: this.onDrag,
       outline: this.#outline ? this.#outlineJSON() : null,
+      silhouette: this.#silhouette ? this.#silhouetteJSON() : null,
     }
   }
 
@@ -763,6 +814,7 @@ export class Node {
     if (this.#clip) json.clip = this.#clip.toJSON()
     if (this.#dissolve) json.dissolve = this.#dissolve
     if (this.#outline) json.outline = this.#outlineJSON()
+    if (this.#silhouette) json.silhouette = this.#silhouetteJSON()
     if (Object.keys(this.userData).length) json.userData = this.userData
     Object.assign(json, this.jsonOptions())
     if (this.#children.length) json.children = this.#children.map((c) => c.toJSON())

@@ -769,6 +769,30 @@
             }
           ]
         },
+        "silhouette": {
+          "description": "Show this subtree's shape, as a flat tint, wherever something is in front of it: a colour, or { color, opacity }.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/color"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "color": {
+                  "$ref": "#/$defs/color"
+                },
+                "opacity": {
+                  "type": "number",
+                  "description": "How strongly the tint lies over what hides it, above 0 and up to 1 (default 0.5)."
+                }
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "outline": {
           "description": "A line round this subtree's silhouette: a colour, or { color, width, occlude }.",
           "anyOf": [
