@@ -32,10 +32,10 @@ const slotOf = (slot) => {
 }
 
 // the most numbers a node adds by itself with nothing unusual about it - its id, whether it is shown,
-// its overlay, no clip, its pointer bits, no highlight, no outline, its position, rotation and scale
-// (3 + 4 + 3) - and the most a drawable adds on top: its geometry (3), order, shadow bits, arrows (2),
+// its overlay, no clip, its dissolve, its pointer bits, no highlight, no outline, its position, rotation
+// and scale (3 + 4 + 3) - and the most a drawable adds on top: its geometry (3), order, shadow bits, arrows (2),
 // labels, data, instances (2), material
-const NODE = 17
+const NODE = 18
 const DRAWABLE = 12
 
 export class ChangeWatch {
@@ -191,6 +191,7 @@ export class ChangeWatch {
       v = this.#reserve(NODE)
       c = this.#count
     } else v[c++] = -2
+    v[c++] = node.dissolve
     // which pointer handlers it has: the frame says whether anything can be clicked or dragged
     v[c++] = node.pointerBits
     // what hovering tints it with - a different colour shows straight away on what is hovered

@@ -217,7 +217,7 @@ something changes):
 Everything in a scene is a node. Node options (all optional): `name`, `position`, `rotation`
 (Euler XYZ radians, `[x, y, z]`), `quaternion` (`[x, y, z, w]` or `{ x, y, z, w }`), `scale` (number or `[x, y, z]`), `visible`,
 `pickable` (default true), `userData`, `children`, `onUpdate`, `clip` (a section plane - see
-Cutaways), `showFrom` (`(camera) => boolean`: draw the subtree only for the cameras it returns true
+Cutaways), `dissolve` (0-1: fades the whole subtree as one - see Fading a whole model), `showFrom` (`(camera) => boolean`: draw the subtree only for the cameras it returns true
 for - a wall seen from behind, a label on the near side), `matrixAutoUpdate` (default true; false
 keeps a still node's matrix as it is, until `updateMatrix()`), `matrix` (16 numbers, column by column: a still
 node's own matrix, as `toJSON()` writes one), plus the interaction options below.
@@ -236,6 +236,25 @@ node.updateWorld()       // world matrices up to date now - ancestors, the node,
                          // to read worldPosition after moving things, before the next frame (bounds does this itself)
 node.updateWorldTree()   // the same for the node and everything under it, when its parent is already current
 ```
+
+**Fading a whole model**: `dissolve` (0-1) on any node fades it and everything under it as one thing -
+a model of many meshes and materials, its lines and points too. 0 is all there, 1 is gone: not
+drawn, casting no shadow, not picked. In between, that share of its pixels is left out in a fine
+pattern fixed to the screen, so nothing is blended or sorted, nothing inside the model shows
+through, and its shadow thins with it. Ease it for a fade in or out:
+
+```js
+const model = view.scene.add(new Group({ dissolve: 1 }))       // made of many meshes
+model.onUpdate((_, dt) => { model.dissolve = Math.max(0, model.dissolve - dt / 0.3) })   // in, over 0.3 s
+```
+
+- A dissolving node under a dissolving node has both: half of a half is a quarter left.
+- A `Label` under it fades with it; a `Splats` under it fades by its opacity.
+- Picking takes a dissolving thing whole (not by the pixels left), until it has gone.
+- It is a fade for a moment's change, not a see-through look to hold: held part-way, the pattern
+  shows as a fine stipple. For glass or a ghost that stays, use the material's `opacity`.
+- One material's own fade is still `material.opacity`; a noise or burn-away of your own is a
+  fragment hook with `discard` (Shader hooks).
 
 **Cutaways**: `clip: { normal, offset, cap }` on any node cuts away everything in its subtree on the
 `normal` side of a plane, `offset` along the normal from the node's origin, in the node's own space

@@ -34,16 +34,24 @@ export const ATTRIBUTES = {
   segmentInfo: 5, // how far along its chain the segment starts, and whether it starts or ends one
 }
 
-// a section plane: fragments on its far side are cut away
+// a section plane: fragments on its far side are cut away. And a dissolving node's (Node.dissolve):
+// that share of its pixels left out, in a fine pattern fixed to the screen (interleaved gradient
+// noise) - so in every pass that cuts, a dissolving thing's shadow and depth thin out as it does
 export const CLIP = /* glsl */ `
 #ifdef CLIP
 uniform vec4 uClipPlane; // world space, unit normal: cut away where dot(n, p) + d > 0
-void clipAway(vec3 p) {
-  if (dot(uClipPlane.xyz, p) + uClipPlane.w > 0.0) discard;
-}
-#else
-void clipAway(vec3 p) {}
 #endif
+#ifdef DISSOLVE
+uniform float uDissolve; // 0-1: the share of pixels left out
+#endif
+void clipAway(vec3 p) {
+#ifdef CLIP
+  if (dot(uClipPlane.xyz, p) + uClipPlane.w > 0.0) discard;
+#endif
+#ifdef DISSOLVE
+  if (fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) < uDissolve) discard;
+#endif
+}
 `
 
 // distance fog, applied to the final colour so it meets a background of the same colour; additive
@@ -1812,8 +1820,11 @@ out vec4 fragColor;
 
 ${COMMON}
 ${FOG}
+${CLIP}
 
 void main() {
+  // points aren't cut by a clip, but dissolve with the node
+  clipAway(vec3(0.0));
 #ifdef SPRITES
   vec2 at = vUv;
   vec4 base = vec4(uColor * vColor, uOpacity * vOpacity);
@@ -1997,8 +2008,11 @@ out vec4 fragColor;
 
 ${COMMON}
 ${FOG}
+${CLIP}
 
 void main() {
+  // lines aren't cut by a clip, but dissolve with the node
+  clipAway(vec3(0.0));
 #ifdef DASHED
   if (vArrow < 0.5 && mod(vDistance - uDashOffset, uDash + uGap) >= uDash) discard;
 #endif

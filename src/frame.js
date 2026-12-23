@@ -129,6 +129,7 @@ function worldBox(i) {
  * @property {InstancedMesh | null} instances
  * @property {number} depth view-space distance of the bounds centre, for sorting
  * @property {FrameClip | null} clip the plane cutting it, if any
+ * @property {number} [dissolve] how much of it has faded away, 0-1, from the nodes above it (Node.dissolve): absent or 0 for all there
  * @property {number} [x] its bounding sphere's middle in the world, as culling found it
  * @property {number} [y]
  * @property {number} [z]
@@ -258,9 +259,10 @@ function worldBox(i) {
  * @property {FrameOutline[]} outlines subtrees to draw an outline round, last of all
  * @property {boolean} tooltips some node has its own tooltip
  * @property {Scene} scene what was collected - for render textures that draw the view's own scene
- * @property {[any, FrameClip | null][]} solids opaque meshes that cast a ground shadow, seen or not - all but
- *   those that only receive shadows (floors); made into draw items by solidItems() when wanted
- * @property {[any, FrameClip | null][]} glassy glass (transmission) meshes that cast a ground shadow - more
+ * @property {[any, FrameClip | null, number][]} solids opaque meshes that cast a ground shadow, seen or not - all but
+ *   those that only receive shadows (floors), each with its clip and how far it has dissolved; made into draw
+ *   items by solidItems() when wanted
+ * @property {[any, FrameClip | null, number][]} glassy glass (transmission) meshes that cast a ground shadow - more
  *   lightly than solids, as most of the light goes through them
  * @property {number} [stamp] @internal this frame's number: its materials' features (frameMask) are
  *   found once for it - by the sort here, and read again by the renderer
@@ -327,12 +329,15 @@ export function collect(scene, camera, { display = true, labels = display, light
   /**
    * @param {any} node @param {FrameClip | null} clip the plane cutting this subtree, from above
    * @param {FrameOutline | null} outline the outline drawn round this subtree, from above
+   * @param {number} left how much of this subtree is left, 1-0, by the dissolve of the nodes above
    */
-  const visit = (node, clip, outline) => {
+  const visit = (node, clip, outline, left) => {
     // per-camera visibility decides what this frame draws, without touching the scene
     if (!node.shownTo(camera)) return
     // the nearest clip cuts this subtree
     if (node.clip) clip = { plane: worldPlane(node), cap: node.clip.cap }
+    // a dissolving node takes its share of what those above have left
+    if (node.dissolve) left *= 1 - node.dissolve
     // what the view shows on top of the picture - outlines, overlays, interaction - only on screen
     if (display) {
       // an outline goes round everything under the node that asks for it
@@ -348,19 +353,20 @@ export function collect(scene, camera, { display = true, labels = display, light
     // Text lays its glyphs out first - once its code is here; until then the frame asks for it
     if (node.isText && !node.prepare(camera)) frame.wantsText = true
     if (node.isDrawable) {
-      const item = drawItem(node, view, planes, clip)
+      const item = drawItem(node, view, planes, clip, 1 - left)
       const casts = node.castShadow && node.drawMode !== 'points' && node.drawMode !== 'lines'
       if (casts) {
         const c = found.casting++
         found.casters[c] = node
         found.clips[c] = clip
+        found.dissolves[c] = 1 - left
         found.seen[c] = item
       }
       // what a ground shadow is of: solid meshes, not floors that only receive shadows
       if (node.drawMode === 'triangles' && (node.castShadow || !node.receiveShadow)) {
-        if (!node.material.transparent) frame.solids.push([node, clip])
+        if (!node.material.transparent) frame.solids.push([node, clip, 1 - left])
         // glass casts one too, if lighter: a glass on a table is seen to stand on it
-        else if (node.material.transmission > 0) frame.glassy.push([node, clip])
+        else if (node.material.transmission > 0) frame.glassy.push([node, clip, 1 - left])
       }
       if (node.receiveShadow) {
         const r = found.receiving++
@@ -385,11 +391,12 @@ export function collect(scene, camera, { display = true, labels = display, light
     } else if (node.isLabel) {
       if (!labels) return
       const position = node.worldPosition
-      frame.labels.push({ key: node, node, index: null, text: node.text, content: node.content, style: node, fade: node.fade, position, ...project(position, viewProjection, view, projection[5]) })
+      // a label under a dissolving node fades with it
+      frame.labels.push({ key: node, node, index: null, text: node.text, content: node.content, style: node, fade: left < 1 ? (node.fade ?? 1) * left : node.fade, position, ...project(position, viewProjection, view, projection[5]) })
     } else if (node.lightKind) {
       addLight(/** @type {Light} */ (node))
     }
-    for (const child of node.children) visit(child, clip, outline)
+    for (const child of node.children) visit(child, clip, outline, left)
   }
 
   /** A light, as its frame entry - unless its group is full. @param {any} node */
@@ -398,7 +405,7 @@ export function collect(scene, camera, { display = true, labels = display, light
     if (group && ++inGroup[group] > LIGHT_LIMITS[group]) return warnOnce(scene, OVER_LIMIT[group])
     frame.lights.push(node.toFrameLight())
   }
-  visit(scene, null, null)
+  visit(scene, null, null, 1)
   frame.outlines = frame.outlines.filter((o) => o.items.length)
   for (const [clip, items] of capped) frame.caps.push(capOf(clip, items))
 
@@ -415,6 +422,7 @@ export function collect(scene, camera, { display = true, labels = display, light
  * @typedef {object} ShadowCandidates
  * @property {any[]} casters the nodes that cast
  * @property {(FrameClip | null)[]} clips each caster's clip
+ * @property {number[]} dissolves how far each caster has dissolved
  * @property {(DrawItem | null)[]} seen each caster's draw item when the camera sees it, else null -
  *   shadowsOf then makes one for the shadow, without culling
  * @property {number} casting how many cast
@@ -433,7 +441,7 @@ const CANDIDATES = []
 
 /** Lists for a walk to fill. @returns {ShadowCandidates} */
 function candidates() {
-  const found = CANDIDATES.pop() ?? { casters: [], clips: [], seen: [], casting: 0, receivers: [], receiverCaster: [], receiving: 0, boxes: [], casterBoxes: [], receiverBoxes: [], onlyBoxes: [] }
+  const found = CANDIDATES.pop() ?? { casters: [], clips: [], dissolves: [], seen: [], casting: 0, receivers: [], receiverCaster: [], receiving: 0, boxes: [], casterBoxes: [], receiverBoxes: [], onlyBoxes: [] }
   found.casting = found.receiving = 0
   return found
 }
@@ -454,7 +462,7 @@ function release(found) {
  * @param {[number, number] | null} lightSample
  */
 function shadowsOf(frame, found, view, scene, lightSample) {
-  const { casters, clips, seen, casting, receivers, receiverCaster, boxes, casterBoxes, receiverBoxes, onlyBoxes } = found
+  const { casters, clips, dissolves, seen, casting, receivers, receiverCaster, boxes, casterBoxes, receiverBoxes, onlyBoxes } = found
   // one shadow map, for the first directional light that casts; it goes first, so the shader
   // knows which light the map belongs to
   const sun = frame.lights.findIndex((l) => l.kind === 'directional' && l.castShadow)
@@ -471,7 +479,7 @@ function shadowsOf(frame, found, view, scene, lightSample) {
     for (let i = 0; i < casting; i++) {
       const n = casters[i]
       const box = casterBoxes[i] = n.expandBounds(worldBox(i))
-      const item = seen[i] ?? drawItem(n, view, null, clips[i])
+      const item = seen[i] ?? drawItem(n, view, null, clips[i], dissolves[i])
       if (item) {
         items.push(item)
         boxes[drawn++] = box
@@ -660,7 +668,7 @@ function causticsOf(frame, items, boxes, found, view, scene) {
     if (node.material.transparent || node.drawMode !== 'triangles') continue
     landing.push(node.expandBounds(new Box3()))
     if (found.receiverCaster[i] >= 0) continue
-    const item = drawItem(node, view, null, null)
+    const item = drawItem(node, view, null, null, 0)
     if (item) surfaces.push(item)
   }
   const direction = /** @type {Vec3} */ (light.direction)
@@ -697,11 +705,11 @@ const kindOf = drawKind
 /**
  * A frame's solids (or another of its lists of them, such as its glass) as draw items, none culled -
  * for passes that see more than the camera does.
- * @param {FrameDescription} frame @param {[any, FrameClip | null][]} [list] (default frame.solids)
+ * @param {FrameDescription} frame @param {[any, FrameClip | null, number][]} [list] (default frame.solids)
  * @returns {DrawItem[]}
  */
 export function solidItems(frame, list = frame.solids) {
-  return /** @type {DrawItem[]} */ (list.map(([node, clip]) => drawItem(node, frame.camera.view, null, clip)).filter(Boolean))
+  return /** @type {DrawItem[]} */ (list.map(([node, clip, dissolve]) => drawItem(node, frame.camera.view, null, clip, dissolve)).filter(Boolean))
 }
 
 // a drawable's bounds' middle in the world, for drawItem
@@ -733,9 +741,11 @@ const materialNumber = (material) => {
 /**
  * @param {Drawable} node @param {Mat4} view @param {Float32Array[] | null} planes null: no culling
  * @param {FrameClip | null} clip the plane cutting it
- * @returns {DrawItem | null} null when culled, or cut away whole
+ * @param {number} dissolve how much of it has faded away, 0-1
+ * @returns {DrawItem | null} null when culled, cut away whole, or dissolved right away
  */
-function drawItem(node, view, planes, clip) {
+function drawItem(node, view, planes, clip, dissolve) {
+  if (dissolve >= 1) return null
   const { geometry, material, worldMatrix } = node
   const instances = isInstanced(node) ? /** @type {InstancedMesh} */ (node) : null
   if (instances && instances.count === 0) return null
@@ -767,7 +777,7 @@ function drawItem(node, view, planes, clip) {
   const depth = -(view[2] * center[0] + view[6] * center[1] + view[10] * center[2] + view[14])
   // its bounding sphere, kept for later culls - picking culls round the pointer
   const reach = !instances && node.frustumCulled && typeof pad === 'number' ? radius * scale + pad : -1
-  return { node, geometry, material, worldMatrix, instances, depth, clip: cuts, x: center[0], y: center[1], z: center[2], reach, group: null }
+  return { node, geometry, material, worldMatrix, instances, depth, clip: cuts, dissolve, x: center[0], y: center[1], z: center[2], reach, group: null }
 }
 
 /**

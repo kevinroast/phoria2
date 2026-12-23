@@ -753,6 +753,12 @@
           "type": "boolean",
           "description": "Hovering any part tints the whole subtree."
         },
+        "dissolve": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "description": "How much of the subtree has faded away, as one thing: 0 all there, 1 gone."
+        },
         "clip": {
           "anyOf": [
             {

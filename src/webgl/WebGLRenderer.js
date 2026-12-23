@@ -1132,7 +1132,7 @@ export class WebGLRenderer {
     if (!key) this.#splatKeys.set(node, key = {})
     const calls = drawer.draw(node.splats, {
       geometry: item.geometry, key, modelView, projection: frame.camera.projection, width: state.width, height: state.height,
-      linear: !!state.linear, opacity: item.material.opacity, worldMatrix: item.worldMatrix, clip: item.clip?.plane ?? null,
+      linear: !!state.linear, opacity: item.material.opacity * (1 - (item.dissolve ?? 0)), worldMatrix: item.worldMatrix, clip: item.clip?.plane ?? null,
     }, gs)
     this.info.drawCalls += calls
     this.#gpu.programs.bound.drawn.calls += calls
@@ -1285,6 +1285,7 @@ export class WebGLRenderer {
       program.set('uFogDensity', fog.density)
     }
     if (clip) program.set('uClipPlane', clip.plane)
+    if (item.dissolve) program.set('uDissolve', item.dissolve)
     // the material's own: each of its features' uniforms - its colour, its surface, its maps (each bound
     // to its sampler, with its repeat, rotation and offset)
     if (program !== this.#lastProgram || material !== this.#lastMaterial) {

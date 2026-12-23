@@ -37,5 +37,6 @@ export const nodeRows = () => ({
   showFrom: { value: () => {}, read: (n) => typeof n.showFrom, expect: 'function', bad: 1, error: 'function', keep: false },
   onDrag: { value: () => {}, read: (n) => typeof n.onDrag, expect: 'function', bad: 1, error: 'function', keep: false },
   outline: { value: { color: '#00ff00', width: 3 }, read: (n) => n.outline && [n.outline.color.getHex(), n.outline.width], expect: [0x00ff00, 3], default: null, bad: { width: 20 }, error: 'outline.width' },
+  dissolve: { value: 0.25, read: (n) => n.dissolve, expect: 0.25, default: 0, bad: 2, error: "'dissolve' must be from 0 to 1" },
   clip: { value: { normal: [1, 0, 0], offset: 0.5, cap: '#ff0000' }, read: (n) => n.clip && n.clip.toJSON(), expect: { normal: [1, 0, 0], offset: 0.5, cap: '#ff0000' }, default: null, bad: 'front', error: "'clip' must be" },
 })

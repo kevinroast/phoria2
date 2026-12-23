@@ -27,13 +27,14 @@ export const morphCount = (node, geometry) => (node.morphWeights ? geometry.defo
 
 /**
  * How an item is placed and cut, in every pass that draws it - the picture's own included: its
- * instances, and the clip that cuts it.
+ * instances, the clip that cuts it, and whether it is dissolving.
  * @param {DrawItem} item
  * @returns {string[]}
  */
 export function placementDefines(item) {
   const defines = item.instances ? ['INSTANCED'] : []
   if (item.clip) defines.push('CLIP')
+  if (item.dissolve) defines.push('DISSOLVE')
   // a skinned or morphed mesh, posed on the GPU - in every pass, so its shadow and pick follow it
   if (skinOf(item.node, item.geometry)) defines.push('SKINNED')
   const targets = morphCount(item.node, item.geometry)
@@ -76,7 +77,7 @@ export function pointsDefines(item) {
 
 /**
  * What of an item, beyond its material, shapeDefines reads - as a small number, so a pass can keep
- * one choice of program a material and number: instanced, clipped, and a second UV set (where a
+ * one choice of program a material and number: instanced, clipped, dissolving, and a second UV set (where a
  * cut-out's map may be read from). -1 for a skinned or morphed item, whose defines also count its
  * joints and targets: worked out each time. Anything shapeDefines comes to read from the item must
  * be in this number too.
@@ -86,7 +87,7 @@ export function pointsDefines(item) {
 export function shapePlacement(item) {
   const { node, geometry } = item
   if (skinOf(node, geometry) || morphCount(node, geometry)) return -1
-  return (item.instances ? 1 : 0) | (item.clip ? 2 : 0) | (geometry.uvs2 ? 4 : 0) | (geometry.colors ? 8 : 0)
+  return (item.instances ? 1 : 0) | (item.clip ? 2 : 0) | (geometry.uvs2 ? 4 : 0) | (geometry.colors ? 8 : 0) | (item.dissolve ? 16 : 0)
 }
 
 /**
@@ -124,7 +125,7 @@ export function shapeDefines(item, fragmentHook) {
 const NORMAL_MATRIX = new Float32Array(9)
 
 /**
- * The uniforms those defines read: the clip's plane, a cut-out's opacity, threshold and map - and,
+ * The uniforms those defines read: the clip's plane, how far it has dissolved, a cut-out's opacity, threshold and map - and,
  * for a fragment hook, the normal matrix, colour and opacity, so its normal and base are the
  * picture's (what it discards by them cut away from shadows, outlines and picking alike).
  * @param {{ set: (name: string, value: any) => void, normalMatrix?: (m: ArrayLike<number>) => void }} program
@@ -133,6 +134,7 @@ const NORMAL_MATRIX = new Float32Array(9)
  */
 export function setShapeUniforms(program, item, cutout, texture) {
   if (item.clip) program.set('uClipPlane', item.clip.plane)
+  if (item.dissolve) program.set('uDissolve', item.dissolve)
   if (item.material.shader?.fragment && program.normalMatrix) {
     if (!mat3.normalFromMat4(NORMAL_MATRIX, item.worldMatrix)) mat3.identity(NORMAL_MATRIX)
     program.normalMatrix(NORMAL_MATRIX)

@@ -277,6 +277,8 @@ export class Picker {
     const kind = drawKind(node)
     // a mesh as the picture draws its shape - instanced, clipped, cut out, moved by its hooks
     const shape = kind === 'mesh' ? shapeDefines(item, true) : null
+    // a dissolving thing is picked whole, not by the pixels left of it
+    if (shape && item.dissolve) shape.defines = shape.defines.filter((d) => d !== 'DISSOLVE')
     const defines = ['PICK', ...(shape ? shape.defines : instances ? ['INSTANCED'] : [])]
     // points shaped as the picture shapes them
     if (kind === 'points') defines.push('POINTS', ...pointsDefines(item))

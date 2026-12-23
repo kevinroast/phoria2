@@ -66,10 +66,10 @@ const hookId = (hook) => {
   return id
 }
 
-// The signature is one number: the draw's own 9 flag bits, then the material's part from bit 9, then a
+// The signature is one number: the draw's own 10 flag bits, then the material's part from bit 10, then a
 // skinned or morphed mesh's part from bit 40. Both parts are small numbers handed out in turn, so the
 // whole stays exact - a number is an exact integer only to 2^53; past it the low bits (instanced,
-// clipped) would be lost, one draw taking another's program. Room for 2^31 material parts and 2^13
+// clipped) would be lost, one draw taking another's program. Room for 2^30 material parts and 2^13
 // deform parts.
 const SIGNATURE_DEFORM = 2 ** 40
 /** Each material part of a signature, by what it is made of. @type {Map<string, number>} */
@@ -169,7 +169,7 @@ function makeMemo(material, kind, mask, hook) {
   const second = slots.filter((slot) => /** @type {any} */ (material)[slot]?.uvSet === 1).join()
   const shared = kind === 'mesh' ? sharedSamplers(material, features).join() : ''
   const fog = !!material.fog
-  const own = numberFor(OWN_NUMBERS, `${fog ? 1 : 0}|${second}|${hook ? hookId(hook) : 0}|${shared}`) * 512
+  const own = numberFor(OWN_NUMBERS, `${fog ? 1 : 0}|${second}|${hook ? hookId(hook) : 0}|${shared}`) * 1024
   return { features, hook, slots, own, programs: NO_PROGRAMS, loading: false, serial: -1, mask, fog, maps, uvSets }
 }
 
@@ -181,7 +181,7 @@ function makeMemo(material, kind, mask, hook) {
 export function drawSignature(t, memo) {
   const { item } = t, geometry = item.geometry
   return ((item.instances ? 1 : 0) | (item.clip ? 2 : 0) | (t.sprites ? 4 : 0) | (t.receives ? 8 : 0) | (t.ssao ? 16 : 0) | (t.behind ? 32 : 0)
-    | (geometry.colors !== null ? 64 : 0) | (geometry.uvs2 ? 128 : 0) | (t.self ? 256 : 0)) + memo.own + deformPart(item) * SIGNATURE_DEFORM
+    | (geometry.colors !== null ? 64 : 0) | (geometry.uvs2 ? 128 : 0) | (t.self ? 256 : 0) | (item.dissolve ? 512 : 0)) + memo.own + deformPart(item) * SIGNATURE_DEFORM
 }
 
 /**

@@ -8,7 +8,7 @@ import { Euler } from '../value/Euler.js'
 import { Mat4 } from '../value/Mat4.js'
 import { Quat } from '../value/Quat.js'
 import { Vec3 } from '../value/Vec3.js'
-import { checkOptions, describe, fail } from '../validate.js'
+import { checkOptions, checkRange, describe, fail } from '../validate.js'
 import { Clip } from '../clip.js'
 
 /** @import { ColorInput, QuatInput, Vec3Input } from '../types.js' */
@@ -84,10 +84,13 @@ const X_AXIS = [1, 0, 0], Y_AXIS = [0, 1, 0], Z_AXIS = [0, 0, 1]
  *   hides the line where what it runs round is behind something - for inked edges
  * @property {ClipOptions | Clip | null} [clip] cut away everything in this subtree on one side of a plane in this
  *   node's space - for cutaways. The nearest clip above a mesh is the one that cuts it
+ * @property {number} [dissolve] 0-1: how much of this subtree has faded away, as one thing - 0 all there (the
+ *   default), 1 gone. In between its pixels thin out in a fine pattern, so a model of many meshes and materials
+ *   fades as a whole, its shadow with it. Parents' and children's multiply
  */
 
 export const NODE_OPTIONS = ['name', 'position', 'rotation', 'quaternion', 'scale', 'visible', 'pickable',
-  'matrixAutoUpdate', 'matrix', 'children', 'userData', 'onUpdate', 'tooltip', 'highlight', 'highlightWhole', 'onHover', 'onClick', 'showFrom', 'clip', 'onDrag', 'outline']
+  'matrixAutoUpdate', 'matrix', 'children', 'userData', 'onUpdate', 'tooltip', 'highlight', 'highlightWhole', 'onHover', 'onClick', 'showFrom', 'clip', 'onDrag', 'outline', 'dissolve']
 
 // three.js habits that would otherwise fail with a plain "unknown option"
 export const NODE_HINTS = {
@@ -96,6 +99,7 @@ export const NODE_HINTS = {
   translate: "use position: [x, y, z]",
   parent: 'add the node to its parent instead: parent.add(node)',
   type: "'type' is only used in descriptions passed to create() or add()",
+  opacity: "a node has no opacity of its own: use dissolve (0-1) to fade it and everything under it as one, or its material's opacity",
   clippingPlanes: 'use clip: { normal, offset, cap } - one plane, cutting this node and everything under it',
   draggable: 'give the node an onDrag handler: onDrag: (drag) => { ... }',
   onDragStart: "use onDrag - drag.phase is 'start', 'move' or 'end'",
@@ -166,6 +170,7 @@ export class Node {
   overlay = null
   /** @type {Clip | null} */
   #clip = null
+  #dissolve = 0
   /** Called as the pointer drags this subtree: see Drag. @type {((drag: Drag) => void) | null} */
   onDrag = null
   /** @type {Outline | null} */
@@ -242,6 +247,7 @@ export class Node {
       this.highlightWhole = options.highlightWhole
     }
     if (options.clip != null) this.#clip = Clip.fromInput(options.clip, owner)
+    if (options.dissolve !== undefined) this.#dissolve = checkRange(owner, 'dissolve', options.dissolve, 0, 1)
     if (options.outline != null) this.#setOutline(options.outline)
     if (options.children) for (const child of options.children) this.add(child)
   }
@@ -277,6 +283,22 @@ export class Node {
   /** @param {ClipOptions | Clip | null} value */
   set clip(value) {
     this.#clip = value == null ? null : Clip.fromInput(value, this.constructor.name)
+  }
+
+  /**
+   * How much of this subtree has faded away, 0-1: 0 all there, 1 gone - not drawn, casting no shadow,
+   * not picked. In between, a share of its pixels is left out in a fine screen pattern, so the whole
+   * subtree fades as one thing whatever its meshes and materials, its shadow thinning with it; it
+   * needs no blending or sorting, and nothing inside shows through. Ease it for a fade in or out.
+   * A dissolving child of a dissolving parent has both: what is left of each, multiplied.
+   * @returns {number}
+   */
+  get dissolve() {
+    return this.#dissolve
+  }
+
+  set dissolve(value) {
+    this.#dissolve = checkRange(this.constructor.name, 'dissolve', value, 0, 1)
   }
 
   /**
@@ -710,6 +732,7 @@ export class Node {
       onClick: this.onClick,
       showFrom: this.showFrom,
       clip: this.#clip ? this.#clip.toJSON() : null,
+      dissolve: this.#dissolve,
       onDrag: this.onDrag,
       outline: this.#outline ? this.#outlineJSON() : null,
     }
@@ -738,6 +761,7 @@ export class Node {
     else if (this.highlight === false) json.highlight = false
     if (this.highlightWhole) json.highlightWhole = true
     if (this.#clip) json.clip = this.#clip.toJSON()
+    if (this.#dissolve) json.dissolve = this.#dissolve
     if (this.#outline) json.outline = this.#outlineJSON()
     if (Object.keys(this.userData).length) json.userData = this.userData
     Object.assign(json, this.jsonOptions())
