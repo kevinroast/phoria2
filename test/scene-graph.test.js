@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
-  Group, Label, Mesh, Node, PerspectiveCamera, PointLight, Scene, box, create,
+  Group, Label, Mesh, Node, PerspectiveCamera, PointLight, Scene, box, create, sphere,
 } from '../src/index.js'
 
 const close = (a, b, digits = 5) => {
@@ -160,6 +160,29 @@ describe('graph management', () => {
     const b = g.bounds
     close(b.min, [4, -1, -1])
     close(b.max, [6, 4, 1])
+  })
+
+  it('bounds a turned mesh by its vertices, not by the box round its own box turned - a wheel on a tilted axle stands on the floor', () => {
+    // a ball turned 45 degrees is still a ball: its box turned would reach 1.41
+    const ball = new Mesh({ geometry: sphere({ radius: 1, segments: 32 }), rotation: [0, 0, Math.PI / 4] })
+    close(ball.bounds.min, [-1, -1, -1], 2)
+    close(ball.bounds.max, [1, 1, 1], 2)
+    // under a turned parent too, and moved: found again
+    const car = new Group({ rotation: [0.3, 0.2, 0.1], position: [0, 5, 0] })
+    const wheel = car.add(new Mesh({ geometry: sphere({ radius: 1, segments: 32 }) }))
+    close(car.bounds.min, [-1, 4, -1], 2)
+    car.position.set(3, 0, 0)
+    close(car.bounds.max, [4, 1, 1], 2)
+    // its geometry changed in place
+    wheel.geometry.positions.forEach((v, i, p) => { p[i] = v * 2 })
+    wheel.geometry.needsUpdate()
+    close(car.bounds.max, [5, 2, 2], 1)
+    // a box turned really does reach further; and one turned a quarter is as it was
+    close(new Mesh({ geometry: box(2), rotation: [0, 0, Math.PI / 4] }).bounds.max, [Math.SQRT2, Math.SQRT2, 1])
+    close(new Mesh({ geometry: box({ width: 2, height: 4, depth: 6 }), rotation: [0, 0, Math.PI / 2] }).bounds.max, [2, 1, 3])
+    // a vertex hook's reach still pads it
+    const swaying = new Mesh({ geometry: sphere({ radius: 1, segments: 32 }), rotation: [0, 0, 1], material: { shader: { vertex: 'local.y += 0.0;', bounds: 0.5 } } })
+    close(swaying.bounds.max, [1.5, 1.5, 1.5], 2)
   })
 
   it('counts a label as the point it is pinned to, so framing leaves room for it', () => {

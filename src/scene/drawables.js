@@ -294,20 +294,33 @@ export class Drawable extends Node {
     return box.union(padForHooks(own, this.material))
   }
 
+  /** The box of a turned mesh's vertices in the world, kept while it and its geometry stay as they are. @type {{ box: Box3, geometry: Geometry, version: number, world: Float32Array } | null} */
+  #turned = null
+
   /**
-   * @internal A skinned or morphed mesh by its vertices as they are posed now - the bounds per frame
-   * are a little loose (a sphere round each joint); a model stood on a floor needs its feet.
+   * @internal By its vertices where the quick box is loose - a model stood on a floor needs its feet:
+   * - a skinned or morphed mesh, as it is posed now (its bounds per frame are a sphere round each joint);
+   * - a mesh turned off the world's axes, whose box is otherwise the box round its own box turned - a
+   *   car's wheel on a tilted axle, a part set at an angle - and reaches past it. Kept until the mesh
+   *   moves or its geometry changes; one of very many vertices keeps the quick box, since a big mesh
+   *   that turns every frame would be walked every frame.
    * @param {Box3} box
    */
   expandExactBounds(box) {
-    if (!isDeformed(this) || this.drawMode !== 'triangles') return this.expandBounds(box)
-    const p = posedPositions(/** @type {any} */ (this)), m = this.worldMatrix
-    const own = OWN.makeEmpty()
-    for (let i = 0; i < p.length; i += 3) {
-      const x = p[i], y = p[i + 1], z = p[i + 2]
-      own.expandByXYZ(m[0] * x + m[4] * y + m[8] * z + m[12], m[1] * x + m[5] * y + m[9] * z + m[13], m[2] * x + m[6] * y + m[10] * z + m[14])
+    if (this.drawMode !== 'triangles') return this.expandBounds(box)
+    const m = this.worldMatrix
+    if (isDeformed(this)) return box.union(padForHooks(boxOfPoints(OWN, posedPositions(/** @type {any} */ (this)), m), this.material))
+    const g = this.geometry
+    if (!g.vertexCount || g.vertexCount > EXACT_VERTICES || axisAligned(m)) return this.expandBounds(box)
+    let kept = this.#turned
+    if (!kept || kept.geometry !== g || kept.version !== g.version || !sameMatrix(kept.world, m)) {
+      kept = this.#turned ??= { box: new Box3(), geometry: g, version: 0, world: new Float32Array(16) }
+      boxOfPoints(kept.box, g.positions, m)
+      kept.geometry = g
+      kept.version = g.version
+      kept.world.set(m)
     }
-    return box.union(padForHooks(own, this.material))
+    return box.union(padForHooks(OWN.copy(kept.box), this.material))
   }
 
   /** @internal @returns {Record<string, unknown>} */
@@ -931,6 +944,28 @@ export class Label extends Node {
  * A drawable's world box, grown by as far as its shader's vertex hook says it can move a vertex.
  * @param {import('../value/Box3.js').Box3} box @param {import('../material/Material.js').Material} material
  */
+/** The most vertices a turned mesh's exact bounds are found from. */
+const EXACT_VERTICES = 100_000
+
+/** The box of points placed by a matrix. @param {Box3} out @param {ArrayLike<number>} p xyz each @param {ArrayLike<number>} m @returns {Box3} */
+function boxOfPoints(out, p, m) {
+  out.makeEmpty()
+  for (let i = 0; i < p.length; i += 3) {
+    const x = p[i], y = p[i + 1], z = p[i + 2]
+    out.expandByXYZ(m[0] * x + m[4] * y + m[8] * z + m[12], m[1] * x + m[5] * y + m[9] * z + m[13], m[2] * x + m[6] * y + m[10] * z + m[14])
+  }
+  return out
+}
+
+/** Does a matrix keep a box's sides along the world's axes - each of its axes along one of them? Then the box of a box it places is exact. @param {ArrayLike<number>} m */
+function axisAligned(m) {
+  for (let c = 0; c < 12; c += 4) {
+    const x = Math.abs(m[c]), y = Math.abs(m[c + 1]), z = Math.abs(m[c + 2]), most = Math.max(x, y, z)
+    if (x + y + z - most > most * 1e-6) return false
+  }
+  return true
+}
+
 function padForHooks(box, material) {
   const pad = material.shader?.vertex ? material.shader.bounds ?? 0 : 0
   if (pad > 0 && !box.isEmpty()) {
