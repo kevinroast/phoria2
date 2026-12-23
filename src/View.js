@@ -484,7 +484,7 @@ export class View {
   /**
    * What the view draws now: the scene as the camera sees it, lit (by the auto lights, if it has none),
    * at the view's time, with the hover highlight - the one place a plain frame and a refine sample are
-   * made. @param {{ labels?: boolean, lightSample?: [number, number] }} [options] as collect's
+   * made. @param {{ labels?: boolean, lightSample?: [number, number], rehearse?: { dissolve?: boolean } }} [options] as collect's
    * @returns {FrameDescription}
    */
   #collect(options) {
@@ -907,6 +907,54 @@ export class View {
       this.#completing.then(done, done)
     }
     return this.#completing
+  }
+
+  /**
+   * Get everything the scene could come to draw ready, before anyone is watching: for a game or a
+   * big app behind its loading screen. A shader is compiled the first time something needs it, and
+   * the first draw with it costs a little more - a few frames late for a chart, but a hitch in the
+   * middle of play. prepare() draws the scene a few times as it could be - hidden nodes and those a
+   * showFrom turns away shown, nothing culled, instances not yet made counted in, everything picked
+   * once - until nothing is left compiling, then draws the true picture again and resolves.
+   *
+   *     await view.prepare({ also: ['dissolve', 'outline'], onProgress: (done, total) => bar.value = done / total })
+   *
+   * It prepares what is in the scene as it stands, with the lights it has: add what will be needed
+   * first (hidden is fine), and name in `also` what nodes will be given later. A material nothing
+   * wears yet, or a different number of lights, still compiles when it is first met - without
+   * holding the page up, as ever.
+   * @param {{ also?: ('dissolve' | 'outline' | 'silhouette')[], pick?: boolean, onProgress?: (done: number, total: number) => void }} [options]
+   *   `also`: prepare every drawable as it would be dissolving, outlined or shown as a silhouette too;
+   *   `pick`: for hover, click and tooltips as well (default true); `onProgress`: called as programs
+   *   finish, with how many are done of how many there are so far
+   * @returns {Promise<View>}
+   */
+  async prepare({ also = [], pick = true, onProgress } = {}) {
+    for (const what of also) checkOneOf('View', 'prepare: also', what, ['dissolve', 'outline', 'silhouette'])
+    await this.scene.ready
+    const tint = /** @type {any} */ (new Color('#ffffff'))
+    while (!this.#disposed && !this.renderer.gl?.isContextLost?.()) {
+      let waiting = 0
+      for (const what of [null, ...also]) {
+        // with the view's own lights, as its pictures have: how many there are is compiled in
+        const frame = this.#collect({ labels: false, rehearse: { dissolve: what === 'dissolve' } })
+        const solids = () => [...frame.opaque, ...frame.transparent].filter((item) => /** @type {any} */ (item.node).drawMode === 'triangles')
+        if (what === 'outline') frame.outlines.push({ color: tint, width: 2, occlude: false, items: solids() })
+        if (what === 'silhouette') frame.silhouettes.push({ color: tint, opacity: 0.5, items: solids() })
+        this.#draw(frame, { wait: false, text: null })
+        waiting += this.renderer.info.compiling
+        // every shape picked once: the pick programs, and the picking code itself
+        if (what === null && pick && this.renderer.pick(frame, 0, 0) === undefined) waiting++
+      }
+      // the true picture again, before the page is shown this one
+      this.render()
+      const loading = loadsInFlight()
+      const [total, compiling] = this.renderer.programCounts
+      onProgress?.(total - compiling, total)
+      if (!loading && !waiting && !this.renderer.info.compiling) return this
+      await (loading ?? new Promise((r) => setTimeout(r, 16)))
+    }
+    return this
   }
 
   /** @returns {Promise<View>} */

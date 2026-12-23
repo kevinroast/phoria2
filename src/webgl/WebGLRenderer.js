@@ -491,6 +491,12 @@ export class WebGLRenderer {
     this.#pixelRatio = checkRange('WebGLRenderer', 'pixelRatio', value, 0, Infinity, { above: true })
   }
 
+  /** @internal How many shader programs there are, and how many of them are still compiling - for View.prepare()'s progress. @returns {[number, number]} */
+  get programCounts() {
+    const programs = this.#gpu.programs
+    return [programs.count, programs.compiling]
+  }
+
   /** Outlines with soft edges and round corners, or hard pixel steps; takes effect on the next frame. @returns {boolean} */
   get outlineAntialias() {
     return this.#outlineAntialias
@@ -597,6 +603,9 @@ export class WebGLRenderer {
     drawn.calls = drawn.triangles = 0
     this.info.compiling = 0
     this.#waitingForParts = 0
+    // passes leave out what is still compiling (programs.soon), unless the picture must be whole
+    gpu.programs.wait = !!wait
+    gpu.programs.pending = 0
     this.info.renderTextures = 0
     this.info.shadowMaps = 0
     this.info.shadowMapsKept = 0
@@ -618,6 +627,9 @@ export class WebGLRenderer {
       }
     }
 
+    // what the passes left out, still compiling, counts as the draws' own does
+    if (gpu.programs.pending) this.info.compiling += gpu.programs.pending
+    gpu.programs.wait = false
     // programs compiling: drawn again when they're done. (What waits for its code to load is drawn
     // when that arrives - the context hears of it.)
     if (this.info.compiling > this.#waitingForParts) gpu.whenCompiled()
@@ -734,6 +746,7 @@ export class WebGLRenderer {
     // draws into targets of its own and leaves the framebuffer and viewport behind it
     if (passes && bg && !('getHex' in bg) && bg.isHDR) passes.environment(bg)
     // the lights' views first, each into its own depth texture
+    const pending = gpu.programs.pending
     state.shadows = !passes ? [] : [
       frame.shadow && passes.shadowMap(frame.shadow),
       frame.spotShadows.length > 0 && passes.spotShadowMaps(frame.spotShadows),
@@ -747,6 +760,11 @@ export class WebGLRenderer {
     for (const map of [...state.shadows, ...(ground ? [ground] : [])]) {
       if (map.kept) this.info.shadowMapsKept++
       else this.info.shadowMaps++
+    }
+    // a caster left out, its program still compiling: these maps aren't to be kept as they are
+    if (gpu.programs.pending > pending) {
+      passes?.forgetShadows()
+      effects?.forgetGround()
     }
     // caustics: the light glass bends, for the light that asks - read by the lit programs as its
     // shadow's are; they need float targets
@@ -1033,8 +1051,8 @@ export class WebGLRenderer {
 
   /**
    * What is drawn at a pixel of a frame this renderer drew, found on the GPU: the drawable, which
-   * instance, point or segment, and where. Undefined while the picking code loads (onReady fires
-   * when it has) or while the context is lost - pick on the CPU meanwhile.
+   * instance, point or segment, and where. Undefined while the picking code loads or a shape's pick
+   * program compiles (onReady fires when it has) or while the context is lost - pick on the CPU meanwhile.
    * @param {FrameDescription} frame
    * @param {number} x @param {number} y CSS pixels from the canvas's top left
    * @returns {GPUHit | null | undefined}
@@ -1045,8 +1063,15 @@ export class WebGLRenderer {
     const picker = gpu.loadPicker()
     if (!picker) return undefined
     gpu.resources.owner = this
-    const r = this.pixelRatio
-    return picker.pick(frame, x * r, y * r, this.canvas.width, this.canvas.height, r)
+    const r = this.pixelRatio, programs = gpu.programs, before = programs.pending
+    const hit = picker.pick(frame, x * r, y * r, this.canvas.width, this.canvas.height, r)
+    // something under the pointer's pick program is still compiling: no answer yet - the CPU picks
+    // meanwhile, and onReady fires when it is done
+    if (programs.pending > before) {
+      gpu.whenCompiled()
+      return undefined
+    }
+    return hit
   }
 
   /** @internal

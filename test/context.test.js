@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { Material, Mesh, PerspectiveCamera, Points, Scene, Texture, box, sphere } from '../src/index.js'
+import { DirectionalLight, Material, Mesh, PerspectiveCamera, Points, Scene, Texture, box, sphere } from '../src/index.js'
 import { WebGLRenderer, bloomSettings } from '../src/webgl/WebGLRenderer.js'
 import { fakeCanvas, fakeGL } from './fakes.js'
 
@@ -217,6 +217,63 @@ describe('GPU resources', () => {
     renderer.render(scene, camera())
     expect([renderer.info.compiling, draws.count - before]).toEqual([0, 2])
     expect(ready).toBe(0)
+  })
+
+  it('leaves an outline out while its programs compile, not holding the page up for them', async () => {
+    // the outline pass's code, which loads the first time a frame needs it
+    await import('../src/webgl/passes.js')
+    const { gl, compiled, drawLog } = fakeGL({ parallel: true })
+    const renderer = new WebGLRenderer({ canvas: fakeCanvas(gl) })
+    renderer.setSize(10, 10)
+    const scene = new Scene()
+    const mesh = scene.add(new Mesh({ geometry: box(1) }))
+    // the picture's own program, waited for
+    renderer.renderFrame(renderer.render(scene, camera()), { wait: true })
+    expect(renderer.info.compiling).toBe(0)
+    // an outline, the first there has been: the mesh is still drawn, the line isn't yet
+    mesh.outline = '#fff'
+    renderer.render(scene, camera())
+    await new Promise((r) => setTimeout(r, 0))
+    drawLog.length = 0
+    renderer.render(scene, camera())
+    expect(renderer.info.compiling).toBeGreaterThan(0)
+    expect(drawLog.length).toBe(1)
+    compiled.done = true
+    drawLog.length = 0
+    renderer.render(scene, camera())
+    expect(renderer.info.compiling).toBe(0)
+    expect(drawLog.length).toBeGreaterThan(2)
+    // and a picture that must be whole waits for them
+    const fresh = fakeGL({ parallel: true })
+    const other = new WebGLRenderer({ canvas: fakeCanvas(fresh.gl) })
+    other.setSize(10, 10)
+    other.render(scene, camera())
+    await new Promise((r) => setTimeout(r, 0))
+    fresh.drawLog.length = 0
+    other.renderFrame(other.render(scene, camera()), { wait: true })
+    expect(other.info.compiling).toBe(0)
+    expect(fresh.drawLog.length).toBeGreaterThan(2)
+  })
+
+  it('draws a shadow map again once a caster left out of it has compiled', async () => {
+    await import('../src/webgl/passes.js')
+    const { gl, compiled } = fakeGL({ parallel: true })
+    const renderer = new WebGLRenderer({ canvas: fakeCanvas(gl) })
+    renderer.setSize(10, 10)
+    const scene = new Scene()
+    scene.add(new DirectionalLight({ castShadow: true }))
+    scene.add(new Mesh({ geometry: box(1), castShadow: true, receiveShadow: true }))
+    renderer.render(scene, camera())
+    await new Promise((r) => setTimeout(r, 0))
+    // the map is drawn without its caster, which is still compiling
+    renderer.render(scene, camera())
+    expect(renderer.info.compiling).toBeGreaterThan(0)
+    compiled.done = true
+    // nothing in the scene changed, but the map is drawn again - not kept empty
+    renderer.render(scene, camera())
+    expect([renderer.info.compiling, renderer.info.shadowMaps, renderer.info.shadowMapsKept]).toEqual([0, 1, 0])
+    renderer.render(scene, camera())
+    expect([renderer.info.shadowMaps, renderer.info.shadowMapsKept]).toEqual([0, 1])
   })
 })
 

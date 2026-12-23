@@ -284,8 +284,9 @@ export class Picker {
     if (kind === 'points') defines.push('POINTS', ...pointsDefines(item))
     const hook = shape ? shape.hook : hookFor(material)
     if (hook && !shape) defines.push(...passDefines(hook, false))
-    const program = this.programs.ready(`pick-${kind}`, defines, SOURCES[kind], hook?.source)
-    if (program.failed) return
+    // still compiling: left out, and the renderer says the pick isn't to be trusted yet
+    const program = this.programs.soon(`pick-${kind}`, defines, SOURCES[kind], hook?.source)
+    if (!program || program.failed) return
     this.programs.bound.useProgram(program.program)
     program.set('uView', frame.camera.view)
     program.set('uProjection', this.#projection)

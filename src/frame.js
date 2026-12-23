@@ -293,10 +293,16 @@ function worldBox(i) {
  * square: each casting light is moved there across its size, its shadow sharp (refine.js sampleLight).
  * @param {Scene} scene
  * @param {Camera} camera
- * @param {{ display?: boolean, labels?: boolean, lightSample?: [number, number] | null }} [options]
+ * @param {{ display?: boolean, labels?: boolean, lightSample?: [number, number] | null, rehearse?: { dissolve?: boolean } | null }} [options]
+ *   `rehearse`: a frame of everything the scene could come to draw, for View.prepare() - hidden drawables
+ *   and those a showFrom turns away too, nothing culled, an InstancedMesh with no instances yet; with
+ *   `dissolve`, all of it part dissolved. Lights stay as they are: how many there are is compiled in
  * @returns {FrameDescription}
  */
-export function collect(scene, camera, { display = true, labels = display, lightSample = null } = {}) {
+export function collect(scene, camera, { display = true, labels = display, lightSample = null, rehearse = null } = {}) {
+  rehearsing = !!rehearse
+  // how many nodes above the one being visited aren't shown: a rehearsal goes on into them
+  let unseen = 0
   camera.updateWorld()
   const view = camera.viewMatrix
   const projection = camera.projectionMatrix
@@ -352,7 +358,11 @@ export function collect(scene, camera, { display = true, labels = display, light
    */
   const visit = (node, clip, outline, left, through) => {
     // per-camera visibility decides what this frame draws, without touching the scene
-    if (!node.shownTo(camera)) return
+    const shown = node.shownTo(camera)
+    if (!shown) {
+      if (!rehearsing) return
+      unseen++
+    }
     // the nearest clip cuts this subtree
     if (node.clip) clip = { plane: worldPlane(node), cap: node.clip.cap }
     // a dissolving node takes its share of what those above have left
@@ -411,14 +421,19 @@ export function collect(scene, camera, { display = true, labels = display, light
         frame.stats.culled++
       }
     } else if (node.isLabel) {
-      if (!labels) return
+      if (!labels) {
+        if (!shown) unseen--
+        return
+      }
       const position = node.worldPosition
       // a label under a dissolving node fades with it
       frame.labels.push({ key: node, node, index: null, text: node.text, content: node.content, style: node, fade: left < 1 ? (node.fade ?? 1) * left : node.fade, position, ...project(position, viewProjection, view, projection[5]) })
     } else if (node.lightKind) {
-      addLight(/** @type {Light} */ (node))
+      // a light that isn't shown gives no light, rehearsal or not
+      if (!unseen) addLight(/** @type {Light} */ (node))
     }
     for (const child of node.children) visit(child, clip, outline, left, through)
+    if (!shown) unseen--
   }
 
   /** A light, as its frame entry - unless its group is full. @param {any} node */
@@ -433,7 +448,8 @@ export function collect(scene, camera, { display = true, labels = display, light
     }
     frame.lights.push(node.toFrameLight())
   }
-  visit(scene, null, null, 1, null)
+  visit(scene, null, null, rehearse?.dissolve ? 0.5 : 1, null)
+  rehearsing = false
   frame.outlines = frame.outlines.filter((o) => o.items.length)
   frame.silhouettes = frame.silhouettes.filter((s) => s.items.length)
   for (const [clip, items] of capped) frame.caps.push(capOf(clip, items))
@@ -464,6 +480,9 @@ export function collect(scene, camera, { display = true, labels = display, light
  * @property {Box3[]} receiverBoxes every receiver's
  * @property {Box3[]} onlyBoxes those of the receivers that don't cast
  */
+
+/** A rehearsal frame is being collected (collect's `rehearse`): drawItem culls nothing. */
+let rehearsing = false
 
 /** Candidates' lists not in use: one, unless a frame is collected while another is. @type {ShadowCandidates[]} */
 const CANDIDATES = []
@@ -777,7 +796,7 @@ function drawItem(node, view, planes, clip, dissolve) {
   if (dissolve >= 1) return null
   const { geometry, material, worldMatrix } = node
   const instances = isInstanced(node) ? /** @type {InstancedMesh} */ (node) : null
-  if (instances && instances.count === 0) return null
+  if (instances && instances.count === 0 && !rehearsing) return null
   if (!geometry.vertexCount) return null
 
   // its local bounds - a skinned or morphed mesh's are those of its current pose
@@ -793,7 +812,7 @@ function drawItem(node, view, planes, clip, dissolve) {
   // that moves vertices is culled by its padded bounds, or - without them - not at all
   const hooks = material.shader?.vertex ? material.shader : null
   const pad = hooks ? hooks.bounds : 0
-  if (planes && node.frustumCulled && !instances && pad !== null && !sphereInFrustum(planes, center, radius * scale + pad)) return null
+  if (planes && !rehearsing && node.frustumCulled && !instances && pad !== null && !sphereInFrustum(planes, center, radius * scale + pad)) return null
   // all of it on the cut-away side of a clip - points and lines aren't cut, so they stay; Gaussian
   // splats are, by their centres
   const cuts = clip && (node.drawMode === 'triangles' || /** @type {any} */ (node).isSplats) ? clip : null
@@ -805,7 +824,7 @@ function drawItem(node, view, planes, clip, dissolve) {
   // distance in front of the camera, along its view direction
   const depth = -(view[2] * center[0] + view[6] * center[1] + view[10] * center[2] + view[14])
   // its bounding sphere, kept for later culls - picking culls round the pointer
-  const reach = !instances && node.frustumCulled && typeof pad === 'number' ? radius * scale + pad : -1
+  const reach = !rehearsing && !instances && node.frustumCulled && typeof pad === 'number' ? radius * scale + pad : -1
   return { node, geometry, material, worldMatrix, instances, depth, clip: cuts, dissolve, x: center[0], y: center[1], z: center[2], reach, group: null }
 }
 

@@ -61,6 +61,11 @@ export class Programs {
     return this.#cache.size
   }
 
+  /** soon() waits for a program, as ready() does: set for a frame that must be drawn whole. */
+  wait = false
+  /** How many times soon() has had nothing ready to give: a frame, or a pick, reads how far it rose. */
+  pending = 0
+
   /** Programs started but not finished compiling. */
   get compiling() {
     let n = 0
@@ -98,6 +103,26 @@ export class Programs {
     const p = this.get(kind, defines, sources, hooks)
     if (!p.ready) this.#finish(/** @type {Building} */ (p))
     return p
+  }
+
+  /**
+   * A program if it has finished compiling, else null - for a pass that draws many things, each with
+   * a program of its own: what isn't ready is left out of this frame, counted in `pending`, and drawn
+   * once it is, so a shape met for the first time doesn't hold the page up while it compiles. With
+   * `wait` set - a picture that must be whole - it waits instead, as ready() does.
+   * @param {ShaderKind | string} kind @param {string[]} defines @param {[string, string]} [sources]
+   * @param {HookSource | null} [hooks]
+   * @returns {Program | null}
+   */
+  soon(kind, defines, sources, hooks = null) {
+    const p = this.get(kind, defines, sources, hooks)
+    if (p.ready || this.isReady(p)) return p
+    if (this.wait) {
+      this.#finish(/** @type {Building} */ (p))
+      return p
+    }
+    this.pending++
+    return null
   }
 
   /**

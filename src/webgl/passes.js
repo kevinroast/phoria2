@@ -71,7 +71,7 @@ function spotShape(light, viewProjection) {
 
 /**
  * A depth pass's program for a kind of caster, and what drawing with it needs.
- * @typedef {{ program: Program | null, hook: Hook | null, cutout: boolean }} DepthChoice
+ * @typedef {{ program: Program | null, hook: Hook | null, cutout: boolean, pending?: boolean }} DepthChoice
  */
 
 
@@ -408,6 +408,11 @@ export class Passes {
   /** A point light's shadow: a depth cube, a framebuffer a face. @type {{ texture: WebGLTexture, framebuffers: WebGLFramebuffer[] } | null} */ #pointShadow = null
   /** What each shadow map was last drawn from: a map whose inputs are the same is kept (drawn.js). */
   #drawn = { sun: new DrawnFrom(), spots: new DrawnFrom(), point: new DrawnFrom() }
+
+  /** The shadow maps are drawn afresh next frame: a caster was left out of them, its program still compiling. */
+  forgetShadows() {
+    for (const drawn of Object.values(this.#drawn)) drawn.forget()
+  }
   /**
    * A depth pass's programs, by material then shapePlacement - a dozen materials can cover thousands
    * of casters. Made again by each pass.
@@ -781,7 +786,7 @@ export class Passes {
       let choice = placed < 0 ? undefined : choices.get(material)?.[placed]
       if (!choice) {
         choice = this.#depthChoice(item, !!normals, filter)
-        if (placed >= 0) {
+        if (placed >= 0 && !choice.pending) {
           let row = choices.get(material)
           if (!row) choices.set(material, row = [])
           row[placed] = choice
@@ -843,8 +848,9 @@ export class Passes {
       if (material.flatShading) defines.push('FLAT_SHADING')
       glassMapDefines(item, defines)
     }
-    const program = this.programs.ready('depth', defines, DEPTH, hook?.source)
-    return { program: program.failed ? null : program, hook, cutout }
+    // still compiling: left out of this pass, and asked for again at the next
+    const program = this.programs.soon('depth', defines, DEPTH, hook?.source)
+    return { program: !program || program.failed ? null : program, hook, cutout, pending: !program }
   }
 
 /**
@@ -885,8 +891,9 @@ export class Passes {
         // round the shape as drawn: moved by its hooks, with a cut-out's holes
         const { defines, hook, cutout } = shapeDefines(item, false)
         if (occlude) defines.push('OCCLUDE')
-        const program = smooth ? this.programs.ready('outline-cover', defines, OUTLINE_COVER, hook?.source) : this.programs.ready('outline-mask', defines, OUTLINE_MASK, hook?.source)
-        if (program.failed) continue
+        // a shape still compiling is left out of the line for a frame or two
+        const program = smooth ? this.programs.soon('outline-cover', defines, OUTLINE_COVER, hook?.source) : this.programs.soon('outline-mask', defines, OUTLINE_MASK, hook?.source)
+        if (!program || program.failed) continue
         this.programs.bound.useProgram(program.program)
         if (hook) setHookUniforms(program, item.material, frame.time ?? 0, frame.camera.position, (t) => this.resources.texture(t))
         program.set('uViewProjection', frame.camera.viewProjection)
@@ -915,21 +922,21 @@ export class Passes {
     // widened sideways
     gl.bindFramebuffer(gl.FRAMEBUFFER, targets.wide.framebuffer)
     gl.clear(gl.COLOR_BUFFER_BIT)
-    if (targets.coverage) {
-      const widen = this.programs.ready('outline-smooth-widen', [], OUTLINE_SMOOTH_WIDEN)
+    // the widening's own program compiles in the background the first time: no line until it has
+    const widen = targets.coverage ? this.programs.soon('outline-smooth-widen', [], OUTLINE_SMOOTH_WIDEN) : this.programs.soon('outline-widen', [], OUTLINE_WIDEN)
+    if (widen) {
       this.programs.bound.useProgram(widen.program)
-      widen.set('uMask', targets.mask.texture)
-      widen.set('uCoverage', targets.coverage.texture)
-      widen.set('uTexel', [1 / width, 1 / height])
+      if (targets.coverage) {
+        widen.set('uMask', targets.mask.texture)
+        widen.set('uCoverage', targets.coverage.texture)
+        widen.set('uTexel', [1 / width, 1 / height])
+      } else {
+        widen.set('uSource', targets.mask.texture)
+        widen.set('uStep', [1 / width, 0])
+      }
       widen.set('uRadius', radius)
-    } else {
-      const widen = this.programs.ready('outline-widen', [], OUTLINE_WIDEN)
-      this.programs.bound.useProgram(widen.program)
-      widen.set('uSource', targets.mask.texture)
-      widen.set('uStep', [1 / width, 0])
-      widen.set('uRadius', radius)
+      this.programs.drawFullscreen()
     }
-    this.programs.drawFullscreen()
     gl.depthMask(true)
     gl.enable(gl.DEPTH_TEST)
     gl.bindFramebuffer(gl.FRAMEBUFFER, null)
@@ -944,8 +951,9 @@ export class Passes {
   outlineComposite(outline, linear = false) {
     const gl = this.gl
     const defines = linear ? ['LINEAR_OUTPUT'] : []
+    const program = outline.coverage ? this.programs.soon('outline-smooth-composite', defines, OUTLINE_SMOOTH_COMPOSITE) : this.programs.soon('outline-composite', defines, OUTLINE_COMPOSITE)
+    if (!program) return
     if (outline.coverage) {
-      const program = this.programs.ready('outline-smooth-composite', defines, OUTLINE_SMOOTH_COMPOSITE)
       this.programs.bound.useProgram(program.program)
       program.set('uNearest', outline.wide)
       program.set('uMask', outline.mask)
@@ -953,7 +961,6 @@ export class Passes {
       program.set('uTexel', [1 / outline.width, 1 / outline.height])
       program.set('uRadius', outline.radius)
     } else {
-      const program = this.programs.ready('outline-composite', defines, OUTLINE_COMPOSITE)
       this.programs.bound.useProgram(program.program)
       program.set('uSource', outline.wide)
       program.set('uMask', outline.mask)

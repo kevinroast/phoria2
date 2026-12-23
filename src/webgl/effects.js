@@ -294,6 +294,11 @@ export class Effects {
   /** What the ground shadow was last drawn from: while that is the same, it is kept (drawn.js). */
   #groundDrawn = new DrawnFrom()
 
+  /** The ground shadow is drawn afresh next frame: a caster was left out of it, its program still compiling. */
+  forgetGround() {
+    this.#groundDrawn.forget()
+  }
+
   /**
    * Ambient occlusion for this frame, before the picture is drawn: the solids' depth and normals at
    * half size, the occlusion from them, blurred.
