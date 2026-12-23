@@ -1443,6 +1443,10 @@ void main() {
   if (!gl_FrontFacing) n = -n;
 #endif
   vec3 surfaceNormal = n;
+#if defined(NORMAL_MAP) && !defined(TRIPLANAR)
+  // how far the map's normals spread within this pixel - found where the map is read, below
+  float mapSpread = 0.0;
+#endif
 #ifdef CLEARCOAT
   // the coat's own normal: the surface's as modelled, under any normal map of the base - or the coat's map's
   vec3 coatNormal = surfaceNormal;
@@ -1465,6 +1469,12 @@ void main() {
   // tangent space from the map's own UVs, so it turns with a rotated map
   vec2 normalUv = uNormalMapCoord;
   vec3 m = texture(uNormalMap, normalUv).xyz * 2.0 - 1.0;
+  // Seen small, a map's normals are averaged by its mip levels, and the average of normals that
+  // disagree is shorter than any of them: how much shorter is how widely they spread (Toksvig). Seen
+  // close - one texel over many pixels - it is whole, and nothing is spread. (A little short is the
+  // map's 8 bits, not spread.)
+  float mapLength = length(m);
+  mapSpread = 2.0 * max(0.98 - mapLength, 0.0) / max(mapLength, 0.05) * abs(uNormalScale.x * uNormalScale.y);
   m.xy *= uNormalScale;
   n = perturbNormal(n, m, normalUv);
 #endif
@@ -1556,14 +1566,22 @@ void main() {
 #endif
   roughness = clamp(roughness, 0.04, 1.0);
 #if defined(NORMAL_MAP) || defined(BUMP_MAP)
-  // A map's relief finer than a pixel throws glints that flick on and off as the thing turns: where
-  // the mapped normal changes fast across the pixel, the highlight is widened to cover the spread
-  // (Tokuyoshi and Kaplanyan, "Improved Geometric Specular Antialiasing") - a sparkle becomes a
-  // sheen. Capped, so a hard edge in the map can't turn a surface matt; nothing where the normal is
-  // steady, so a map seen close is as sharp as it was.
+  // A map's relief finer than a pixel throws glints that flick on and off as the thing turns: the
+  // highlight is widened to cover how far the normals spread within the pixel - a sparkle becomes a
+  // sheen. Capped, so a hard edge in the map can't turn a surface matt; nothing where a map is seen
+  // close, so it is as sharp as it was.
   {
+#if defined(NORMAL_MAP) && !defined(TRIPLANAR) && !defined(BUMP_MAP)
+    // a normal map's own spread, from its mip levels: steady from pixel to pixel. (From how the
+    // normal differs between neighbouring pixels - below - a flake map seen close, each flake a few
+    // pixels, was widened here and not there, in blotches the shape of the mesh's triangles.)
+    float spread = min(mapSpread, 0.18);
+#else
+    // relief from heights or three projections has no such length: from how fast the normal changes
+    // across the pixel (Tokuyoshi and Kaplanyan, "Improved Geometric Specular Antialiasing")
     vec3 nx = dFdx(n), ny = dFdy(n);
     float spread = min(0.5 * (dot(nx, nx) + dot(ny, ny)), 0.18);
+#endif
     float a2 = roughness * roughness;
     roughness = sqrt(sqrt(min(a2 * a2 + spread, 1.0)));
   }
