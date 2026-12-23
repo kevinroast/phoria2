@@ -300,6 +300,8 @@ function worldBox(i) {
  * @returns {FrameDescription}
  */
 export function collect(scene, camera, { display = true, labels = display, lightSample = null, rehearse = null } = {}) {
+  // put back after: a frame collected while another is (a handler that draws) mustn't change this one's
+  const wasRehearsing = rehearsing
   rehearsing = !!rehearse
   // how many nodes above the one being visited aren't shown: a rehearsal goes on into them
   let unseen = 0
@@ -365,8 +367,9 @@ export function collect(scene, camera, { display = true, labels = display, light
     }
     // the nearest clip cuts this subtree
     if (node.clip) clip = { plane: worldPlane(node), cap: node.clip.cap }
-    // a dissolving node takes its share of what those above have left
-    if (node.dissolve) left *= 1 - node.dissolve
+    // a dissolving node takes its share of what those above have left - but a rehearsal draws one that
+    // has gone altogether as it will be when it comes back
+    if (node.dissolve && !(rehearsing && node.dissolve >= 1)) left *= 1 - node.dissolve
     // what the view shows on top of the picture - outlines, overlays, interaction - only on screen
     if (display) {
       // an outline goes round everything under the node that asks for it
@@ -448,8 +451,11 @@ export function collect(scene, camera, { display = true, labels = display, light
     }
     frame.lights.push(node.toFrameLight())
   }
-  visit(scene, null, null, rehearse?.dissolve ? 0.5 : 1, null)
-  rehearsing = false
+  try {
+    visit(scene, null, null, rehearse?.dissolve ? 0.5 : 1, null)
+  } finally {
+    rehearsing = wasRehearsing
+  }
   frame.outlines = frame.outlines.filter((o) => o.items.length)
   frame.silhouettes = frame.silhouettes.filter((s) => s.items.length)
   for (const [clip, items] of capped) frame.caps.push(capOf(clip, items))

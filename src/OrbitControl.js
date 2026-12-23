@@ -313,8 +313,9 @@ export class OrbitControl {
    * @param {{ duration?: number }} [options]
    */
   moveTo(point, { duration = 0 } = {}) {
-    const t = this.target
-    const by = new Vec3(point[0] - t[0], this.pan === 'ground' ? 0 : point[1] - t[1], point[2] - t[2])
+    // from where the target is without the shake's throw, which comes off again
+    const t = this.target, off = this.#shaken
+    const by = new Vec3(point[0] - (t[0] - off[0]), this.pan === 'ground' ? 0 : point[1] - (t[1] - off[1]), point[2] - (t[2] - off[2]))
     this.#flight = null
     if (duration > 0 && Number.isFinite(duration) && performance.now() - this.#lastUpdate < UNDRIVEN_MS) this.#flight = { by, duration, t: 0 }
     else this.#moveTarget(by)

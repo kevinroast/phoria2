@@ -422,6 +422,18 @@ describe('moving, zooming and shaking over time', () => {
     expect(round(flat.camera.height)).toBe(16)
   })
 
+  it('moves to the point itself when asked in the middle of a shake', () => {
+    const { control, camera } = orbit({ smoothing: 0 })
+    control.update(0)
+    control.shake(40, { duration: 0.5 })
+    control.update(0.05)
+    // the shake has the target off where it would be
+    expect(Math.hypot(...camera.target)).toBeGreaterThan(0.01)
+    control.moveTo([4, 0, -6], { duration: 0.2 })
+    for (let i = 0; i < 12; i++) control.update(0.1)
+    expect(Array.from(camera.target, (v) => Math.round(v * 1e4) / 1e4)).toEqual([4, 0, -6])
+  })
+
   it('shakes the view and comes back exactly, with a pan going on under it', () => {
     const { control, camera } = orbit({ smoothing: 0 })
     control.update(0)

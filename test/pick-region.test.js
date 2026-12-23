@@ -100,6 +100,27 @@ describe('the pick pass', () => {
 })
 
 describe('a pick that does not wait', () => {
+  it('gives no answer while a shape\'s pick program compiles, and says when it has', async () => {
+    const { gl, compiled } = fakeGL({ parallel: true })
+    const renderer = new WebGLRenderer({ canvas: fakeCanvas(gl) })
+    renderer.setSize(640, 640)
+    const scene = new Scene()
+    scene.add(new Mesh({ geometry: box(1) }))
+    let ready = 0
+    renderer.onReady = () => ready++
+    let frame = renderer.render(scene, camera())
+    renderer.pick(frame, 320, 320)
+    await vi.waitFor(() => expect(ready).toBeGreaterThan(0))
+    frame = renderer.render(scene, camera())
+    // the picking code is here, its program for a mesh not yet: neither pick answers
+    expect(renderer.pickAsync(frame, 320, 320)).toBeUndefined()
+    expect(renderer.pick(frame, 320, 320)).toBeUndefined()
+    const before = ready
+    compiled.done = true
+    await vi.waitFor(() => expect(ready).toBeGreaterThan(before))
+    expect(renderer.pick(frame, 320, 320)).not.toBeUndefined()
+  })
+
   it('reads back into new storage each time - one buffer, never written twice before it is read', async () => {
     const { gl } = fakeGL()
     /** @type {any[][]} */

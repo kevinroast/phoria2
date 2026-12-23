@@ -28,6 +28,13 @@ describe('a rehearsal frame', () => {
     expect(frame.opaque.every((i) => i.dissolve === 0)).toBe(true)
     // and all of it part dissolved, for that program of each
     expect(collect(scene, camera(), { display: false, rehearse: { dissolve: true } }).opaque.every((i) => i.dissolve === 0.5)).toBe(true)
+    // one dissolved right away is rehearsed as it will be when it comes back
+    const gone = scene.add(new Mesh({ geometry: box(), dissolve: 1 }))
+    scene.updateWorldTree()
+    expect(collect(scene, camera()).opaque.map((i) => i.node)).not.toContain(gone)
+    expect(collect(scene, camera(), { display: false, rehearse: {} }).opaque.find((i) => i.node === gone)?.dissolve).toBe(0)
+    expect(collect(scene, camera(), { display: false, rehearse: { dissolve: true } }).opaque.find((i) => i.node === gone)?.dissolve).toBe(0.5)
+    scene.remove(gone)
     // the next frame is a plain one again
     expect(collect(scene, camera()).opaque).toEqual([])
   })

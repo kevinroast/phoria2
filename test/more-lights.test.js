@@ -73,4 +73,34 @@ describe('many small lights', () => {
       0, 5, 0, 6, 1, 1, 1, 0.5, 0, -1, 0, round(Math.cos(Math.PI / 6)),
     ] })
   })
+
+  it('makes the texture again on a context that was lost and restored', () => {
+    /** @type {Record<string, (e: any) => void>} */
+    const on = {}
+    const { gl } = fakeGL()
+    let made = 0, updated = 0
+    const texImage2D = gl.texImage2D, texSubImage2D = gl.texSubImage2D
+    gl.texImage2D = (...args) => {
+      if (args[2] === gl.RGBA32F && args[3] === 3) made++
+      return texImage2D(...args)
+    }
+    gl.texSubImage2D = (...args) => {
+      if (args[4] === 3 && args[7] === gl.FLOAT) updated++
+      return texSubImage2D?.(...args)
+    }
+    const canvas = { ...fakeCanvas(gl), addEventListener: (/** @type {string} */ type, /** @type {any} */ fn) => { on[type] = fn } }
+    const renderer = new WebGLRenderer({ canvas })
+    renderer.setSize(10, 10)
+    const scene = new Scene()
+    scene.add(new Mesh({ geometry: box() }))
+    for (let i = 0; i < 6; i++) scene.add(new PointLight({ position: [i, 5, 0], range: 4 }))
+    renderer.render(scene, camera())
+    renderer.render(scene, camera())
+    expect([made, updated]).toEqual([1, 1])
+    on.webglcontextlost({ preventDefault() {} })
+    on.webglcontextrestored({})
+    renderer.render(scene, camera())
+    // the old texture went with the old context: a new one, not an update of what is gone
+    expect([made, updated]).toEqual([2, 1])
+  })
 })

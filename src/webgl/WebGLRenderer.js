@@ -1087,8 +1087,14 @@ export class WebGLRenderer {
     const picker = gpu.loadPicker()
     if (!picker) return undefined
     gpu.resources.owner = this
-    const r = this.pixelRatio
-    return picker.pickAsync(frame, x * r, y * r, this.canvas.width, this.canvas.height, r)
+    const r = this.pixelRatio, programs = gpu.programs, before = programs.pending
+    const request = picker.pickAsync(frame, x * r, y * r, this.canvas.width, this.canvas.height, r)
+    // a shape's pick program is still compiling, so it was left out: no answer to trust - as pick()
+    if (programs.pending > before) {
+      gpu.whenCompiled()
+      return undefined
+    }
+    return request
   }
 
   /**

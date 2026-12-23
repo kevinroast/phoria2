@@ -892,6 +892,7 @@ export class Resources {
     this.#renderTargets = new WeakMap()
     this.#joints = new WeakMap()
     this.#morphs = new WeakMap()
+    this.#lights = null
     this.#usedBy = new WeakMap()
     this.#white = null
     this.#corners = null
