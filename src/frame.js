@@ -293,16 +293,18 @@ function worldBox(i) {
  * square: each casting light is moved there across its size, its shadow sharp (refine.js sampleLight).
  * @param {Scene} scene
  * @param {Camera} camera
- * @param {{ display?: boolean, labels?: boolean, lightSample?: [number, number] | null, rehearse?: { dissolve?: boolean } | null }} [options]
+ * @param {{ display?: boolean, labels?: boolean, lightSample?: [number, number] | null, rehearse?: { dissolve?: boolean | Set<any> } | null }} [options]
  *   `rehearse`: a frame of everything the scene could come to draw, for View.prepare() - hidden drawables
  *   and those a showFrom turns away too, nothing culled, an InstancedMesh with no instances yet; with
- *   `dissolve`, all of it part dissolved. Lights stay as they are: how many there are is compiled in
+ *   `dissolve`, all of it part dissolved - or, given a set of nodes, only what is under those. Lights stay as they are: how many there are is compiled in
  * @returns {FrameDescription}
  */
 export function collect(scene, camera, { display = true, labels = display, lightSample = null, rehearse = null } = {}) {
   // put back after: a frame collected while another is (a handler that draws) mustn't change this one's
   const wasRehearsing = rehearsing
   rehearsing = !!rehearse
+  // a rehearsal of only some nodes dissolving: those
+  const dissolving = rehearse?.dissolve instanceof Set ? rehearse.dissolve : null
   // how many nodes above the one being visited aren't shown: a rehearsal goes on into them
   let unseen = 0
   camera.updateWorld()
@@ -370,6 +372,7 @@ export function collect(scene, camera, { display = true, labels = display, light
     // a dissolving node takes its share of what those above have left - but a rehearsal draws one that
     // has gone altogether as it will be when it comes back
     if (node.dissolve && !(rehearsing && node.dissolve >= 1)) left *= 1 - node.dissolve
+    if (dissolving?.has(node)) left *= 0.5
     // what the view shows on top of the picture - outlines, overlays, interaction - only on screen
     if (display) {
       // an outline goes round everything under the node that asks for it
@@ -452,7 +455,7 @@ export function collect(scene, camera, { display = true, labels = display, light
     frame.lights.push(node.toFrameLight())
   }
   try {
-    visit(scene, null, null, rehearse?.dissolve ? 0.5 : 1, null)
+    visit(scene, null, null, rehearse?.dissolve === true ? 0.5 : 1, null)
   } finally {
     rehearsing = wasRehearsing
   }

@@ -132,6 +132,8 @@ const wakeText = () => {
 /** @typedef {'click' | 'hover'} ViewEvent */
 /** @typedef {(hit: Hit | null, event: PointerEvent | MouseEvent | null) => void} ViewHandler */
 
+/** What View.prepare() can ready besides the scene as it is. @typedef {'dissolve' | 'outline' | 'silhouette'} PrepareAlso */
+const PREPARE_ALSO = /** @type {PrepareAlso[]} */ (['dissolve', 'outline', 'silhouette'])
 const OPTIONS = ['canvas', 'scene', 'camera', 'orbit', 'background', 'renderMode', 'framing', 'highlight', 'tooltip', 'pixelRatio',
   'antialias', 'outlineAntialias', 'context', 'toneMapping', 'exposure', 'bloom', 'ambientOcclusion', 'groundShadow', 'fxaa', 'refine', 'autoLight', 'maxDelta', 'reducedMotion',
   'keyboard', 'description', 'debug', 'labels', 'update']
@@ -484,7 +486,7 @@ export class View {
   /**
    * What the view draws now: the scene as the camera sees it, lit (by the auto lights, if it has none),
    * at the view's time, with the hover highlight - the one place a plain frame and a refine sample are
-   * made. @param {{ labels?: boolean, lightSample?: [number, number], rehearse?: { dissolve?: boolean } }} [options] as collect's
+   * made. @param {{ labels?: boolean, lightSample?: [number, number], rehearse?: { dissolve?: boolean | Set<any> } }} [options] as collect's
    * @returns {FrameDescription}
    */
   #collect(options) {
@@ -923,22 +925,51 @@ export class View {
    * first (hidden is fine), and name in `also` what nodes will be given later. A material nothing
    * wears yet, or a different number of lights, still compiles when it is first met - without
    * holding the page up, as ever.
-   * @param {{ also?: ('dissolve' | 'outline' | 'silhouette')[], pick?: boolean, onProgress?: (done: number, total: number) => void }} [options]
-   *   `also`: prepare every drawable as it would be dissolving, outlined or shown as a silhouette too;
+   *
+   * Each thing in `also` is a shader more for every shape, so where only some of the scene will ever
+   * dissolve or be outlined, say which - the nodes it is under - and the wait is shorter:
+   *
+   *     await view.prepare({ also: { dissolve: [units], outline: [units] } })
+   * @param {{ also?: PrepareAlso[] | Partial<Record<PrepareAlso, true | Node[]>>, pick?: boolean, onProgress?: (done: number, total: number) => void }} [options]
+   *   `also`: prepare drawables as they would be dissolving, outlined or shown as a silhouette too - a
+   *   list of those for every drawable, or each with the nodes whose subtrees it is for (true: all);
    *   `pick`: for hover, click and tooltips as well (default true); `onProgress`: called as programs
    *   finish, with how many are done of how many there are so far
    * @returns {Promise<View>}
    */
   async prepare({ also = [], pick = true, onProgress } = {}) {
-    for (const what of also) checkOneOf('View', 'prepare: also', what, ['dissolve', 'outline', 'silhouette'])
+    // each extra, with the nodes it is for - null for everything
+    /** @type {[PrepareAlso, Set<Node> | null][]} */
+    const extras = []
+    if (Array.isArray(also)) for (const what of also) extras.push([checkOneOf('View', 'prepare: also', what, PREPARE_ALSO), null])
+    else if (also && typeof also === 'object') {
+      for (const [what, nodes] of Object.entries(also)) {
+        checkOneOf('View', 'prepare: also', what, PREPARE_ALSO)
+        if (nodes === true) extras.push([/** @type {PrepareAlso} */ (what), null])
+        else if (Array.isArray(nodes) && nodes.every((n) => typeof n?.shownTo === 'function')) {
+          if (nodes.length) extras.push([/** @type {PrepareAlso} */ (what), new Set(nodes)])
+        } else fail('View', `prepare: also.${what} is true or a list of nodes, got ${describe(nodes)}`)
+      }
+    } else fail('View', `prepare: 'also' is a list such as ['dissolve', 'outline'], or { dissolve: [nodes], outline: [nodes] }, got ${describe(also)}`)
+    /** Is a drawable under one of these nodes? @param {any} node @param {Set<Node>} under */
+    const within = (node, under) => {
+      for (let n = node; n; n = n.parent) if (under.has(n)) return true
+      return false
+    }
+    // the scene as it is, then once for each extra - and an outline or a silhouette again round what
+    // is dissolving, where that is asked for too: a fading thing can be outlined
+    const dissolve = extras.find(([what]) => what === 'dissolve')
+    /** @type {[PrepareAlso | null, Set<Node> | null, (Set<Node> | true)?][]} */
+    const passes = [[null, null], ...extras]
+    if (dissolve) for (const [what, under] of extras) if (what !== 'dissolve') passes.push([what, under, dissolve[1] ?? true])
     await this.scene.ready
     const tint = /** @type {any} */ (new Color('#ffffff'))
     while (!this.#disposed && !this.renderer.gl?.isContextLost?.()) {
       let waiting = 0
-      for (const what of [null, ...also]) {
+      for (const [what, under, fading] of passes) {
         // with the view's own lights, as its pictures have: how many there are is compiled in
-        const frame = this.#collect({ labels: false, rehearse: { dissolve: what === 'dissolve' } })
-        const solids = () => [...frame.opaque, ...frame.transparent].filter((item) => /** @type {any} */ (item.node).drawMode === 'triangles')
+        const frame = this.#collect({ labels: false, rehearse: { dissolve: what === 'dissolve' ? under ?? true : fading ?? false } })
+        const solids = () => [...frame.opaque, ...frame.transparent].filter((item) => /** @type {any} */ (item.node).drawMode === 'triangles' && (!under || within(item.node, under)))
         if (what === 'outline') frame.outlines.push({ color: tint, width: 2, occlude: false, items: solids() })
         if (what === 'silhouette') frame.silhouettes.push({ color: tint, opacity: 0.5, items: solids() })
         this.#draw(frame, { wait: false, text: null })

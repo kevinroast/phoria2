@@ -63,7 +63,39 @@ describe('View.prepare', () => {
     view.dispose()
   })
 
+  it('readies an extra for only the nodes named, and so makes fewer programs', async () => {
+    const build = () => {
+      const view = new View({ canvas: page.canvas(), renderMode: 'manual' })
+      const land = view.scene.add(new Group())
+      land.add(new Mesh({ geometry: box() }))
+      land.add(new InstancedMesh({ geometry: box(), count: 2 }))
+      const units = view.scene.add(new Group())
+      const unit = units.add(new Mesh({ geometry: box() }))
+      return { view, land, units, unit }
+    }
+    const all = build()
+    await all.view.prepare({ also: ['dissolve', 'outline'] })
+    const some = build()
+    await some.view.prepare({ also: { dissolve: [some.units], outline: [some.units] } })
+    expect(some.view.renderer.info.programs).toBeLessThan(all.view.renderer.info.programs)
+    // what was named is ready: dissolving and outlining it compiles nothing new
+    const before = some.view.renderer.info.programs
+    some.unit.dissolve = 0.5
+    some.units.outline = '#fff'
+    some.view.render()
+    expect(some.view.renderer.info.programs).toBe(before)
+    // true is everything, as the list is
+    const whole = build()
+    await whole.view.prepare({ also: { dissolve: true, outline: true } })
+    expect(whole.view.renderer.info.programs).toBe(all.view.renderer.info.programs)
+    for (const { view } of [all, some, whole]) view.dispose()
+  })
+
   it('refuses what it does not know', async () => {
+    const other = new View({ canvas: page.canvas(), renderMode: 'manual' })
+    await expect(other.prepare({ also: { dissolve: 'units' } })).rejects.toThrow('also.dissolve is true or a list of nodes')
+    await expect(other.prepare({ also: { glow: true } })).rejects.toThrow("'prepare: also'")
+    other.dispose()
     const view = new View({ canvas: page.canvas(), renderMode: 'manual' })
     await expect(view.prepare({ also: ['glow'] })).rejects.toThrow("'prepare: also'")
     view.dispose()
