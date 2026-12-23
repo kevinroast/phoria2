@@ -851,6 +851,21 @@ uniform vec2 uNormalScale;   // the map's strength across and up it - up negated
 ${sampler('uBumpMap', 'BUMP_MAP')}
 uniform float uBumpScale;
 #endif
+#if defined(AO_MAP) || defined(SSAO)
+// the share of light from all round reaching a crease whose walls are this colour: some of what they
+// block they pass on, tinted, so a red corner stays red rather than greying (Jimenez 2016, the
+// multi-bounce fit). 1 stays 1
+vec3 creaseLight(float open, vec3 albedo) {
+  vec3 a = 2.0404 * albedo - 0.3324, b = -4.7951 * albedo + 0.6417, c = 2.7552 * albedo + 0.6903;
+  return max(vec3(open), ((open * a + b) * open + c) * open);
+}
+// the share of a reflection that isn't blocked: a rough one dims as matt surfaces do; a polished one,
+// which sees one direction, less where seen face on and more edge on, where that direction skims the
+// surface (Lagarde and de Rousiers 2014). alpha: roughness squared
+float openReflection(float open, float NoV, float alpha) {
+  return clamp(pow(NoV + open, exp2(-16.0 * alpha - 1.0)) - 1.0 + open, 0.0, 1.0);
+}
+#endif
 #ifdef AO_MAP
 ${sampler('uAoMap', 'AO_MAP')}
 uniform float uAoMapIntensity;
@@ -1629,9 +1644,10 @@ ${RECT_LIGHTS}
 #ifdef TOON
   // a flat fill, so the tones stay flat: the light from all round, averaged over up and down
   vec3 indirect = diffuse * 0.5 * (irradianceAt(vec3(0.0, 1.0, 0.0)) + irradianceAt(vec3(0.0, -1.0, 0.0)));
+  vec3 ambientSpecular = vec3(0.0);
 #else
   vec3 ambientSpecular = reflected(r, n, roughness, irradiance) * brdf + scattered * irradiance;
-  vec3 indirect = diffuse * (1.0 - coated) * irradiance + ambientSpecular;
+  vec3 indirect = diffuse * (1.0 - coated) * irradiance;
 #endif
 #ifdef TRANSLUCENCY
   indirect += through * irradianceAt(-n);
@@ -1640,13 +1656,19 @@ ${RECT_LIGHTS}
   // light baked into a texture, as more light from all round
   indirect += diffuse * uLightMapTexel.rgb * uLightMapIntensity;
 #endif
+#if defined(AO_MAP) || defined(SSAO)
+  // how open this point is to the light from all round
+  float open = 1.0;
 #ifdef AO_MAP
-  indirect *= mix(1.0, uAoMapTexel.r, uAoMapIntensity);
+  open *= mix(1.0, uAoMapTexel.r, uAoMapIntensity);
 #endif
 #ifdef SSAO
-  indirect *= screenOcclusion();
+  open *= screenOcclusion();
 #endif
-  color += indirect + emissive;
+  indirect *= creaseLight(open, base.rgb);
+  ambientSpecular *= openReflection(open, NoV, roughness * roughness);
+#endif
+  color += indirect + ambientSpecular + emissive;
 #ifdef SHEEN
   // over the base, which loses a little of its light to it
   sheen += irradiance * sheenTint * sheenEnvironment(NoV, sheenRoughness);
@@ -1655,7 +1677,11 @@ ${RECT_LIGHTS}
 #ifdef CLEARCOAT
   // the coat's reflection, over the base - which loses the light the coat reflects away
   float coatNoV = clamp(abs(dot(coatNormal, v)), 1e-4, 1.0);
-  coat += reflected(reflect(-v, coatNormal), coatNormal, coatRoughness, irradiance) * envBRDF(vec3(0.04), 1.0, coatRoughness, coatNoV);
+  vec3 coatReflection = reflected(reflect(-v, coatNormal), coatNormal, coatRoughness, irradiance) * envBRDF(vec3(0.04), 1.0, coatRoughness, coatNoV);
+#if defined(AO_MAP) || defined(SSAO)
+  coatReflection *= openReflection(open, coatNoV, coatA);
+#endif
+  coat += coatReflection;
   color = color * (1.0 - coatAmount * F_Schlick(coatNoV, vec3(0.04), 1.0).x) + coat * coatAmount;
 #endif
 #ifdef TRANSMISSION

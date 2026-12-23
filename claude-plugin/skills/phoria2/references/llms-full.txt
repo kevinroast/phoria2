@@ -916,7 +916,9 @@ view.groundShadow = { opacity: 0.5, softness: 0.8 }   // change any time; false 
 - **`ambientOcclusion`** shades the creases - corners, gaps, under a lid, where things meet - from
   the picture's depth (screen-space, at half size). It dims only light from all round (ambient,
   hemisphere, environment), never the lights' direct light, and leaves unlit materials, points, lines
-  and see-through things alone - so chart colours stay true. `strength` (default 1; an inside corner
+  and see-through things alone - so chart colours stay true. A crease keeps its colour - light passed
+  between its walls is counted, so a red corner goes deep red, not grey - and polished surfaces'
+  reflections dim by their own measure, less than matt ones seen face on (`aoMap` works the same way). `strength` (default 1; an inside corner
   is about half in shade), `radius` in world units (default: a twentieth of the solids' size).
 - **`groundShadow`** is the product viewer's soft floor shadow: the solids seen from below the
   ground, darkest where they touch it, blurred - no light or shadow map needed, and it shows with or
