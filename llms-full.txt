@@ -1805,7 +1805,10 @@ renderer.frameCount                                // 1
 ```
 
 `renderer.lastFrame` describes what would have been drawn - handy to look at in a debugger, but its
-shape isn't part of the API and may change.
+shape isn't part of the API and may change. A view's frame - `view.lastFrame`, or what `view.render()`
+and `view.step()` return - is good until the view draws again: the next frame takes its draw lists
+over, leaving it empty, and reading it after that warns in the console. Read what you want from it
+before the next draw.
 
 ## Scenes as plain data
 

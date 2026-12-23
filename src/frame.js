@@ -280,9 +280,95 @@ function worldBox(i) {
  *   as most of the light goes through them
  * @property {Map<any, [FrameClip | null, number]>} cuts of the solids and the glassy, those a clip cuts or that
  *   are dissolving: the clip, and how far dissolved. Most are neither, and thousands of them need nothing kept
+ * @property {DrawItem[]} [records] internal: every draw item collect() made for this frame, when it was
+ *   asked to keep them for the next frame to take over (its `reuse` option) - see RECORDS below
+ * @property {number} [used] internal: how many of `records` this frame filled in
+ * @property {boolean} [stale] internal: a later frame has taken this one's draw items over: its lists are
+ *   empty, and nothing may be drawn or picked from it
+ * @property {number} [held] internal: how many are still reading this frame after it was drawn (holdFrame):
+ *   while any is, no later frame takes its draw items over
+ * @property {boolean} [passed] internal: a later frame was collected in this one's place while it was held -
+ *   so it is no longer the latest, and gives its draw items up when let go
+ * @property {{ spare: { records: DrawItem[], opaque: DrawItem[], transparent: DrawItem[] }[] }} [chain] internal:
+ *   shared by the frames that take each other over: the draw items held frames gave up when let go, for
+ *   later frames to use
  * @property {number} [stamp] @internal this frame's number: its materials' features (frameMask) are
  *   found once for it - by the sort here, and read again by the renderer
  */
+
+// RECORDS - how draw items are reused, and the rule that keeps it safe.
+//
+// A frame of thousands of meshes makes thousands of draw items, and made afresh every frame they are
+// most of what a frame leaves for the garbage collector. So a frame can take over the items of the
+// frame before it: collect()'s `reuse` option. Taken over, an item is written over in place - what
+// was the tank is now a tree - so nothing may read the old frame afterwards. Three things hold that:
+//
+// 1. One caller. Only View's own picture (#render) passes `reuse`, and only the frame it is about to
+//    replace as lastFrame. Every other frame - a refine sample, prepare()'s rehearsals, a render
+//    texture's, WebGLRenderer.render()'s - makes its own items, as collect() does when not asked.
+// 2. Holds. Whatever reads a frame after the call that drew it has returned - a hover pick whose
+//    answer comes back from the GPU later, explain() across its awaits - holds it (holdFrame) until
+//    it is done. A held frame is never taken over: the next frame makes its own items (or takes the
+//    spare ones below), and the held frame is marked `passed`. Let go of by its last holder, a
+//    passed frame goes stale and its items become the chain's spare, for the frame after - so a
+//    pointer that moves all the time, a pick out every frame, still makes no new items. A frame let
+//    go of that was never passed is still the latest, and is left whole.
+// 3. Stale frames are empty, and say so. A frame taken over is marked `stale` and its lists of draw
+//    items are emptied and frozen: read by mistake it has nothing in it, rather than another frame's
+//    things - and the read warns in the console, once (STALE_READ). The renderer refuses to draw or
+//    pick a stale frame; the View picks on the CPU instead. An app that keeps what view.render()
+//    gave it past the next draw is told the same way.
+//
+// Adding something that keeps a frame, or a draw item from one, past the next draw? Hold the frame.
+
+/** What reading a stale frame's lists says, once. */
+export const STALE_READ = "a frame was read after the view drew again: its draw lists are empty now - a frame from view.render(), view.step() or view.lastFrame is good until the next draw, so read it before then"
+/** How many times a stale frame's lists have been read - for the tests that nothing in the library does. */
+export const staleReads = { count: 0 }
+const EMPTY = Object.freeze([])
+/**
+ * A stale frame's lists: empty, not to be added to - and reading one says so, once, so a frame kept
+ * too long is heard of rather than quietly found empty. Nothing in the library reads a stale frame's
+ * lists: it asks `frame.stale` first.
+ * @type {any[]}
+ */
+const GONE = /** @type {any[]} */ (new Proxy(EMPTY, {
+  get(target, key, receiver) {
+    staleReads.count++
+    warnOnce(EMPTY, STALE_READ)
+    return Reflect.get(target, key, receiver)
+  },
+}))
+
+/**
+ * Keep a frame's draw items from being taken over by a later frame, while something reads it after
+ * the call that drew it has returned. Call what it returns when done - once.
+ * @param {FrameDescription} frame
+ * @returns {() => void}
+ */
+export function holdFrame(frame) {
+  frame.held = (frame.held ?? 0) + 1
+  let let_go = false
+  return () => {
+    if (let_go) return
+    let_go = true
+    frame.held = (frame.held ?? 1) - 1
+    // no longer the latest, and no one reading it: its items go to the frame after next
+    if (!frame.held && frame.passed && !frame.stale && frame.records && frame.chain) {
+      const used = frame.used ?? 0, lists = retire(frame)
+      for (let i = 0; i < used; i++) blank(lists.records[i])
+      // (a few sets at most are kept: as many as frames are ever held at once)
+      if (frame.chain.spare.length < SPARE_SETS) frame.chain.spare.push(lists)
+    }
+  }
+}
+
+/** How many sets of draw items given up by held frames are kept for later frames. */
+const SPARE_SETS = 4
+
+/** The draw items the frame being collected takes over and adds to, and how many it has taken; null: each is made anew. @type {DrawItem[] | null} */
+let pool = null
+let taken = 0
 
 /**
  * What to draw: everything visible, culled to the camera's view, sorted for drawing. Expects world
@@ -294,13 +380,26 @@ function worldBox(i) {
  * square: each casting light is moved there across its size, its shadow sharp (refine.js sampleLight).
  * @param {Scene} scene
  * @param {Camera} camera
- * @param {{ display?: boolean, labels?: boolean, lightSample?: [number, number] | null, rehearse?: { dissolve?: boolean | Set<any> } | null }} [options]
+ * @param {{ display?: boolean, labels?: boolean, lightSample?: [number, number] | null, rehearse?: { dissolve?: boolean | Set<any> } | null, reuse?: FrameDescription | null }} [options]
+ *   `reuse`: the frame this one replaces, whose draw items it takes over (see RECORDS above) - or null for
+ *   the first of such frames, which keeps its own for the next. Left out, nothing is kept or taken
  *   `rehearse`: a frame of everything the scene could come to draw, for View.prepare() - hidden drawables
  *   and those a showFrom turns away too, nothing culled, an InstancedMesh with no instances yet; with
  *   `dissolve`, all of it part dissolved - or, given a set of nodes, only what is under those. Lights stay as they are: how many there are is compiled in
  * @returns {FrameDescription}
  */
-export function collect(scene, camera, { display = true, labels = display, lightSample = null, rehearse = null } = {}) {
+export function collect(scene, camera, { display = true, labels = display, lightSample = null, rehearse = null, reuse } = {}) {
+  // the draw items to take over: the old frame's, unless something still reads it (or it has gone already)
+  const wasPool = pool, wasTaken = taken
+  const old = reuse && !reuse.stale && !reuse.held && reuse.records ? reuse : null
+  const before = old?.used ?? 0
+  const chain = reuse === undefined ? undefined : reuse?.chain ?? { spare: [] }
+  // held, so left as it is: this frame takes its place as the latest
+  if (reuse && !old && !reuse.stale) reuse.passed = true
+  // the old frame's own items; or, that one held or gone, those a held frame before it gave up
+  const lists = old ? retire(old) : chain?.spare.pop() ?? null
+  pool = reuse === undefined ? null : lists ? lists.records : []
+  taken = 0
   // put back after: a frame collected while another is (a handler that draws) mustn't change this one's
   const wasRehearsing = rehearsing
   rehearsing = !!rehearse
@@ -318,8 +417,8 @@ export function collect(scene, camera, { display = true, labels = display, light
   const frame = {
     camera: { view, projection, viewProjection, position: camera.worldPosition, near: camera.near, far: camera.far, camera },
     lights: [],
-    opaque: [],
-    transparent: [],
+    opaque: lists ? lists.opaque : [],
+    transparent: lists ? lists.transparent : [],
     labels: [],
     background: scene.background,
     environment: scene.environment,
@@ -345,6 +444,10 @@ export function collect(scene, camera, { display = true, labels = display, light
     glassy: [],
     cuts: new Map(),
     scene,
+    stale: false,
+    held: 0,
+    passed: false,
+    chain,
   }
   // lights in each limited group so far
   const inGroup = { directional: 0, punctual: 0, rect: 0 }
@@ -460,15 +563,28 @@ export function collect(scene, camera, { display = true, labels = display, light
     frame.lights.push(node.toFrameLight())
   }
   try {
-    visit(scene, null, null, rehearse?.dissolve === true ? 0.5 : 1, null)
+    try {
+      visit(scene, null, null, rehearse?.dissolve === true ? 0.5 : 1, null)
+    } finally {
+      rehearsing = wasRehearsing
+    }
+    frame.outlines = frame.outlines.filter((o) => o.items.length)
+    frame.silhouettes = frame.silhouettes.filter((s) => s.items.length)
+    for (const [clip, items] of capped) frame.caps.push(capOf(clip, items))
+    // the shadows' casters the camera doesn't see are draw items too: made here, while the pool is this frame's
+    shadowsOf(frame, found, view, scene, lightSample)
+    if (pool) {
+      frame.records = pool
+      frame.used = taken
+      // those the frame before filled in and this one didn't need: kept for a later frame, pointing at nothing
+      for (let i = taken; i < before; i++) blank(pool[i])
+    }
   } finally {
-    rehearsing = wasRehearsing
+    // whatever happened, a draw item made after this - a ground shadow's, by the renderer - is its own
+    pool = wasPool
+    taken = wasTaken
   }
-  frame.outlines = frame.outlines.filter((o) => o.items.length)
-  frame.silhouettes = frame.silhouettes.filter((s) => s.items.length)
-  for (const [clip, items] of capped) frame.caps.push(capOf(clip, items))
 
-  shadowsOf(frame, found, view, scene, lightSample)
   release(found)
   sortDraws(frame)
   return frame
@@ -845,7 +961,48 @@ function drawItem(node, view, planes, clip, dissolve) {
   const depth = -(view[2] * center[0] + view[6] * center[1] + view[10] * center[2] + view[14])
   // its bounding sphere, kept for later culls - picking culls round the pointer
   const reach = !rehearsing && !instances && node.frustumCulled && typeof pad === 'number' ? radius * scale + pad : -1
-  return { node, geometry, material, worldMatrix, instances, depth, clip: cuts, dissolve, x: center[0], y: center[1], z: center[2], reach, group: null }
+  if (!pool) return { node, geometry, material, worldMatrix, instances, depth, clip: cuts, dissolve, x: center[0], y: center[1], z: center[2], reach, group: null }
+  // one taken over from the frame before, every field written again - or a new one, kept for the next
+  if (taken === pool.length) pool.push({ node, geometry, material, worldMatrix, instances, depth, clip: cuts, dissolve, x: center[0], y: center[1], z: center[2], reach, group: null })
+  const item = pool[taken++]
+  item.node = node
+  item.geometry = geometry
+  item.material = material
+  item.worldMatrix = worldMatrix
+  item.instances = instances
+  item.depth = depth
+  item.clip = cuts
+  item.dissolve = dissolve
+  item.x = center[0]
+  item.y = center[1]
+  item.z = center[2]
+  item.reach = reach
+  item.group = null
+  return item
+}
+
+/**
+ * A frame given up to the one that replaces it: marked stale, its lists of draw items emptied and
+ * frozen, and those lists - with every item it made - handed over.
+ * @param {FrameDescription} old
+ * @returns {{ records: DrawItem[], opaque: DrawItem[], transparent: DrawItem[] }}
+ */
+function retire(old) {
+  const lists = { records: /** @type {DrawItem[]} */ (old.records), opaque: old.opaque, transparent: old.transparent }
+  // a list that isn't the frame's own to give - frozen, or swapped for another - isn't taken
+  if (Object.isFrozen(lists.opaque)) lists.opaque = []
+  if (Object.isFrozen(lists.transparent)) lists.transparent = []
+  lists.opaque.length = 0
+  lists.transparent.length = 0
+  old.stale = true
+  old.records = old.opaque = old.transparent = old.spotShadows = old.outlines = old.silhouettes = old.caps = GONE
+  old.shadow = old.pointShadow = old.caustics = null
+  return lists
+}
+
+/** A draw item no frame is using: what it pointed at let go of, so a node taken out of the scene isn't kept by it. @param {any} item */
+function blank(item) {
+  item.node = item.geometry = item.material = item.worldMatrix = item.instances = item.clip = item.group = null
 }
 
 /**

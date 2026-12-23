@@ -133,11 +133,11 @@ describe('View drawing', () => {
     const view = viewOf()
     const seen = []
     view.scene.add(new Mesh({ geometry: box(1), onUpdate: (_, dt, t) => seen.push([dt, t]) }))
-    const frameDrawn = view.step(0.5)
+    // the frame it drew, good until the view draws again
+    expect(view.step(0.5).opaque).toHaveLength(1)
     view.step(0.25)
     expect(view.time).toBe(0.75)
     expect(seen).toEqual([[0.5, 0.5], [0.25, 0.75]])
-    expect(frameDrawn.opaque).toHaveLength(1)
   })
 
   it('lights a scene that has none, until it has its own or is told not to', () => {

@@ -8,7 +8,7 @@ import { setPlacementUniforms, setShapeUniforms, shapeDefines } from './shape.js
 import { isGlass, nextStamp, setUniformsOf } from '../material/features.js'
 import { chooseProgram, materialMemo, shedProgram } from './selection.js'
 import { GLState } from './glstate.js'
-import { collect, solidItems } from '../frame.js'
+import { collect, holdFrame, solidItems } from '../frame.js'
 import { Box3 } from '../value/Box3.js'
 import { checkNumber, checkOneOf, checkOptions, checkRange, describe, fail, warnOnce } from '../validate.js'
 import { GLContext } from './context.js'
@@ -334,6 +334,9 @@ const LIGHT_PACKING = {
   },
 }
 
+/** What drawing or picking a frame says when a later frame has taken its draw items over (frame.js RECORDS). */
+const STALE = "phoria2: this frame's draw items were taken over by a later frame - draw or pick the latest frame, or hold a frame that is read later (holdFrame)"
+
 /**
  * The world bounds of a frame's solids - what the effects' default sizes come from.
  * @param {FrameDescription} frame
@@ -593,6 +596,7 @@ export class WebGLRenderer {
    * @returns {FrameDescription}
    */
   renderFrame(frame, { wait = false, target = null, linear = false, accumulate = null, text = null } = {}) {
+    if (frame.stale) throw new Error(STALE)
     const gpu = this.#gpu
     if (gpu.lost) return frame
     // what this frame touches counts as this renderer's, for freeing a shared context's copies
@@ -1063,6 +1067,7 @@ export class WebGLRenderer {
     const picker = gpu.loadPicker()
     if (!picker) return undefined
     gpu.resources.owner = this
+    if (frame.stale) throw new Error(STALE)
     const r = this.pixelRatio, programs = gpu.programs, before = programs.pending
     const hit = picker.pick(frame, x * r, y * r, this.canvas.width, this.canvas.height, r)
     // something under the pointer's pick program is still compiling: no answer yet - the CPU picks
@@ -1087,8 +1092,17 @@ export class WebGLRenderer {
     const picker = gpu.loadPicker()
     if (!picker) return undefined
     gpu.resources.owner = this
+    if (frame.stale) throw new Error(STALE)
     const r = this.pixelRatio, programs = gpu.programs, before = programs.pending
     const request = picker.pickAsync(frame, x * r, y * r, this.canvas.width, this.canvas.height, r)
+    // the answer names one of the frame's draw items, and comes back later: until it has, and whoever
+    // asked has read it, no later frame may take those items over (frame.js RECORDS). Let go of in a
+    // task after the answer lands - its readers' own .then()s have run by then, whatever they did
+    if (request) {
+      const release = holdFrame(frame)
+      const later = () => setTimeout(release, 0)
+      request.then(later, later)
+    }
     // a shape's pick program is still compiling, so it was left out: no answer to trust - as pick()
     if (programs.pending > before) {
       gpu.whenCompiled()

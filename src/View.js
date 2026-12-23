@@ -1,4 +1,4 @@
-import { collect, toScreen, zoomedOut } from './frame.js'
+import { collect, holdFrame, toScreen, zoomedOut } from './frame.js'
 import { labelSlot } from './labelSlot.js'
 import { DRAG_START, OrbitControl } from './OrbitControl.js'
 import { cameraPreset, fitPoints, framingScale, presetDirection } from './presets.js'
@@ -241,7 +241,11 @@ export class View {
     this.#dirty = true
     this.#schedule()
   }
-  /** @internal The last frame drawn. @type {FrameDescription | null} */
+  /**
+   * @internal The last frame drawn - good until the next: that one takes its draw items over, leaving
+   * this stale and empty (frame.js RECORDS). Whatever reads it later than that holds it (holdFrame).
+   * @type {FrameDescription | null}
+   */
   lastFrame = null
 
   /** @type {((dt: number, t: number) => void) | null} */ #onFrame = null
@@ -486,7 +490,7 @@ export class View {
   /**
    * What the view draws now: the scene as the camera sees it, lit (by the auto lights, if it has none),
    * at the view's time, with the hover highlight - the one place a plain frame and a refine sample are
-   * made. @param {{ labels?: boolean, lightSample?: [number, number], rehearse?: { dissolve?: boolean | Set<any> } }} [options] as collect's
+   * made. @param {{ labels?: boolean, lightSample?: [number, number], rehearse?: { dissolve?: boolean | Set<any> }, reuse?: FrameDescription | null }} [options] as collect's
    * @returns {FrameDescription}
    */
   #collect(options) {
@@ -857,7 +861,7 @@ export class View {
    * Advance exactly one frame by dt seconds and draw it. Deterministic - for tests, screenshots
    * and stepping a paused scene.
    * @param {number} dt
-   * @returns {FrameDescription}
+   * @returns {FrameDescription} what was drawn - good until the view draws again, when its draw lists are taken over
    */
   step(dt) {
     this.time += dt
@@ -885,7 +889,7 @@ export class View {
   /**
    * Draw the current state now, without advancing time. Shaders compile in the background on the
    * first frames, and what is still compiling appears a frame or two later.
-   * @returns {FrameDescription}
+   * @returns {FrameDescription} what was drawn - good until the view draws again, when its draw lists are taken over
    */
   render() {
     return this.#render(false)
@@ -1020,7 +1024,9 @@ export class View {
       // the bounds above count every candidate label set
       else if (!bounds.isEmpty()) this.frame(this.scene)
     }
-    const frame = this.#collect()
+    // the one frame that takes over the draw items of the frame before it - the one it replaces as
+    // lastFrame, below. No other frame the view makes does (frame.js RECORDS)
+    const frame = this.#collect({ reuse: this.lastFrame })
     this.#occlude(frame)
     // the labels laid out before the picture is drawn: GPU labels are drawn with it, giving way to
     // HTML ones as those do to them
@@ -1281,7 +1287,8 @@ export class View {
   /** The last frame, when it is big enough that picking on the GPU pays. */
   #gpuFrame() {
     const frame = this.lastFrame
-    if (!frame) return null
+    // none yet - or one a frame that then failed to draw took over: picked on the CPU, from the scene
+    if (!frame || frame.stale) return null
     let work = 0
     for (const list of [frame.opaque, frame.transparent]) {
       for (const { node, geometry, instances, material } of list) {
@@ -1619,6 +1626,18 @@ export class View {
   async explain() {
     const { explain } = await import('./explain.js')
     const frame = this.render()
+    // read across the awaits in the report's making, while the loop may draw again: held, so no later
+    // frame takes its draw items over meanwhile (frame.js RECORDS)
+    const release = holdFrame(frame)
+    try {
+      return await this.#explained(explain, frame)
+    } finally {
+      release()
+    }
+  }
+
+  /** @param {typeof import('./explain.js').explain} explain @param {FrameDescription} frame @returns {Promise<string>} */
+  async #explained(explain, frame) {
     let nodes = 0, texts = 0, unmade = 0
     const notes = []
     this.scene.traverse((n) => {
@@ -1819,7 +1838,9 @@ export class View {
       if (this.#disposed) return
       // the pointer may have gone, or moved on (then a newer pick is due) - and what it found may have
       // left the scene while the pick was out (a chart's update dropping its marks): nothing then
-      const there = found && /** @type {any} */ (found.item.node).root === this.scene ? found : null
+      // (the frame is held while the pick is out, so its draw items are still its own: were it ever
+      // not, nothing is hovered rather than something else)
+      const there = found && !frame.stale && /** @type {any} */ (found.item.node)?.root === this.scene ? found : null
       this.#setHovered(this.#labelHover ?? (there && this.#pointer ? this.#exact(there, frame) : null))
       this.#schedule()
     })
