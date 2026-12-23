@@ -347,3 +347,102 @@ describe('turns over time, panning across the ground, and bounds on the target',
     expect(() => orbit({ panBounds: {} })).toThrow("use 'targetBounds'")
   })
 })
+
+describe('moving, zooming and shaking over time', () => {
+  it('moves the target to a point over a duration, keeping the angle and the zoom', () => {
+    const { control, camera } = orbit({ smoothing: 0 })
+    control.update(0)
+    control.moveTo([4, 2, -6], { duration: 0.5 })
+    expect(control.moving).toBe(true)
+    expect(Array.from(camera.target)).toEqual([0, 0, 0])
+    control.update(0.125)
+    // a quarter of the time, eased: under a quarter of the way
+    expect(camera.target[0]).toBeGreaterThan(0)
+    expect(camera.target[0]).toBeLessThan(1)
+    for (let i = 0; i < 6; i++) control.update(0.1)
+    expect(control.moving).toBe(false)
+    expect(Array.from(camera.target, round)).toEqual([4, 2, -6])
+    expect(Array.from(camera.position, round)).toEqual([4, 2, 4])
+    expect(round(control.spherical.distance)).toBe(10)
+  })
+
+  it('keeps the target’s height with pan: ground, stops at targetBounds, and a second move takes over', () => {
+    const { control, camera } = orbit({ smoothing: 0, pan: 'ground', targetBounds: { min: [-3, -1, -3], max: [3, 1, 3] } })
+    control.update(0)
+    control.moveTo([10, 5, 0], { duration: 0.2 })
+    control.update(0.1)
+    control.moveTo([-1, 5, 2], { duration: 0.2 })
+    for (let i = 0; i < 4; i++) control.update(0.1)
+    expect(Array.from(camera.target, round)).toEqual([-1, 0, 2])
+    control.moveTo([10, 0, 0])
+    expect(Array.from(camera.target, round)).toEqual([3, 0, 0])
+  })
+
+  it('goes at once with nothing calling update or with still, and a press or the wheel stops it', () => {
+    const undriven = orbit()
+    undriven.control.moveTo([1, 2, 3], { duration: 1 })
+    expect(Array.from(undriven.camera.target)).toEqual([1, 2, 3])
+    const quiet = orbit({ smoothing: 0 })
+    quiet.control.update(0)
+    quiet.control.moveTo([1, 2, 3], { duration: 1 })
+    quiet.control.update(0.016, true)
+    expect(Array.from(quiet.camera.target, round)).toEqual([1, 2, 3])
+    for (const stop of ['pointerdown', 'wheel']) {
+      const { control, camera, element } = orbit({ smoothing: 0 })
+      control.update(0)
+      control.moveTo([8, 0, 0], { duration: 1 })
+      control.zoomBy(0.5, { duration: 1 })
+      control.update(0.5)
+      const at = camera.target[0]
+      expect(at).toBeGreaterThan(0)
+      element.dispatch(stop, stop === 'wheel' ? { deltaY: 0, clientX: 150, clientY: 75, preventDefault() {} } : { pointerId: 1, button: 0, pointerType: 'mouse', clientX: 10, clientY: 10 })
+      expect(control.moving, stop).toBe(false)
+      control.update(0.5)
+      expect(camera.target[0], stop).toBe(at)
+    }
+  })
+
+  it('zooms over a duration, quick zooms multiplying', () => {
+    const { control } = orbit({ smoothing: 0 })
+    control.update(0)
+    control.zoomBy(0.5, { duration: 0.4 })
+    control.update(0.2)
+    const half = control.spherical.distance
+    expect(half).toBeLessThan(10)
+    expect(half).toBeGreaterThan(5)
+    control.zoomBy(0.5, { duration: 0.4 })
+    for (let i = 0; i < 6; i++) control.update(0.1)
+    expect(control.moving).toBe(false)
+    expect(round(control.spherical.distance)).toBe(2.5)
+    // an orthographic camera's height
+    const flat = orbit({ smoothing: 0 }, new OrthographicCamera({ position: [0, 0, 10], target: [0, 0, 0], height: 8 }))
+    flat.control.update(0)
+    flat.control.zoomBy(2, { duration: 0.2 })
+    for (let i = 0; i < 3; i++) flat.control.update(0.1)
+    expect(round(flat.camera.height)).toBe(16)
+  })
+
+  it('shakes the view and comes back exactly, with a pan going on under it', () => {
+    const { control, camera } = orbit({ smoothing: 0 })
+    control.update(0)
+    control.shake(12, { duration: 0.3 })
+    control.update(0.05)
+    const thrown = Math.hypot(camera.target[0], camera.target[1], camera.target[2])
+    expect(thrown).toBeGreaterThan(0)
+    // across the screen: the camera and its target together, the distance kept
+    expect(round(control.spherical.distance)).toBe(10)
+    expect(round(camera.target[2])).toBe(0)
+    control.panBy(30, 0)
+    for (let i = 0; i < 8; i++) control.update(0.05)
+    const still = orbit({ smoothing: 0 })
+    still.control.panBy(30, 0)
+    expect(Array.from(camera.target, round)).toEqual(Array.from(still.camera.target, round))
+    expect(Array.from(camera.position, round)).toEqual(Array.from(still.camera.position, round))
+    // reduced motion leaves it out
+    const quiet = orbit({ smoothing: 0 })
+    quiet.control.update(0)
+    quiet.control.shake(12)
+    quiet.control.update(0.05, true)
+    expect(Array.from(quiet.camera.target)).toEqual([0, 0, 0])
+  })
+})

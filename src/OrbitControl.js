@@ -150,6 +150,14 @@ export class OrbitControl {
   #pending = { yaw: 0, pitch: 0, x: 0, y: 0 }
   /** turns under way, each eased over its duration: radians, and seconds gone @type {{ yaw: number, pitch: number, duration: number, t: number }[]} */
   #turns = []
+  /** the move to a point under way: what is left to go, eased over its duration @type {{ by: Vec3, duration: number, t: number } | null} */
+  #flight = null
+  /** zooms under way, each eased over its duration: the factor's logarithm @type {{ log: number, duration: number, t: number }[]} */
+  #zooms = []
+  /** shakes under way: pixels, and seconds gone @type {{ strength: number, duration: number, t: number }[]} */
+  #shakes = []
+  /** how far the shake has the camera off where it would be, to take off again */
+  #shaken = new Vec3()
   #lastUpdate = 0
   #lastMove = 0
   #panning = false
@@ -294,8 +302,103 @@ export class OrbitControl {
     this.#stepTurns(0, true)
   }
 
-  /** Scale the distance to the target (0.9 moves closer). Orthographic cameras zoom their view height. @param {number} factor */
-  zoomBy(factor) {
+  /**
+   * Move the target to a point, the camera with it - the view keeps its angle and its zoom. At once,
+   * or over `duration` seconds, easing in and out; a press or the wheel stops it where it is, and
+   * another moveTo() takes over from it. With `pan: 'ground'` the target keeps its height, and it
+   * stops at targetBounds. Over time it needs update() each frame (the View calls it); with `still`
+   * passed to update() - the View's reduced motion - it goes at once.
+   * @example view.controls.moveTo(unit.worldPosition, { duration: 0.6 }) // fly over to it
+   * @param {ArrayLike<number>} point in the world
+   * @param {{ duration?: number }} [options]
+   */
+  moveTo(point, { duration = 0 } = {}) {
+    const t = this.target
+    const by = new Vec3(point[0] - t[0], this.pan === 'ground' ? 0 : point[1] - t[1], point[2] - t[2])
+    this.#flight = null
+    if (duration > 0 && Number.isFinite(duration) && performance.now() - this.#lastUpdate < UNDRIVEN_MS) this.#flight = { by, duration, t: 0 }
+    else this.#moveTarget(by)
+  }
+
+  /** Is a moveTo() or a zoomBy() given a duration still under way? */
+  get moving() {
+    return this.#flight !== null || this.#zooms.length > 0
+  }
+
+  /**
+   * Shake the view: a quick judder across the screen that dies away - an impact, a landing. It is
+   * laid over wherever the camera is, so panning, turning and moveTo() go on under it, and the
+   * camera is back exactly where it would have been when it ends. Shakes add up. It needs update()
+   * each frame (the View calls it); reduced motion leaves it out.
+   * @example view.controls.shake(8) // 8 pixels at its worst, over 0.4 s
+   * @param {number} strength how far it throws the picture at its start, in CSS pixels
+   * @param {{ duration?: number }} [options] seconds (default 0.4)
+   */
+  shake(strength, { duration = 0.4 } = {}) {
+    if (strength > 0 && duration > 0 && Number.isFinite(strength) && Number.isFinite(duration)) this.#shakes.push({ strength, duration, t: 0 })
+  }
+
+  /** The move and the zooms under way a step further, or all the way. @param {number} dt @param {boolean} [now] */
+  #stepMoves(dt, now = false) {
+    const move = this.#flight
+    if (move) {
+      const before = easeTurn(Math.min(1, move.t / move.duration))
+      move.t = now ? move.duration : move.t + dt
+      const k = easeTurn(Math.min(1, move.t / move.duration)) - before
+      if (k) this.#moveTarget(move.by.clone().multiplyScalar(k))
+      if (move.t >= move.duration && this.#flight === move) this.#flight = null
+    }
+    for (const zoom of this.#zooms) {
+      const before = easeTurn(Math.min(1, zoom.t / zoom.duration))
+      zoom.t = now ? zoom.duration : zoom.t + dt
+      const k = easeTurn(Math.min(1, zoom.t / zoom.duration)) - before
+      if (k) this.zoomBy(Math.exp(zoom.log * k))
+    }
+    if (this.#zooms.length) this.#zooms = this.#zooms.filter((zoom) => zoom.t < zoom.duration)
+  }
+
+  /**
+   * The shake: last frame's throw taken off the camera, and this frame's put on - across the screen,
+   * so many pixels at the target's distance. @param {number} dt @param {boolean} still
+   */
+  #stepShake(dt, still) {
+    const off = this.#shaken
+    if (off[0] || off[1] || off[2]) {
+      this.camera.position.sub(off)
+      this.target.sub(off)
+      off.set(0, 0, 0)
+    }
+    if (!this.#shakes.length) return
+    let x = 0, y = 0
+    for (const s of this.#shakes) {
+      s.t += dt
+      const left = Math.max(0, 1 - s.t / s.duration), a = s.strength * left * left
+      // two rates that don't share a beat, so it doesn't trace a line or a loop
+      x += a * Math.sin(s.t * 71 + s.strength)
+      y += a * Math.sin(s.t * 97 + 1.3 + s.strength)
+    }
+    this.#shakes = still ? [] : this.#shakes.filter((s) => s.t < s.duration)
+    if (still || (!x && !y)) return
+    this.camera.updateWorld()
+    const m = this.camera.worldMatrix
+    const worldPerPixel = /** @type {any} */ (this.camera).viewHeightAt(this.spherical.distance) / (this.element.clientHeight || 1)
+    off.set(m[0], m[1], m[2]).normalize().multiplyScalar(x * worldPerPixel).add(new Vec3(m[4], m[5], m[6]).normalize().multiplyScalar(y * worldPerPixel))
+    this.camera.position.add(off)
+    this.target.add(off)
+  }
+
+  /**
+   * Scale the distance to the target (0.9 moves closer) - at once, or over `duration` seconds, easing
+   * in and out; zooms given while one is under way multiply. Orthographic cameras zoom their view
+   * height. Over time it needs update() each frame (the View calls it), and a press or the wheel
+   * stops it where it is.
+   * @param {number} factor @param {{ duration?: number }} [options]
+   */
+  zoomBy(factor, { duration = 0 } = {}) {
+    if (duration > 0 && Number.isFinite(duration) && factor > 0 && performance.now() - this.#lastUpdate < UNDRIVEN_MS) {
+      this.#zooms.push({ log: Math.log(factor), duration, t: 0 })
+      return
+    }
     const cam = /** @type {any} */ (this.camera)
     if (this.#orthographic) {
       cam.height = Math.min(this.maxDistance, Math.max(this.minDistance, 1e-4, cam.height * factor))
@@ -380,8 +483,11 @@ export class OrbitControl {
    */
   update(dt, still = false) {
     this.#lastUpdate = performance.now()
+    // the shake comes off before anything else moves the camera, and goes on again after
+    if (this.#shakes.length || this.#shaken[0] || this.#shaken[1] || this.#shaken[2]) this.#stepShake(dt, still || !this.enabled)
     if (!this.enabled) return
     if (this.#turns.length) this.#stepTurns(dt, still)
+    if (this.#flight || this.#zooms.length) this.#stepMoves(dt, still)
     this.#catchUp(dt)
     if (this.#pointers.size === 0) {
       const v = this.#velocity
@@ -441,6 +547,8 @@ export class OrbitControl {
     this.#velocity = { yaw: 0, pitch: 0 }
     this.#pending = { yaw: 0, pitch: 0, x: 0, y: 0 }
     this.#turns = []
+    this.#flight = null
+    this.#zooms = []
   }
 
   dispose() {
@@ -458,6 +566,9 @@ export class OrbitControl {
     this.#pressed = { x: e.clientX, y: e.clientY }
     this.#dragged = false
     this.#velocity = { yaw: 0, pitch: 0 }
+    // the user takes the camera from a move or a zoom under way
+    this.#flight = null
+    this.#zooms = []
     this.#lastMove = performance.now()
     this.#pinchDistance = this.#spread()
     // as a map control, every drag pans
@@ -517,6 +628,8 @@ export class OrbitControl {
   #wheel(e) {
     if (!this.enabled || !this.zoom) return
     e.preventDefault()
+    this.#flight = null
+    this.#zooms = []
     const factor = 1 + Math.sign(e.deltaY) * this.zoomSpeed
     if (!this.zoomToCursor) return this.zoomBy(factor)
     const r = this.element.getBoundingClientRect()

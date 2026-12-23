@@ -944,7 +944,7 @@ and `target` yourself; the orbit always turns about wherever the target is.
 - **A board game's camera** - a fixed tilt that turns in steps, pans across the board and stays over it.
   `view.controls` moves by `rotate(dYaw, dPitch, { duration })` (radians; with a duration it eases
   there, and quick turns add up - two presses, two steps; `controls.turning` says one is under way),
-  `panBy(dx, dy)` (screen pixels) and `zoomBy(factor)`:
+  `panBy(dx, dy)` (screen pixels) and `zoomBy(factor)`; `moveTo()` and `shake()` are below:
 
   ```js
   const view = new View({ canvas, camera: 'isometric', orbit: { mode: 'map', pan: 'ground', targetBounds: board.bounds } })
@@ -962,6 +962,22 @@ and `target` yourself; the orbit always turns about wherever the target is.
 
   With `mode: 'map'` drags pan and nothing else turns the view; an orthographic camera's zoom limits
   (`minDistance`, `maxDistance`) are the view's height.
+- **Go and look at something, without changing the angle or the zoom**: `view.controls.moveTo(point,
+  { duration })` moves the target to a world point and the camera with it - where `frame()` would
+  also zoom to fit. With a duration it eases there; a press or the wheel stops it where it is, and
+  another `moveTo()` takes over. It keeps the target's height with `pan: 'ground'` and stops at
+  `targetBounds`. `zoomBy(factor, { duration })` eases a zoom the same way (quick ones multiply),
+  and `controls.moving` says either is under way:
+
+  ```js
+  view.controls.moveTo(unit.worldPosition, { duration: 0.5 })   // fly over to it
+  view.controls.zoomBy(0.7, { duration: 0.5 })                  // and in a little, as it goes
+  ```
+- **Shake the view** for an impact or a landing: `view.controls.shake(strength, { duration })` -
+  strength in CSS pixels at its start, dying away over the duration (default 0.4 s). It is laid over
+  wherever the camera is, so panning, turning and `moveTo()` carry on under it, and the camera ends
+  exactly where it would have been. Shakes add up; reduced motion leaves them out. (If you set
+  `camera.position` or `target` yourself during one, that frame's throw stays in what you set.)
 - **Where framing would go**: `view.framing(target, { padding, direction })` returns
   `{ position, target, height? }` without moving the camera - for a camera that eases after
   something that keeps changing size (`camera.position.lerp(aim.position, 0.1)`, the same for target).
