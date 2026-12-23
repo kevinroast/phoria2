@@ -651,6 +651,12 @@ uniform float uPunctualRange[NUM_PUNCTUAL];
 uniform vec3 uPunctualDirection[NUM_PUNCTUAL];      // spot: the way the light travels
 uniform vec2 uPunctualCone[NUM_PUNCTUAL];           // spot: cos(outer), cos(inner); point: (-2, -1)
 #endif
+#ifdef MORE_LIGHTS
+// the point and spot lights past NUM_PUNCTUAL, each with a range: three texels a light, a row each -
+// its position and range; its colour and cos(outer); the way a spot shines and cos(inner)
+uniform highp sampler2D uMoreLights;
+uniform int uMoreLightCount;
+#endif
 `
 
 // what one light adds to the surface, arriving from l with radiance: lit directly, on the coat and
@@ -748,6 +754,23 @@ ${throughLight(`vec3 light = uPunctualColor[i] * falloff * cone;
 #ifdef POINT_SHADOW
       if (float(i) == uPointShadowIndex) light *= pointShadowAt(uPunctualPosition[i], -surfaceNormal, d, 1.0);
 #endif`)}
+  }
+#endif
+#ifdef MORE_LIGHTS
+  // the many small ones: a read and a distance each, and the rest only for those within range
+  for (int i = 0; i < uMoreLightCount; i++) {
+    vec4 from = texelFetch(uMoreLights, ivec2(0, i), 0);
+    vec3 toLight = from.xyz - vWorldPosition;
+    float d2 = dot(toLight, toLight);
+    if (d2 >= from.w * from.w) continue;
+    vec4 hue = texelFetch(uMoreLights, ivec2(1, i), 0), way = texelFetch(uMoreLights, ivec2(2, i), 0);
+    float d = sqrt(d2);
+    vec3 l = toLight / max(d, 1e-4);
+    float cone = smoothstep(hue.w, way.w, dot(-l, way.xyz));
+    // inverse square, faded to zero at range, as the others
+    vec3 radiance = hue.rgb * cone * pow(clamp(1.0 - pow(d / from.w, 4.0), 0.0, 1.0), 2.0) / max(d2, 1e-4);
+${LIGHT_CONTRIBUTION}
+${throughLight('vec3 light = radiance;')}
   }
 #endif`
 

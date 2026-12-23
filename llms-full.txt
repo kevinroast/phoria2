@@ -841,11 +841,21 @@ Mistakes to avoid:
 Intensity 1 on a directional light lights a white surface facing it to white.
 
 **Light limits**: a scene draws at most 2 directional lights, 4 point and spot lights together and 4
-rect-area lights (`LIGHT_LIMITS`, exported, has the numbers) - the first found in scene order; hidden ones don't count. Any more are ignored, with a console warning,
-so a fifth lamp simply doesn't light anything. For a room of lamps, light it broadly with
-`scene.environment` or a `HemisphereLight` (no limit), use real lights for the few that matter most -
-near the camera, or casting shadows - and give the rest emissive materials so they still glow.
-Toggle `visible` to move the real lights to where the action is.
+rect-area lights (`LIGHT_LIMITS`, exported, has the numbers) - the first found in scene order; hidden ones don't count.
+Past the four, a point or spot light that has a `range` is still drawn, as one of up to 64 **small
+lights**: street lamps, torches, headlights, a glow carried by each of a crowd. A small light lights
+only what is within its range and casts no shadow; each pixel pays a quick distance check for every
+one of them and the full sum only for those that reach it, so keep ranges as short as they look
+right. Nothing changes for a scene of four or fewer.
+
+```js
+for (const [x, z] of lampPosts) view.scene.add(new PointLight({ position: [x, 3, z], color: '#ffb060', intensity: 4, range: 5 }))
+```
+
+Put the lights that matter most - those casting shadows, or with no range - first in the scene, so
+they are among the four. Any other light over a limit is ignored, with a console warning. For a
+room lit all over, light it broadly with `scene.environment` or a `HemisphereLight` (no limit), and
+give lamps emissive materials so they glow as well as light.
 
 **Shadows**: one directional light, up to four spot and rect-area lights and one point light with `castShadow: true`;
 meshes opt in with `castShadow` and `receiveShadow`. No shadow camera to set up. A spot light's own

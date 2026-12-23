@@ -25,20 +25,26 @@ import { localBounds } from './scene/deform.js'
 // Nodes are told apart by markers (isDrawable, isLabel, lightKind) rather than instanceof, so
 // collecting a frame doesn't pull every node class into an app's bundle.
 
-/** Per-scene light limits for the WebGL 2 renderer; extras are dropped with a warning. */
-export const LIGHT_LIMITS = { punctual: 4, directional: 2, rect: 4 }
+/**
+ * Per-scene light limits for the WebGL 2 renderer; extras are dropped with a warning. `ranged` is how
+ * many point and spot lights there can be beyond the first `punctual`, each with a range: they light
+ * only what is within it, and cast no shadows.
+ */
+export const LIGHT_LIMITS = { punctual: 4, directional: 2, rect: 4, ranged: 64 }
 // the warning for each group when it is over its limit
 const OVER_LIMIT = {
   directional: `more than ${LIGHT_LIMITS.directional} directional lights - the extras are ignored; use scene.environment for more light`,
-  punctual: `more than ${LIGHT_LIMITS.punctual} point and spot lights - the extras are ignored`,
+  punctual: `more than ${LIGHT_LIMITS.punctual} point and spot lights, and the extras have no range - they are ignored; give a light a range and a scene can have ${LIGHT_LIMITS.ranged} more`,
+  ranged: `more than ${LIGHT_LIMITS.punctual + LIGHT_LIMITS.ranged} point and spot lights - the extras are ignored`,
   rect: `more than ${LIGHT_LIMITS.rect} rect-area lights - the extras are ignored`,
 }
 
 /**
  * @typedef {object} FrameLight
  * @property {'ambient' | 'hemisphere' | 'directional' | 'point' | 'spot' | 'rect'} kind
- * @property {'directional' | 'punctual' | 'rect' | null} group the lit shaders' light array it takes a slot in
- *   (limited by LIGHT_LIMITS), or null for light from all round
+ * @property {'directional' | 'punctual' | 'rect' | 'ranged' | null} group the lit shaders' light array it takes a slot in
+ *   (limited by LIGHT_LIMITS), or null for light from all round. 'ranged' is a point or spot light past the
+ *   punctual limit that has a range: one of many, lighting only what is within it, with no shadow
  * @property {Node} node
  * @property {Color} color
  * @property {number} intensity
@@ -330,6 +336,8 @@ export function collect(scene, camera, { display = true, labels = display, light
   }
   // lights in each limited group so far
   const inGroup = { directional: 0, punctual: 0, rect: 0 }
+  // and those past the punctual limit that have a range
+  let ranged = 0
   // what casts and receives shadows, found on the way - only looked at further when a light casts
   const found = candidates()
   // the solids under each capped clip
@@ -416,7 +424,13 @@ export function collect(scene, camera, { display = true, labels = display, light
   /** A light, as its frame entry - unless its group is full. @param {any} node */
   const addLight = (node) => {
     const group = /** @type {'directional' | 'punctual' | 'rect' | null} */ (node.lightGroup)
-    if (group && ++inGroup[group] > LIGHT_LIMITS[group]) return warnOnce(scene, OVER_LIMIT[group])
+    if (group && ++inGroup[group] > LIGHT_LIMITS[group]) {
+      // a point or spot light too many, with a range: one of the many small ones, without a shadow
+      if (group !== 'punctual' || !(node.range > 0)) return warnOnce(scene, OVER_LIMIT[group])
+      if (++ranged > LIGHT_LIMITS.ranged) return warnOnce(scene, OVER_LIMIT.ranged)
+      frame.lights.push({ ...node.toFrameLight(), group: 'ranged', castShadow: false, caustics: false })
+      return
+    }
     frame.lights.push(node.toFrameLight())
   }
   visit(scene, null, null, 1, null)

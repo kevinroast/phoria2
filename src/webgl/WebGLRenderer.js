@@ -46,6 +46,7 @@ import { lightBehind, TONE_MAPPING } from './tone.js'
  * @property {string[]} lightDefines the light counts and environment, compiled into lit programs
  * @property {boolean} studio lit by the built-in studio environment
  * @property {Ltc | null} ltc rect-area lights' tables, once loaded - when the frame has one
+ * @property {WebGLTexture | null} more the many small lights past the punctual limit, as a texture - when the frame has any
  * @property {Occlusion | null} occlusion ambient occlusion, for the lit opaque meshes
  * @property {number[] | null} fogLight the light the tone map turns into the fog's colour - lit
  *   surfaces are fogged in light, towards it
@@ -1081,7 +1082,7 @@ export class WebGLRenderer {
    * lights in it - the programs are compiled for exactly that many - and each kind fills its slot
    * (LIGHT_PACKING); light from all round adds to its sums.
    * @param {FrameDescription} frame
-   * @returns {{ lights: Record<string, any>, lightDefines: string[], studio: boolean, ltc: Ltc | null }}
+   * @returns {{ lights: Record<string, any>, lightDefines: string[], studio: boolean, ltc: Ltc | null, more: WebGLTexture | null }}
    */
   #lightsOf(frame) {
     /** @type {Record<string, any>} */
@@ -1096,8 +1097,26 @@ export class WebGLRenderer {
       defines.push(`NUM_${group.toUpperCase()} ${n}`)
     }
     const next = { directional: 0, punctual: 0, rect: 0 }
-    for (const l of used) LIGHT_PACKING[l.kind](l, lights, l.group ? next[l.group]++ : 0, frame)
-    return { lights, lightDefines: defines, studio: frame.environment === 'studio', ltc }
+    // the many small lights (group 'ranged') go into a texture of their own, three texels each
+    const small = used.filter((l) => l.group === 'ranged')
+    for (const l of used) if (l.group !== 'ranged') LIGHT_PACKING[l.kind](l, lights, l.group ? next[l.group]++ : 0, frame)
+    let more = null
+    if (small.length) {
+      const data = new Float32Array(small.length * 12)
+      small.forEach((l, i) => {
+        const p = /** @type {ArrayLike<number>} */ (l.position), at = i * 12, spot = l.kind === 'spot'
+        const d = spot ? /** @type {ArrayLike<number>} */ (l.direction) : [0, 0, 0], angle = /** @type {number} */ (l.angle)
+        data.set([p[0], p[1], p[2], /** @type {number} */ (l.range)], at)
+        addColor(data, at + 4, l)
+        // a point's cone is wider than any angle: smoothstep(-2, -1, cos) is always 1
+        data[at + 7] = spot ? Math.cos(angle) : -2
+        data.set([d[0], d[1], d[2], spot ? Math.cos(angle * (1 - (l.penumbra ?? 0))) : -1], at + 8)
+      })
+      more = this.#gpu.resources.lightTexture(data, small.length)
+      lights.uMoreLightCount = small.length
+      defines.push('MORE_LIGHTS')
+    }
+    return { lights, lightDefines: defines, studio: frame.environment === 'studio', ltc, more }
   }
 
   /**
@@ -1243,6 +1262,7 @@ export class WebGLRenderer {
     // (programs.js bindTo)
     if (kind === 'mesh' && !material.unlit) {
       if (state.environment) program.set('uEnvMap', state.environment.prefiltered)
+      if (state.more) program.set('uMoreLights', state.more)
       if (state.ltc) {
         program.set('uLtcMatrix', state.ltc.matrix)
         program.set('uLtcAmplitude', state.ltc.amplitude)

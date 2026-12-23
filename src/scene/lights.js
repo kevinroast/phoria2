@@ -12,7 +12,8 @@ import { NODE_OPTIONS, Node, inParentSpace, setPoint } from './Node.js'
 /**
  * Which of the lit shaders' light arrays a kind takes a slot in - each limited (LIGHT_LIMITS) - or
  * null for light from all round, which adds to one sum.
- * @typedef {'directional' | 'punctual' | 'rect' | null} LightGroup
+ * @typedef {'directional' | 'punctual' | 'rect' | null} LightGroup a frame may move a point or spot light past
+ *   the punctual limit, with a range, to 'ranged' (frame.js)
  */
 /** @import { FrameLight } from '../frame.js' */
 

@@ -261,6 +261,7 @@ export class Resources {
   /** Each render texture's targets. @type {WeakMap<RenderTexture, RenderTargets>} */ #renderTargets = new WeakMap()
   /** Each skin's joint matrices on the GPU, and the version sent. @type {WeakMap<object, { texture: WebGLTexture, version: number, rows: number }>} */ #joints = new WeakMap()
   /** Each geometry's morph targets on the GPU. @type {WeakMap<object, WebGLTexture>} */ #morphs = new WeakMap()
+  /** The many small lights' texture, and how many rows it was made with. @type {{ texture: WebGLTexture, rows: number } | null} */ #lights = null
   /** @type {WebGLTexture | null} */ #white = null
   /** @type {WebGLBuffer | null} */ #corners = null
   /** Counts for renderer.info. */
@@ -945,6 +946,25 @@ export class Resources {
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, 4, rows, 0, gl.RGBA, gl.FLOAT, skin.matrices)
     } else gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 4, rows, gl.RGBA, gl.FLOAT, skin.matrices)
     entry.version = skin.version
+    entry.rows = rows
+    return entry.texture
+  }
+
+  /**
+   * The many small lights (frame.js 'ranged') as a float texture, three texels a light and a row
+   * each - sent again each frame they are drawn, as they move with what carries them.
+   * @param {Float32Array} data 12 numbers a light @param {number} rows how many lights
+   * @returns {WebGLTexture}
+   */
+  lightTexture(data, rows) {
+    const gl = this.gl
+    const entry = this.#lights ??= { texture: /** @type {WebGLTexture} */ (gl.createTexture()), rows: 0 }
+    gl.activeTexture(gl.TEXTURE0 + UPLOAD_UNIT)
+    gl.bindTexture(gl.TEXTURE_2D, entry.texture)
+    if (entry.rows !== rows) {
+      floatParameters(gl)
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, 3, rows, 0, gl.RGBA, gl.FLOAT, data)
+    } else gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 3, rows, gl.RGBA, gl.FLOAT, data)
     entry.rows = rows
     return entry.texture
   }
