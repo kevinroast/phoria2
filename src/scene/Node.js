@@ -871,7 +871,9 @@ function normalizedRotation(m) {
   const out = mat3.fromMat4(new Float32Array(9), m)
   const flip = mat4.determinant(m) < 0
   for (let c = 0; c < 3; c++) {
-    const len = (Math.hypot(out[c * 3], out[c * 3 + 1], out[c * 3 + 2]) || 1) * (flip && c === 0 ? -1 : 1)
+    // by hand: Math.hypot is slow, and makes a number each call - three a node that turns, every frame
+    const x = out[c * 3], y = out[c * 3 + 1], z = out[c * 3 + 2]
+    const len = (Math.sqrt(x * x + y * y + z * z) || 1) * (flip && c === 0 ? -1 : 1)
     out[c * 3] /= len
     out[c * 3 + 1] /= len
     out[c * 3 + 2] /= len

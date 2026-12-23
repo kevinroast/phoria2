@@ -340,8 +340,8 @@ const LIGHT_PACKING = {
  */
 function solidsBox(frame) {
   const box = new Box3()
-  for (const [node] of frame.solids) node.expandBounds(box)
-  for (const [node] of frame.glassy ?? []) node.expandBounds(box)
+  for (const node of frame.solids) node.expandBounds(box)
+  for (const node of frame.glassy ?? []) node.expandBounds(box)
   return box
 }
 
@@ -678,7 +678,7 @@ export class WebGLRenderer {
       const shows = (/** @type {DrawItem} */ item) => item.material.allTextures.some(([, t]) => t === rt)
       sub.opaque = sub.opaque.filter((item) => !shows(item))
       sub.transparent = sub.transparent.filter((item) => !shows(item))
-      sub.solids = sub.solids.filter(([node]) => !node.material.allTextures.some(([, t]) => t === rt))
+      sub.solids = sub.solids.filter((node) => !node.material.allTextures.some(([, t]) => t === rt))
       // the view's own scene lit as the view lights it - its automatic lights, when it has none
       if (scene === frame.scene && !sub.lights.length) sub.lights = frame.lights
       sub.time = frame.time

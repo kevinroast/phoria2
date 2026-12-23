@@ -41,8 +41,8 @@ export const BLUE_NOISE_SIZE = 64
  * @returns {ShadowFit | null}
  */
 export function fitShadow(direction, casters, receivers, size = SHADOW_MAP_SIZE, area = null) {
-  const boxes = casters.filter((b) => !b.isEmpty())
-  if (!boxes.length) return null
+  // (no copy of the list less its empty boxes: there can be thousands, every frame)
+  if (!casters.some((b) => !b.isEmpty())) return null
   const d = normalized(direction)
   // look along the light from the origin; only the orientation matters, the box comes next
   const up = Math.abs(d[1]) > 0.99 ? [0, 0, 1] : [0, 1, 0]
@@ -72,7 +72,7 @@ export function fitShadow(direction, casters, receivers, size = SHADOW_MAP_SIZE,
   // across the light's view: the area it was given, or else the casters; in depth, everything that
   // casts - so a caster outside the area, between it and the light, still shadows it
   if (area) corners(area, true)
-  for (const b of boxes) corners(b, !area)
+  for (const b of casters) if (!b.isEmpty()) corners(b, !area)
   // receivers only stretch the depth (view z is negative in front, so the far end is the minimum)
   for (const b of receivers) if (!b.isEmpty()) corners(b, false)
 

@@ -314,6 +314,7 @@ const NOTHING = () => {}
 function setterFor(gl, type, loc) {
   const send = sendFor(gl, type, loc)
   if (!send) return null
+  if (type === gl.FLOAT_MAT2 || type === gl.FLOAT_MAT3 || type === gl.FLOAT_MAT4) return matrixSetter(send, type === gl.FLOAT_MAT4 ? 16 : type === gl.FLOAT_MAT3 ? 9 : 4)
   /** @type {number | Float64Array | null} */
   let last = null
   return (v) => {
@@ -334,6 +335,35 @@ function setterFor(gl, type, loc) {
         last.set(v)
       } else last = Float64Array.from(v)
     } else last = null
+    send(v)
+  }
+}
+
+/**
+ * A matrix's setter: as setterFor's, in a function of its own. A normal matrix is compared at every
+ * draw, and there the comparison shared with every other uniform - numbers, arrays, colours, vectors,
+ * each a different kind of value - read its numbers the slow way, making garbage of each: a hundred
+ * bytes a draw. Here both sides are 32-bit floats, read as they are.
+ * @param {(value: any) => void} send @param {number} size how many numbers
+ * @returns {(value: any) => void}
+ */
+function matrixSetter(send, size) {
+  const last = new Float32Array(size)
+  let sent = false
+  return (v) => {
+    if (sent && v.length === size) {
+      let same = true
+      for (let i = 0; i < size; i++) {
+        if (last[i] !== v[i]) {
+          same = false
+          break
+        }
+      }
+      if (same) return
+    }
+    // an array of matrices, or something not a matrix, is sent every time
+    sent = v.length === size
+    if (sent) last.set(v)
     send(v)
   }
 }

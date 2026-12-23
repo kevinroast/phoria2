@@ -1117,12 +1117,17 @@ export class Passes {
 
 }
 
+/** @type {DrawItem[]} */
+const NO_GLASS = []
+
 /**
  * Shadow casters split: what casts a plain shadow, and glass, which casts a coloured one.
  * @param {DrawItem[]} casters
  * @returns {[DrawItem[], DrawItem[]]}
  */
 function splitGlass(casters) {
+  // mostly there is no glass: the list as it is, nothing copied
+  if (!casters.some((c) => isGlass(c.material) && c.node.drawMode === 'triangles')) return [casters, NO_GLASS]
   /** @type {DrawItem[]} */ const solid = []
   /** @type {DrawItem[]} */ const glass = []
   for (const c of casters) (isGlass(c.material) && c.node.drawMode === 'triangles' ? glass : solid).push(c)

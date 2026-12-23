@@ -215,8 +215,9 @@ float spotShadowAt(int k, vec3 n, float distance, float turned) {
     float radius = clamp(gap * spread * softness.w / here, uSpotShadowTexel * 1.5, uSpotShadowTexel * SOFT_RADIUS_MAX);
     int taps = softTaps(radius / uSpotShadowTexel);
     float soft = 0.0;
-    for (int i = 0; i < SOFT_FILTER_MAX; i++) {
-      if (i >= taps) break;
+    // to its own count, not to the most there can be with a way out: D3D copies a counted loop out,
+    // every tap behind a test - a spot's filter a fifth slower so, four lights lit
+    for (int i = 0; i < taps; i++) {
       vec2 o = shaped * (softTap(i, taps, spin + 1.7) * radius);
       soft += shadowTap(uSpotShadowMap, vec3(clamp(c.xy + o, lo, hi), c.z + dot(slope, o)));
     }
@@ -276,8 +277,9 @@ float pointShadowAt(vec3 light, vec3 n, float distance, float turned) {
     float radius = clamp(gap * uPointShadowSoft / z, uPointShadowTexel * 1.5, uPointShadowTexel * SOFT_RADIUS_MAX);
     int taps = softTaps(radius / uPointShadowTexel);
     float soft = 0.0;
-    for (int i = 0; i < SOFT_FILTER_MAX; i++) {
-      if (i >= taps) break;
+    // to its own count, not to the most there can be with a way out: D3D copies a counted loop out,
+    // every tap behind a test - a spot's filter a fifth slower so, four lights lit
+    for (int i = 0; i < taps; i++) {
       vec2 t = softTap(i, taps, spin + 1.7) * radius;
       vec3 ray = dir + u * t.x + w * t.y;
       float zt = z * clamp(facing / dot(n, normalize(ray)), 0.5, 2.0);

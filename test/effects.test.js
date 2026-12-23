@@ -62,7 +62,7 @@ describe("a frame's solids - what casts a ground shadow", () => {
     const behind = scene.add(new Mesh({ geometry: box(1), position: [0, 0, 30] }))
     scene.updateWorldTree()
     const frame = collect(scene, camera())
-    expect(frame.solids.map(([node]) => node)).toEqual([solid, castingFloor, behind])
+    expect(frame.solids).toEqual([solid, castingFloor, behind])
     expect(frame.opaque.some((item) => item.node === behind)).toBe(false)
   })
 })
@@ -75,8 +75,8 @@ describe("a frame's glass - a lighter ground shadow", () => {
     scene.add(new Mesh({ geometry: box(1), material: { transparent: true, opacity: 0.5 }, position: [-2, 0, 0] }))
     scene.updateWorldTree()
     const frame = collect(scene, camera())
-    expect(frame.solids.map(([node]) => node)).toEqual([solid])
-    expect(frame.glassy.map(([node]) => node)).toEqual([glass])
+    expect(frame.solids).toEqual([solid])
+    expect(frame.glassy).toEqual([glass])
   })
 
   it('draws glass into a layer of its own - what each lets through - darker the more it stops, laid round the glass not under it', async () => {

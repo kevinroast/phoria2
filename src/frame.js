@@ -274,11 +274,12 @@ function worldBox(i) {
  * @property {FrameSilhouette[]} silhouettes subtrees to show through what is in front of them, over the picture
  * @property {boolean} tooltips some node has its own tooltip
  * @property {Scene} scene what was collected - for render textures that draw the view's own scene
- * @property {[any, FrameClip | null, number][]} solids opaque meshes that cast a ground shadow, seen or not - all but
- *   those that only receive shadows (floors), each with its clip and how far it has dissolved; made into draw
- *   items by solidItems() when wanted
- * @property {[any, FrameClip | null, number][]} glassy glass (transmission) meshes that cast a ground shadow - more
- *   lightly than solids, as most of the light goes through them
+ * @property {any[]} solids opaque meshes that cast a ground shadow, seen or not - all but those that only
+ *   receive shadows (floors); made into draw items by solidItems() when wanted
+ * @property {any[]} glassy glass (transmission) meshes that cast a ground shadow - more lightly than solids,
+ *   as most of the light goes through them
+ * @property {Map<any, [FrameClip | null, number]>} cuts of the solids and the glassy, those a clip cuts or that
+ *   are dissolving: the clip, and how far dissolved. Most are neither, and thousands of them need nothing kept
  * @property {number} [stamp] @internal this frame's number: its materials' features (frameMask) are
  *   found once for it - by the sort here, and read again by the renderer
  */
@@ -342,6 +343,7 @@ export function collect(scene, camera, { display = true, labels = display, light
     tooltips: false,
     solids: [],
     glassy: [],
+    cuts: new Map(),
     scene,
   }
   // lights in each limited group so far
@@ -401,9 +403,12 @@ export function collect(scene, camera, { display = true, labels = display, light
       }
       // what a ground shadow is of: solid meshes, not floors that only receive shadows
       if (node.drawMode === 'triangles' && (node.castShadow || !node.receiveShadow)) {
-        if (!node.material.transparent) frame.solids.push([node, clip, 1 - left])
+        const solid = !node.material.transparent
         // glass casts one too, if lighter: a glass on a table is seen to stand on it
-        else if (node.material.transmission > 0) frame.glassy.push([node, clip, 1 - left])
+        if (solid || node.material.transmission > 0) {
+          ;(solid ? frame.solids : frame.glassy).push(node)
+          if (clip || left < 1) frame.cuts.set(node, [clip, 1 - left])
+        }
       }
       if (node.receiveShadow) {
         const r = found.receiving++
@@ -762,11 +767,17 @@ const kindOf = drawKind
 /**
  * A frame's solids (or another of its lists of them, such as its glass) as draw items, none culled -
  * for passes that see more than the camera does.
- * @param {FrameDescription} frame @param {[any, FrameClip | null, number][]} [list] (default frame.solids)
+ * @param {FrameDescription} frame @param {any[]} [list] (default frame.solids)
  * @returns {DrawItem[]}
  */
 export function solidItems(frame, list = frame.solids) {
-  return /** @type {DrawItem[]} */ (list.map(([node, clip, dissolve]) => drawItem(node, frame.camera.view, null, clip, dissolve)).filter(Boolean))
+  const items = []
+  for (const node of list) {
+    const cut = frame.cuts.size ? frame.cuts.get(node) : undefined
+    const item = drawItem(node, frame.camera.view, null, cut ? cut[0] : null, cut ? cut[1] : 0)
+    if (item) items.push(item)
+  }
+  return items
 }
 
 // a drawable's bounds' middle in the world, for drawItem
