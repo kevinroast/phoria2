@@ -1,8 +1,8 @@
 // Night scenes: distance fog, and shadows from spot and point lights.
 import { describe, expect, it, vi } from 'vitest'
-import { DirectionalLight, Fog, Group, InstancedMesh, Mesh, PerspectiveCamera, PointLight, Points, Scene, SpotLight, Texture, WebGLRenderer, box, cylinder, plane, sphere } from '../src/index.js'
+import { DirectionalLight, Fog, Group, InstancedMesh, Mesh, PerspectiveCamera, PointLight, Points, RectAreaLight, Scene, SpotLight, Texture, WebGLRenderer, box, cylinder, plane, sphere } from '../src/index.js'
 import { collect } from '../src/frame.js'
-import { fitPointShadow, fitSpotShadow } from '../src/shadow.js'
+import { fitPointShadow, fitSpotShadow, strengthOf } from '../src/shadow.js'
 import { ChangeWatch } from '../src/watch.js'
 import { lightBehind, toneCurve, TONE_MAPPING } from '../src/webgl/tone.js'
 import { Box3 } from '../src/value/Box3.js'
@@ -316,6 +316,59 @@ describe('soft shadows (shadowSoftness)', () => {
       expect(light.toJSON()).toMatchObject({ shadowSoftness: 0.7 })
     }
     expect(new DirectionalLight().toJSON()).not.toHaveProperty('shadowSoftness')
+  })
+})
+
+describe('lighter shadows (shadowStrength)', () => {
+  const lights = () => [new DirectionalLight({ shadowStrength: 0.4 }), new SpotLight({ shadowStrength: 0.4 }), new PointLight({ shadowStrength: 0.4 }), new RectAreaLight({ shadowStrength: 0.4 })]
+
+  it('is 1, a true shadow, unless set - kept through clone and JSON, and left out at 1', () => {
+    for (const light of lights()) {
+      expect(light.clone().shadowStrength).toBe(0.4)
+      expect(light.toJSON()).toMatchObject({ shadowStrength: 0.4 })
+      expect(/** @type {any} */ (new (/** @type {any} */ (light.constructor))()).shadowStrength).toBe(1)
+    }
+    expect(new DirectionalLight().toJSON()).not.toHaveProperty('shadowStrength')
+    expect(() => new SpotLight({ shadowStrength: 1.5 })).toThrow("'shadowStrength' must be 0-1")
+    expect(() => new DirectionalLight({ shadowIntensity: 0.5 })).toThrow("use 'shadowStrength'")
+  })
+
+  it('reaches the shadow each kind of light casts, held to 0-1, and is a change to watch', () => {
+    const s = new Scene()
+    s.add(new Mesh({ geometry: plane(20), receiveShadow: true }), new Mesh({ geometry: box(1), position: [0, 0.5, 0], castShadow: true }))
+    const sun = s.add(new DirectionalLight({ direction: [0, -1, 0], castShadow: true, shadowStrength: 0.4 }))
+    const spot = s.add(new SpotLight({ position: [0, 6, 0], direction: [0, -1, 0], castShadow: true, shadowStrength: 0.25 }))
+    const point = s.add(new PointLight({ position: [0, 5, 0], range: 20, castShadow: true, shadowStrength: 0.75 }))
+    s.updateWorldTree()
+    const frame = collect(s, camera())
+    expect([frame.shadow?.light.shadowStrength, frame.spotShadows[0].light.shadowStrength, frame.pointShadow?.light.shadowStrength]).toEqual([0.4, 0.25, 0.75])
+    // a value set on the light later isn't checked: the renderer holds it to the range
+    expect([strengthOf({}), strengthOf({ shadowStrength: 3 }), strengthOf({ shadowStrength: -1 }), strengthOf({ shadowStrength: 0.3 })]).toEqual([1, 1, 0, 0.3])
+    const watch = new ChangeWatch()
+    watch.changed(s, camera())
+    for (const light of [sun, spot, point]) {
+      light.shadowStrength = 1
+      expect(watch.changed(s, camera())).toBe(true)
+    }
+  })
+
+  it('is read by each kind of shadow lookup, as a mix towards unshadowed', async () => {
+    const s = new Scene()
+    s.add(new Mesh({ geometry: plane(20), receiveShadow: true }), new Mesh({ geometry: box(1), position: [0, 0.5, 0], castShadow: true }))
+    s.add(new DirectionalLight({ direction: [-1, -2, -1], castShadow: true }), new SpotLight({ position: [0, 6, 0], direction: [0, -1, 0], castShadow: true }), new PointLight({ position: [0, 5, 0], range: 20, castShadow: true }))
+    s.updateWorldTree()
+    forgetModules()
+    const { gl, sources } = fakeGL()
+    const renderer = new WebGLRenderer({ canvas: fakeCanvas(gl) })
+    renderer.setSize(10, 10)
+    let ready = 0
+    renderer.onReady = () => ready++
+    renderer.render(s, camera())
+    await vi.waitFor(() => expect(ready).toBeGreaterThan(0))
+    renderer.render(s, camera())
+    const lit = sources.filter((src) => src.includes('#define SHADOW\n') && src.includes('#define POINT_SHADOW\n') && src.includes('void main'))
+    expect(lit.length).toBeGreaterThan(0)
+    for (const name of ['mix(vec3(1.0), lit, uShadowStrength)', 'mix(vec3(1.0), lit, uSpotShadowStrength[k])', 'uPointShadowStrength)']) expect(lit.at(-1)).toContain(name)
   })
 })
 

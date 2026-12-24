@@ -65,6 +65,10 @@
             "environmentIntensity": {
               "type": "number"
             },
+            "environmentRotation": {
+              "type": "number",
+              "description": "Radians about the vertical: turns an image environment's light and reflections, and a background that is the same image."
+            },
             "backgroundBlur": {
               "type": "number",
               "description": "0-1, for a panorama background.",
@@ -469,6 +473,12 @@
             "castShadow": {
               "type": "boolean"
             },
+            "shadowStrength": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1,
+              "description": "How dark its shadows are, 0-1: 1 (the default) a true shadow, less lets that share of the light through."
+            },
             "shadowSoftness": {
               "type": "number",
               "minimum": 0,
@@ -508,6 +518,12 @@
             },
             "castShadow": {
               "type": "boolean"
+            },
+            "shadowStrength": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1,
+              "description": "How dark its shadows are, 0-1: 1 (the default) a true shadow, less lets that share of the light through."
             },
             "shadowSoftness": {
               "type": "number",
@@ -560,6 +576,12 @@
             "castShadow": {
               "type": "boolean"
             },
+            "shadowStrength": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1,
+              "description": "How dark its shadows are, 0-1: 1 (the default) a true shadow, less lets that share of the light through."
+            },
             "shadowSoftness": {
               "type": "number",
               "minimum": 0,
@@ -609,6 +631,12 @@
             "castShadow": {
               "type": "boolean",
               "description": "Soft shadows from its middle, as soft as it is big; shares the four spot light shadows."
+            },
+            "shadowStrength": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1,
+              "description": "How dark its shadows are, 0-1: 1 (the default) a true shadow, less lets that share of the light through."
             }
           },
           "unevaluatedProperties": false

@@ -20,6 +20,8 @@ export const SOFT_SPREAD = 0.2
 
 /** A light's shadowSoftness, held to 0-1 here, as a value set on the light directly isn't checked. @param {{ shadowSoftness?: number }} light */
 export const softnessOf = (light) => Math.min(1, Math.max(0, light.shadowSoftness ?? 0))
+/** A light's shadowStrength, held to 0-1 as its softness is. @param {{ shadowStrength?: number }} light */
+export const strengthOf = (light) => Math.min(1, Math.max(0, light.shadowStrength ?? 1))
 
 /** Soft shadows' blue-noise tile is this many texels square (a power of two: the shader wraps by mask). */
 export const BLUE_NOISE_SIZE = 64

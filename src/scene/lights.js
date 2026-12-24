@@ -27,6 +27,9 @@ const LIGHT_HINTS = {
   shadowBlur: "use 'shadowSoftness' - 0-1: 0 is the plain edge, 1 a large, soft light",
   softShadows: "use 'shadowSoftness' (0-1) - contact-hardening soft shadows",
   lightSize: "use 'shadowSoftness' - how soft the shadow's edge grows away from the caster",
+  shadowIntensity: "use 'shadowStrength' - 0-1: how dark its shadows are (1)",
+  shadowOpacity: "use 'shadowStrength' - 0-1: how dark its shadows are (1)",
+  shadowDarkness: "use 'shadowStrength' - 0-1: how dark its shadows are (1)",
 }
 
 /**
@@ -224,7 +227,7 @@ export class DirectionalLight extends AimedLight {
   static kind = 'directional'
   /** @internal @type {LightGroup} */
   static group = 'directional'
-  static get OPTIONS() { return [...LIGHT_OPTIONS, 'direction', 'target', 'castShadow', 'shadowBounds', 'shadowSoftness', 'caustics'] }
+  static get OPTIONS() { return [...LIGHT_OPTIONS, 'direction', 'target', 'castShadow', 'shadowBounds', 'shadowSoftness', 'shadowStrength', 'caustics'] }
 
   castShadow = false
   /**
@@ -244,16 +247,23 @@ export class DirectionalLight extends AimedLight {
    * on phones.
    */
   shadowSoftness = 0
+  /**
+   * How dark its shadows are, 0-1. 1 (the default) is a true shadow: none of this light reaches what
+   * is in it. Less lets that share of the light through - a lighter shadow than the lighting alone
+   * gives, for a chart or a diagram where shadows place things without hiding them. 0 is none.
+   */
+  shadowStrength = 1
   /** @type {Box3 | null} */
   #shadowBounds = null
 
-  /** @param {AimedLightOptions & { castShadow?: boolean, shadowBounds?: Box3Input | null, shadowSoftness?: number, caustics?: boolean }} [options] */
+  /** @param {AimedLightOptions & { castShadow?: boolean, shadowBounds?: Box3Input | null, shadowSoftness?: number, shadowStrength?: number, caustics?: boolean }} [options] */
   constructor(options = {}) {
     super(options)
     if (options.castShadow !== undefined) this.castShadow = !!options.castShadow
     if (options.caustics !== undefined) this.caustics = !!options.caustics
     if (options.shadowBounds !== undefined) this.#setShadowBounds(options.shadowBounds)
     if (options.shadowSoftness !== undefined) this.shadowSoftness = softnessOf(this.constructor.name, options.shadowSoftness)
+    if (options.shadowStrength !== undefined) this.shadowStrength = strengthOf(this.constructor.name, options.shadowStrength)
   }
 
   /**
@@ -271,7 +281,7 @@ export class DirectionalLight extends AimedLight {
 
   /** @internal @returns {FrameLight} */
   toFrameLight() {
-    return { ...super.toFrameLight(), direction: this.worldDirection, castShadow: this.castShadow, shadowSoftness: this.shadowSoftness, caustics: this.caustics }
+    return { ...super.toFrameLight(), direction: this.worldDirection, castShadow: this.castShadow, shadowSoftness: this.shadowSoftness, shadowStrength: this.shadowStrength, caustics: this.caustics }
   }
 
   /** @param {Box3Input | null} v */
@@ -291,7 +301,7 @@ export class DirectionalLight extends AimedLight {
 
   /** @internal @returns {Record<string, unknown>} */
   cloneOptions() {
-    return { ...super.cloneOptions(), castShadow: this.castShadow, shadowBounds: this.#shadowBounds, shadowSoftness: this.shadowSoftness, caustics: this.caustics }
+    return { ...super.cloneOptions(), castShadow: this.castShadow, shadowBounds: this.#shadowBounds, shadowSoftness: this.shadowSoftness, shadowStrength: this.shadowStrength, caustics: this.caustics }
   }
 
   /** @internal @returns {Record<string, unknown>} */
@@ -299,7 +309,7 @@ export class DirectionalLight extends AimedLight {
     const b = this.#shadowBounds
     return { ...super.jsonOptions(), ...(this.castShadow ? { castShadow: true } : {}),
       ...(b ? { shadowBounds: { min: Array.from(b.min), max: Array.from(b.max) } } : {}),
-      ...(this.shadowSoftness ? { shadowSoftness: this.shadowSoftness } : {}), ...(this.caustics ? { caustics: true } : {}) }
+      ...(this.shadowSoftness ? { shadowSoftness: this.shadowSoftness } : {}), ...(this.shadowStrength !== 1 ? { shadowStrength: this.shadowStrength } : {}), ...(this.caustics ? { caustics: true } : {}) }
   }
 }
 
@@ -310,7 +320,7 @@ export class PointLight extends Light {
   static kind = 'point'
   /** @internal @type {LightGroup} */
   static group = 'punctual'
-  static get OPTIONS() { return [...LIGHT_OPTIONS, 'range', 'castShadow', 'shadowSoftness'] }
+  static get OPTIONS() { return [...LIGHT_OPTIONS, 'range', 'castShadow', 'shadowSoftness', 'shadowStrength'] }
 
   /** Distance where the light fades to nothing; 0 for unlimited. */
   range = 0
@@ -327,29 +337,36 @@ export class PointLight extends Light {
    * 0.2-0.5 is subtler. Costs more per pixel near shadow edges - most on phones.
    */
   shadowSoftness = 0
+  /**
+   * How dark its shadows are, 0-1. 1 (the default) is a true shadow: none of this light reaches what
+   * is in it. Less lets that share of the light through - a lighter shadow than the lighting alone
+   * gives, for a chart or a diagram where shadows place things without hiding them. 0 is none.
+   */
+  shadowStrength = 1
 
-  /** @param {LightOptions & { range?: number, castShadow?: boolean, shadowSoftness?: number }} [options] */
+  /** @param {LightOptions & { range?: number, castShadow?: boolean, shadowSoftness?: number, shadowStrength?: number }} [options] */
   constructor(options = {}) {
     super(options)
     if (options.range !== undefined) this.range = rangeOf(this.constructor.name, options.range)
     if (options.castShadow !== undefined) this.castShadow = !!options.castShadow
     if (options.shadowSoftness !== undefined) this.shadowSoftness = softnessOf(this.constructor.name, options.shadowSoftness)
+    if (options.shadowStrength !== undefined) this.shadowStrength = strengthOf(this.constructor.name, options.shadowStrength)
   }
 
   /** @internal @returns {FrameLight} */
   toFrameLight() {
-    return { ...super.toFrameLight(), position: this.worldPosition, range: this.range, castShadow: this.castShadow, shadowSoftness: this.shadowSoftness }
+    return { ...super.toFrameLight(), position: this.worldPosition, range: this.range, castShadow: this.castShadow, shadowSoftness: this.shadowSoftness, shadowStrength: this.shadowStrength }
   }
 
   /** @internal @returns {Record<string, unknown>} */
   cloneOptions() {
-    return { ...super.cloneOptions(), range: this.range, castShadow: this.castShadow, shadowSoftness: this.shadowSoftness }
+    return { ...super.cloneOptions(), range: this.range, castShadow: this.castShadow, shadowSoftness: this.shadowSoftness, shadowStrength: this.shadowStrength }
   }
 
   /** @internal @returns {Record<string, unknown>} */
   jsonOptions() {
     return { ...super.jsonOptions(), ...(this.range ? { range: this.range } : {}), ...(this.castShadow ? { castShadow: true } : {}),
-      ...(this.shadowSoftness ? { shadowSoftness: this.shadowSoftness } : {}) }
+      ...(this.shadowSoftness ? { shadowSoftness: this.shadowSoftness } : {}), ...(this.shadowStrength !== 1 ? { shadowStrength: this.shadowStrength } : {}) }
   }
 }
 
@@ -360,7 +377,7 @@ export class SpotLight extends AimedLight {
   static kind = 'spot'
   /** @internal @type {LightGroup} */
   static group = 'punctual'
-  static get OPTIONS() { return [...LIGHT_OPTIONS, 'direction', 'target', 'range', 'angle', 'penumbra', 'castShadow', 'shadowSoftness', 'caustics'] }
+  static get OPTIONS() { return [...LIGHT_OPTIONS, 'direction', 'target', 'range', 'angle', 'penumbra', 'castShadow', 'shadowSoftness', 'shadowStrength', 'caustics'] }
 
   range = 0
   /** Cast shadows: up to four spot lights a scene can. Anything round the light itself - its own lamp - doesn't block it. */
@@ -377,6 +394,12 @@ export class SpotLight extends AimedLight {
    */
   shadowSoftness = 0
   /**
+   * How dark its shadows are, 0-1. 1 (the default) is a true shadow: none of this light reaches what
+   * is in it. Less lets that share of the light through - a lighter shadow than the lighting alone
+   * gives, for a chart or a diagram where shadows place things without hiding them. 0 is none.
+   */
+  shadowStrength = 1
+  /**
    * Caustics: the light glass bends on its way through, focused into bright lines and pools on what
    * is behind it - the bright spot under a glass, a prism's rainbow, the net of light on a pool's
    * floor. Needs castShadow; one light a scene, the first that asks. Bent by glass with
@@ -385,12 +408,13 @@ export class SpotLight extends AimedLight {
    */
   caustics = false
 
-  /** @param {AimedLightOptions & { range?: number, angle?: number, penumbra?: number, castShadow?: boolean, shadowSoftness?: number, caustics?: boolean }} [options] */
+  /** @param {AimedLightOptions & { range?: number, angle?: number, penumbra?: number, castShadow?: boolean, shadowSoftness?: number, shadowStrength?: number, caustics?: boolean }} [options] */
   constructor(options = {}) {
     super(options)
     if (options.castShadow !== undefined) this.castShadow = !!options.castShadow
     if (options.caustics !== undefined) this.caustics = !!options.caustics
     if (options.shadowSoftness !== undefined) this.shadowSoftness = softnessOf('SpotLight', options.shadowSoftness)
+    if (options.shadowStrength !== undefined) this.shadowStrength = strengthOf('SpotLight', options.shadowStrength)
     if (options.range !== undefined) this.range = rangeOf('SpotLight', options.range)
     if (options.angle !== undefined) {
       this.angle = checkNumber('SpotLight', 'angle', options.angle)
@@ -405,12 +429,12 @@ export class SpotLight extends AimedLight {
   /** @internal @returns {FrameLight} */
   toFrameLight() {
     return { ...super.toFrameLight(), position: this.worldPosition, direction: this.worldDirection, range: this.range,
-      angle: this.angle, penumbra: this.penumbra, castShadow: this.castShadow, shadowSoftness: this.shadowSoftness, caustics: this.caustics, shadowTile: -1 }
+      angle: this.angle, penumbra: this.penumbra, castShadow: this.castShadow, shadowSoftness: this.shadowSoftness, shadowStrength: this.shadowStrength, caustics: this.caustics, shadowTile: -1 }
   }
 
   /** @internal @returns {Record<string, unknown>} */
   cloneOptions() {
-    return { ...super.cloneOptions(), range: this.range, angle: this.angle, penumbra: this.penumbra, castShadow: this.castShadow, shadowSoftness: this.shadowSoftness, caustics: this.caustics }
+    return { ...super.cloneOptions(), range: this.range, angle: this.angle, penumbra: this.penumbra, castShadow: this.castShadow, shadowSoftness: this.shadowSoftness, shadowStrength: this.shadowStrength, caustics: this.caustics }
   }
 
   /** @internal @returns {Record<string, unknown>} */
@@ -422,6 +446,7 @@ export class SpotLight extends AimedLight {
     if (this.penumbra !== 0.1) json.penumbra = this.penumbra
     if (this.castShadow) json.castShadow = true
     if (this.shadowSoftness) json.shadowSoftness = this.shadowSoftness
+    if (this.shadowStrength !== 1) json.shadowStrength = this.shadowStrength
     if (this.caustics) json.caustics = true
     return json
   }
@@ -442,7 +467,7 @@ export class RectAreaLight extends AimedLight {
   static kind = 'rect'
   /** @internal @type {LightGroup} */
   static group = 'rect'
-  static get OPTIONS() { return [...LIGHT_OPTIONS, 'direction', 'target', 'width', 'height', 'castShadow', 'caustics'] }
+  static get OPTIONS() { return [...LIGHT_OPTIONS, 'direction', 'target', 'width', 'height', 'castShadow', 'shadowStrength', 'caustics'] }
   static HINTS = {
     ...LIGHT_HINTS,
     size: "use 'width' and 'height'",
@@ -463,6 +488,12 @@ export class RectAreaLight extends AimedLight {
    */
   castShadow = false
   /**
+   * How dark its shadows are, 0-1. 1 (the default) is a true shadow: none of this light reaches what
+   * is in it. Less lets that share of the light through - a lighter shadow than the lighting alone
+   * gives, for a chart or a diagram where shadows place things without hiding them. 0 is none.
+   */
+  shadowStrength = 1
+  /**
    * Caustics: the light glass bends on its way through, focused into bright lines and pools on what
    * is behind it - the bright spot under a glass, a prism's rainbow, the net of light on a pool's
    * floor. Needs castShadow; one light a scene, the first that asks. Bent by glass with
@@ -473,12 +504,13 @@ export class RectAreaLight extends AimedLight {
    */
   caustics = false
 
-  /** @param {AimedLightOptions & { width?: number, height?: number, castShadow?: boolean, caustics?: boolean }} [options] */
+  /** @param {AimedLightOptions & { width?: number, height?: number, castShadow?: boolean, shadowStrength?: number, caustics?: boolean }} [options] */
   constructor(options = {}) {
     super(options)
     if (options.width !== undefined) this.width = sizeOf('width', options.width)
     if (options.height !== undefined) this.height = sizeOf('height', options.height)
     if (options.castShadow !== undefined) this.castShadow = !!options.castShadow
+    if (options.shadowStrength !== undefined) this.shadowStrength = strengthOf('RectAreaLight', options.shadowStrength)
     if (options.caustics !== undefined) this.caustics = !!options.caustics
   }
 
@@ -506,12 +538,12 @@ export class RectAreaLight extends AimedLight {
   toFrameLight() {
     const [halfWidth, halfHeight] = this.worldEdges
     return { ...super.toFrameLight(), position: this.worldPosition, direction: this.worldDirection, halfWidth, halfHeight,
-      castShadow: this.castShadow, caustics: this.caustics, shadowTile: -1 }
+      castShadow: this.castShadow, shadowStrength: this.shadowStrength, caustics: this.caustics, shadowTile: -1 }
   }
 
   /** @internal @returns {Record<string, unknown>} */
   cloneOptions() {
-    return { ...super.cloneOptions(), width: this.width, height: this.height, castShadow: this.castShadow, caustics: this.caustics }
+    return { ...super.cloneOptions(), width: this.width, height: this.height, castShadow: this.castShadow, shadowStrength: this.shadowStrength, caustics: this.caustics }
   }
 
   /** @internal @returns {Record<string, unknown>} */
@@ -521,9 +553,17 @@ export class RectAreaLight extends AimedLight {
     if (this.width !== 1) json.width = this.width
     if (this.height !== 1) json.height = this.height
     if (this.castShadow) json.castShadow = true
+    if (this.shadowStrength !== 1) json.shadowStrength = this.shadowStrength
     if (this.caustics) json.caustics = true
     return json
   }
+}
+
+/** @param {string} owner @param {unknown} v */
+function strengthOf(owner, v) {
+  const s = checkNumber(owner, 'shadowStrength', v)
+  if (s < 0 || s > 1) fail(owner, `'shadowStrength' must be 0-1 (1 a true shadow, 0 none), got ${s}`)
+  return s
 }
 
 /** @param {'width' | 'height'} key @param {unknown} v */

@@ -153,6 +153,7 @@ export class ChangeWatch {
     if (typeof env === 'string') this.#strings.push(env)
     else this.#texture(env)
     this.#push(scene.environmentIntensity)
+    this.#push(scene.environmentRotation)
     this.#push(scene.backgroundBlur)
     const fog = scene.fog
     if (fog) {
@@ -399,6 +400,7 @@ export class ChangeWatch {
     if (light.castShadow) this.#push(1)
     if (light.caustics) this.#push(2)
     if ('shadowSoftness' in light) this.#push(light.shadowSoftness)
+    if ('shadowStrength' in light) this.#push(light.shadowStrength)
     if (light.shadowBounds) {
       this.#pushAll(light.shadowBounds.min)
       this.#pushAll(light.shadowBounds.max)

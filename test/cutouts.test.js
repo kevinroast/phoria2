@@ -61,6 +61,54 @@ describe('the shape-only passes', () => {
   })
 })
 
+describe("a solid cut-out's edge", () => {
+  /** A frame of a scene on a stand-in context: its lit programs' defines, and the GL calls that set a draw's cover. */
+  const drawn = (/** @type {Scene} */ scene, antialias = true) => {
+    const { gl, sources } = fakeGL()
+    const calls = []
+    const recording = new Proxy(gl, {
+      get(target, key) {
+        const value = target[key]
+        if (key === 'getContextAttributes') return () => ({ antialias })
+        if (key === 'colorMask') return (...args) => { calls.push(['colorMask', ...args]); return value(...args) }
+        if (key === 'enable' || key === 'disable') return (cap) => { if (cap === target.SAMPLE_ALPHA_TO_COVERAGE) calls.push([key]); return value(cap) }
+        return value
+      },
+    })
+    const renderer = new WebGLRenderer({ canvas: fakeCanvas(recording) })
+    renderer.setSize(10, 10)
+    scene.updateWorldTree()
+    renderer.render(scene, camera())
+    return { defines: definesOf(sources, 'uAlphaTest').flat(), calls }
+  }
+
+  it('is smoothed by the samples it covers where the picture has them and a background - its alpha read, not written', () => {
+    const scene = new Scene({ background: '#204060' })
+    scene.add(leaf(), new Mesh({ geometry: box(1), position: [3, 0, 0] }))
+    const { defines, calls } = drawn(scene)
+    expect(defines).toContain('ALPHA_TO_COVERAGE')
+    // on for the cut-out with the alpha channel masked, off and unmasked again after it
+    expect(calls).toContainEqual(['enable'])
+    expect(calls).toContainEqual(['colorMask', true, true, true, false])
+    expect(calls.at(-1)).toEqual(calls.findLast(([name]) => name === 'colorMask') === calls.at(-1) ? ['colorMask', true, true, true, true] : ['disable'])
+    expect(calls.findLast(([name]) => name === 'colorMask')).toEqual(['colorMask', true, true, true, true])
+    expect(calls.findLast(([name]) => name !== 'colorMask')).toEqual(['disable'])
+  })
+
+  it('is cut hard, as ever, over a see-through canvas, without multisampling, and when it is blended', () => {
+    const over = (/** @type {Scene} */ scene, /** @type {Mesh} */ mesh, antialias = true) => drawn((scene.add(mesh), scene), antialias)
+    for (const { defines, calls } of [
+      over(new Scene(), leaf()),
+      over(new Scene({ background: '#204060' }), leaf(), false),
+      over(new Scene({ background: '#204060' }), new Mesh({ geometry: box(1), material: { map: map(), alphaTest: 0.5, transparent: true } })),
+    ]) {
+      expect(defines).toContain('ALPHA_TEST')
+      expect(defines).not.toContain('ALPHA_TO_COVERAGE')
+      expect(calls.some(([name]) => name === 'enable' || name === 'colorMask')).toBe(false)
+    }
+  })
+})
+
 describe('picking a cut-out', () => {
   const page = fakePage()
   afterAll(async () => {

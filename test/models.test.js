@@ -9,6 +9,7 @@ import { collect } from '../src/frame.js'
 import { parseHDR } from '../src/hdr.js'
 import { irradianceSH } from '../src/irradiance.js'
 import { fitShadow } from '../src/shadow.js'
+import { ChangeWatch } from '../src/watch.js'
 import { Animation, Model, parseGLTF } from '../src/gltf/index.js'
 
 const camera = () => new PerspectiveCamera({ position: [0, 0, 10], target: [0, 0, 0], aspect: 1 })
@@ -76,6 +77,18 @@ describe('HDR images', () => {
       await env.ready
       expect([env.isHDR, env.colorSpace, env.image?.width]).toEqual([true, 'linear', 2])
       expect(scene.toJSON()).toMatchObject({ environment: { url: 'studio.hdr', colorSpace: 'linear', mipmaps: false }, environmentIntensity: 0.5, backgroundBlur: 0.3 })
+      // turned about the vertical: kept through clone and JSON, left out at 0, and a change to watch
+      scene.environmentRotation = 1.5
+      expect(scene.clone().environmentRotation).toBe(1.5)
+      expect(scene.toJSON()).toMatchObject({ environmentRotation: 1.5 })
+      expect(new Scene().toJSON()).not.toHaveProperty('environmentRotation')
+      const watch = new ChangeWatch()
+      scene.updateWorldTree()
+      expect(collect(scene, camera()).environmentRotation).toBe(1.5)
+      watch.changed(scene, camera())
+      scene.environmentRotation = 2
+      expect(watch.changed(scene, camera())).toBe(true)
+      expect(() => new Scene({ backgroundRotation: 1 })).toThrow("use 'environmentRotation'")
       expect(new Scene({ environment: 'studio' }).environment).toBe('studio')
       expect(() => new Scene({ environment: 'sunny' })).toThrow("'environment' must be 'studio', 'none', an .hdr url or a texture")
     } finally {

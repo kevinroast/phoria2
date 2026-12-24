@@ -54,6 +54,9 @@ import { lightBehind, TONE_MAPPING } from './tone.js'
  *   drawn - mipmapped, for glass to bend; taken when the frame has glass
  * @property {WebGLTexture | null} glassSelf the one-sided glass being drawn: its own nearest depth, so
  *   only its nearest surface draws - a vase's foot not over its bulb, whatever order they are in
+ * @property {boolean} smoothCuts solid cut-outs (alphaTest) have their edges smoothed by the samples they
+ *   cover - alpha to coverage: where the picture is multisampled and has a background, so its alpha is 1
+ *   all over and the cut-outs needn't write theirs (they'd leave a see-through fringe)
  * @property {number} serial this drawing's number: a material's memo (selection.js) is kept from frame to frame, and
  *   checked - and given this drawing's programs - by its first draw of each
  * @property {number} stamp the frame's number: its materials' features (frameMask) as collect found them for its
@@ -66,7 +69,8 @@ import { lightBehind, TONE_MAPPING } from './tone.js'
 /**
  * Where a frame is drawn instead of the canvas: a framebuffer, and its size. An `srgb` target encodes
  * what is written into it itself (SRGB8_ALPHA8), so the frame is drawn in linear light into it.
- * @typedef {{ framebuffer: WebGLFramebuffer, width: number, height: number, srgb?: boolean }} RenderTarget
+ * `multisampled`: its pixels have several samples each, so a cut-out's edge can be smoothed by them.
+ * @typedef {{ framebuffer: WebGLFramebuffer, width: number, height: number, srgb?: boolean, multisampled?: boolean }} RenderTarget
  */
 
 /**
@@ -261,7 +265,7 @@ void main() {
  * The traits of the draw being chosen a program (selection.js) - one object, filled for each draw.
  * @type {import('./selection.js').DrawTraits}
  */
-const TRAITS = { kind: 'mesh', item: /** @type {any} */ (null), sprites: false, receives: false, shadows: [], fog: null, shadowTexels: false, ssao: null, behind: false, self: false }
+const TRAITS = { kind: 'mesh', item: /** @type {any} */ (null), sprites: false, receives: false, shadows: [], fog: null, shadowTexels: false, ssao: null, behind: false, self: false, smooth: false }
 
 // counting a cap's faces into the stencil: the solids' surfaces, colour and depth left alone
 const CLIP_MASK = /** @type {[string, string]} */ ([MESH_VERTEX, CLIP_ONLY_FRAGMENT])
@@ -687,7 +691,7 @@ export class WebGLRenderer {
       if (scene === frame.scene && !sub.lights.length) sub.lights = frame.lights
       sub.time = frame.time
       const targets = this.#gpu.resources.renderTexture(rt, samples)
-      this.#drawFrame(sub, { wait, target: { framebuffer: targets.draw.framebuffer, width: rt.width, height: rt.height, srgb: true }, linear: false, plain: true })
+      this.#drawFrame(sub, { wait, target: { framebuffer: targets.draw.framebuffer, width: rt.width, height: rt.height, srgb: true, multisampled: targets.draw !== targets.picture }, linear: false, plain: true })
       // resolved into the texture materials sample, its smaller levels made from it
       if (targets.draw !== targets.picture) blit(gl, targets.draw, targets.picture)
       if (targets.levels > 1) {
@@ -740,7 +744,7 @@ export class WebGLRenderer {
       wait, linear: (linear && float) || !!target?.srgb, width, height,
       environment: passes && typeof env === 'object' ? passes.environment(env) : null, shadows: [], occlusion: null, ...this.#lightsOf(frame),
       fogLight: frame.fog ? lightBehind(frame.fog.color, TONE_MAPPING[this.toneMapping], this.exposure) : null,
-      behind: null, glassSelf: null, programs: new Map(), serial: nextStamp(), stamp: frame.stamp ?? nextStamp(),
+      behind: null, glassSelf: null, smoothCuts: false, programs: new Map(), serial: nextStamp(), stamp: frame.stamp ?? nextStamp(),
     }
     if (passes && typeof env === 'object' && env.image && !state.environment) {
       warnOnce(env, env.isHDR ? "this device can't render to float textures, which HDR environments need - lighting without it"
@@ -823,9 +827,11 @@ export class WebGLRenderer {
     gl.scissor(0, 0, width, height)
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
     gl.disable(gl.SCISSOR_TEST)
+    let backdrop = !!bg && 'getHex' in bg
     if (passes && bg && !('getHex' in bg) && bg.image) {
-      passes.background(frame, /** @type {Texture} */ (bg), { exposure: this.exposure, toneMapping: TONE_MAPPING[this.toneMapping], linear: state.linear })
+      backdrop = passes.background(frame, /** @type {Texture} */ (bg), { exposure: this.exposure, toneMapping: TONE_MAPPING[this.toneMapping], linear: state.linear })
     }
+    state.smoothCuts = backdrop && (scene ? scene.draw !== scene.picture : target ? !!target.multisampled : !!gl.getContextAttributes()?.antialias)
     gl.enable(gl.DEPTH_TEST)
     gl.depthFunc(gl.LEQUAL)
 
@@ -1175,9 +1181,13 @@ export class WebGLRenderer {
     return gs
   }
 
-  /** After a run of draws: polygon offset off, as everything else expects. */
+  /** After a run of draws: polygon offset and cut-outs' smoothing off, alpha written, as everything else expects. */
   #endDraws() {
-    this.#glState?.set(this.gl.POLYGON_OFFSET_FILL, false)
+    const gs = this.#glState
+    if (!gs) return
+    gs.set(this.gl.POLYGON_OFFSET_FILL, false)
+    gs.set(this.gl.SAMPLE_ALPHA_TO_COVERAGE, false)
+    gs.alphaMask(true)
   }
 
   /**
@@ -1252,6 +1262,7 @@ export class WebGLRenderer {
     t.ssao = ssao
     t.behind = !!behind
     t.self = !!self
+    t.smooth = state.smoothCuts && kind === 'mesh' && !transparent && material.alphaTest > 0
     const programs = this.#gpu.programs
     let chosen = chooseProgram(t, memo, state, programs)
     if (!this.#settled(chosen, kind, hook, state)) return
@@ -1295,6 +1306,8 @@ export class WebGLRenderer {
         if (env) {
           program.set('uEnvMaxLod', env.maxLod)
           program.set('uEnvSH', env.sh)
+          const turn = frame.environmentRotation ?? 0
+          program.set('uEnvTurn', [Math.cos(turn), Math.sin(turn)])
         }
         // an image's light, or the built-in studio's, scaled by the scene's environmentIntensity
         if (env || state.studio) program.set('uEnvIntensity', frame.environmentIntensity)
@@ -1365,6 +1378,10 @@ export class WebGLRenderer {
     // render state - sent only where it differs from the last draw's
     gs.depthMask(!transparent && material.depthWrite)
     gs.set(gl.DEPTH_TEST, material.depthTest)
+    // a solid cut-out's edge: the share of each pixel inside the cut covers that share of its samples.
+    // Its alpha is read for that and not written - the picture's is 1 already, under it
+    gs.set(gl.SAMPLE_ALPHA_TO_COVERAGE, t.smooth)
+    gs.alphaMask(!t.smooth)
     if (transparent) {
       // blended, said each time: passes between see-through draws (glass taking the picture behind
       // it again, its own depth) leave blending off

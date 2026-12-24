@@ -86,6 +86,8 @@ export class GLState {
     /** @type {number | undefined} */ this.blendDest = undefined
     /** @type {number | undefined} */ this.offsetFactor = undefined
     /** @type {number | undefined} */ this.offsetUnits = undefined
+    // not forgotten: whatever turns colour writes off turns them on again (alphaMask's users too)
+    /** @type {boolean} */ this.alphaWrite = true
   }
 
   /** @param {WebGLProgram} program */
@@ -128,6 +130,13 @@ export class GLState {
     this.gl.blendFunc(source, dest)
     this.blendSource = source
     this.blendDest = dest
+  }
+
+  /** Whether draws write the picture's alpha - its colour always. @param {boolean} on */
+  alphaMask(on) {
+    if (on === this.alphaWrite) return
+    this.gl.colorMask(true, true, true, on)
+    this.alphaWrite = on
   }
 
   /** @param {number} factor @param {number} units */

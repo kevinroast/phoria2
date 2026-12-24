@@ -274,7 +274,10 @@ const block = view.scene.add(new Group({ clip: { normal: [0, 0, 1], offset: 0, c
 
 `Scene` (also `view.scene`) adds: `background` (colour, or a panorama texture), `environment`
 (`'studio'` - built in, no download - `'none'`, or an `.hdr` url: image-based light for every lit
-material), `environmentIntensity`, `backgroundBlur` (0-1, for a panorama background), `fog`.
+material), `environmentIntensity`, `environmentRotation` (radians about the vertical: turns an image
+environment's light and reflections - and the background with them, where it is the same image - to
+bring its bright window round to where the highlight looks best), `backgroundBlur` (0-1, for a
+panorama background), `fog`.
 
 **Fog**: `scene.fog = { color, density }` - exponential, thickening with distance like mist (try 0.02 -
 0.1) - or `{ color, near, far }` for linear. Give `background` the same colour, so distant things melt
@@ -502,7 +505,7 @@ brand colours. A lit surface doesn't keep its colour: light and tone mapping are
 Properties: `color`, `opacity` (1), `transparent` (false; blends at any opacity - soft-edged maps, hooks that
 fade), `roughness` (0.5), `metalness` (0), `emissive`, `emissiveIntensity`, `unlit`, `flatShading`, `doubleSided`, `vertexColors`, `fog` (true), `blending`
 (`'normal'`, `'additive'` - adds light, for glows and sparks - or `'multiply'` - darkens what is behind, as a colour
-filter does: cyan over magenta is blue), `alphaTest` (cut-outs: drop pixels with less alpha - leaves, fences),
+filter does: cyan over magenta is blue), `alphaTest` (cut-outs: drop pixels with less alpha - leaves, fences; the cut's edge is antialiased with the rest of the picture where the scene has a `background`, and hard over a see-through canvas),
 `depthWrite`/`depthTest` (true), `map`, `normalMap`/`normalScale`, `bumpMap`/`bumpScale`, `roughnessMap`, `metalnessMap`, `aoMap`/`aoMapIntensity` (1),
 `emissiveMap`, `lightMap`/`lightMapIntensity`, `environmentIntensity` (1), `transmission`/`thickness`/`thicknessMap`/`thinWalled`/`attenuationColor`/`attenuationDistance`/`dispersion`, `clearcoat`/`clearcoatRoughness`, `sheen`/`sheenColor`/`sheenRoughness`, `iridescence`/`iridescenceIor`/`iridescenceThickness`/`iridescenceThicknessMin`/`iridescenceThicknessMap`, `ior`/
 `specularIntensity`/`specularColor`, `anisotropy`/`anisotropyRotation`, `translucency`/`translucencyColor`, `matcap`, `toon`, `triplanar`, `shader` (below); `size`/`sizeAttenuation` for Points, `width` for Lines. Change later through
@@ -834,10 +837,10 @@ Mistakes to avoid:
 |---|---|
 | `AmbientLight` | `color`, `intensity` (1, as for every light) |
 | `HemisphereLight` | `sky`, `ground`, `intensity` |
-| `DirectionalLight` | `color`, `intensity`, `direction` (the way it travels, e.g. `[-1, -2, -1]`) or `target` (a point it shines towards), `castShadow`, `shadowBounds`, `shadowSoftness`, `caustics` |
-| `PointLight` | `color`, `intensity`, `position`, `range` (0: unlimited) - inverse-square falloff, so intensity ~ distance squared (30 lights things ~5 m away, ~400 at 20); `castShadow`, `shadowSoftness` |
+| `DirectionalLight` | `color`, `intensity`, `direction` (the way it travels, e.g. `[-1, -2, -1]`) or `target` (a point it shines towards), `castShadow`, `shadowBounds`, `shadowSoftness`, `shadowStrength`, `caustics` |
+| `PointLight` | `color`, `intensity`, `position`, `range` (0: unlimited) - inverse-square falloff, so intensity ~ distance squared (30 lights things ~5 m away, ~400 at 20); `castShadow`, `shadowSoftness`, `shadowStrength` |
 | `SpotLight` | point light options plus `direction` or `target`, `angle` (the cone's half-angle, radians, PI/6), `penumbra` (0-1, 0.1: the edge's softness), `caustics` |
-| `RectAreaLight` | `color`, `intensity`, `position`, `direction` or `target`, `width`, `height` (1 each), `castShadow`, `caustics` - a glowing rectangle: softboxes, panels, windows, screens |
+| `RectAreaLight` | `color`, `intensity`, `position`, `direction` or `target`, `width`, `height` (1 each), `castShadow`, `shadowStrength`, `caustics` - a glowing rectangle: softboxes, panels, windows, screens |
 
 Intensity 1 on a directional light lights a white surface facing it to white.
 
@@ -873,6 +876,11 @@ it or cuts it (`discard`, `base.a`) redraws them every frame.
 contact-hardening shadows - sharp where things touch, softer further off. For a sun 0.1-0.2; from
 about 0.3 a large soft light (overcast, a softbox). It costs more per pixel near shadow edges, most on
 phones.
+
+**Lighter shadows**: `shadowStrength` (0-1, 1) on a light that casts is how dark its shadows are. 1 is
+a true shadow - none of that light reaches what is in it; 0.4 lets 60% of it through, for a chart or a
+diagram where shadows place things without hiding them. (A shadow is never black where other light
+reaches: the environment and other lights fill it.)
 
 **Rect-area lights**: `RectAreaLight` is light from a whole rectangle - a softbox, a ceiling panel, a
 window. Polished things reflect its shape, rough ones show a broad soft highlight. It shines from its

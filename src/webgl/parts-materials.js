@@ -122,12 +122,12 @@ vec3 sheenShade(vec3 n, vec3 v, vec3 l, vec3 radiance, float a) {
   return sheenTint * D * V * PI * radiance * NoL;
 }
 
-// how much of the surroundings' light the sheen sends back: a fit to its integral (from three.js)
+// How much of the light from all round the sheen sends back: sheenShade's own lobe summed over every
+// direction light comes from, as a fit - within 0.111 of the integral, 0.0063 on average
+// (scripts/sheen-fit.mjs). r: the sheen's roughness.
 float sheenEnvironment(float NoV, float r) {
-  float r2 = r * r;
-  float a = r < 0.25 ? -339.2 * r2 + 161.4 * r - 25.9 : -8.48 * r2 + 14.3 * r - 9.95;
-  float b = r < 0.25 ? 44.0 * r2 - 23.7 * r + 3.26 : 1.97 * r2 - 3.27 * r + 0.72;
-  return min(exp(a * NoV + b) + (r < 0.25 ? 0.0 : 0.1 * (r - 0.25)), PI);
+  vec4 rs = vec4(1.0, r, r * r, 1.0 / (r + 0.1));
+  return min(exp(dot(rs, vec4(0.87733, -3.2011, 1.7748, 0.0028405)) + NoV * (dot(rs, vec4(4.4761, -5.1240, 1.5987, -2.5376)) + NoV * dot(rs, vec4(-0.98086, 3.4540, -1.8085, -0.74814)))), 1.0);
 }
 `,
   'clearcoat': /* glsl */ `

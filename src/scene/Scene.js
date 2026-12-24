@@ -16,6 +16,7 @@ import { NODE_OPTIONS, Node } from './Node.js'
  *   background?: ColorInput | Texture | TextureOptions | null,
  *   environment?: EnvironmentPreset | string | Texture | TextureOptions,
  *   environmentIntensity?: number,
+ *   environmentRotation?: number,
  *   backgroundBlur?: number,
  *   fog?: FogOptions | Fog | null,
  * }} SceneOptions
@@ -27,13 +28,14 @@ import { NODE_OPTIONS, Node } from './Node.js'
  */
 export class Scene extends Node {
   static type = 'scene'
-  static get OPTIONS() { return [...NODE_OPTIONS, 'background', 'environment', 'environmentIntensity', 'backgroundBlur', 'fog'] }
+  static get OPTIONS() { return [...NODE_OPTIONS, 'background', 'environment', 'environmentIntensity', 'environmentRotation', 'backgroundBlur', 'fog'] }
   static HINTS = {
     fogColor: "use fog: { color, density }",
     lights: "add lights as children: scene.add(new DirectionalLight({ ... }))",
     envMap: "use 'environment': 'studio', or an .hdr url",
     environmentMap: "use 'environment': 'studio', or an .hdr url",
     backgroundBlurriness: "use 'backgroundBlur' (0-1)",
+    backgroundRotation: "use 'environmentRotation' (radians about the vertical): a background that is the environment turns with it",
   }
 
   /** @type {Color | Texture | null} null = transparent */
@@ -42,6 +44,13 @@ export class Scene extends Node {
   #environment = 'none'
   /** Scales the environment's light. */
   environmentIntensity = 1
+  /**
+   * Turns an image environment about the vertical, in radians - as a node's rotation.y would, were it
+   * a sphere round the scene: its light, its reflections and, where the background is the same
+   * image, the backdrop with them. To bring a studio's bright window round to where the highlight
+   * looks best, without editing the file. (The built-in 'studio' is the same all the way round.)
+   */
+  environmentRotation = 0
   /** 0-1: how blurred a panorama background is drawn - a soft backdrop that doesn't compete. */
   backgroundBlur = 0
   /** @internal Set by the View drawing it, from its reducedMotion: charts' transitions and flows stand still. */
@@ -61,6 +70,7 @@ export class Scene extends Node {
     if (options.background !== undefined) this.#setBackground(options.background)
     if (options.environment !== undefined) this.#setEnvironment(options.environment)
     if (options.environmentIntensity !== undefined) this.environmentIntensity = /** @type {number} */ (checkNumber('Scene', 'environmentIntensity', options.environmentIntensity))
+    if (options.environmentRotation !== undefined) this.environmentRotation = /** @type {number} */ (checkNumber('Scene', 'environmentRotation', options.environmentRotation))
     if (options.backgroundBlur !== undefined) this.backgroundBlur = /** @type {number} */ (checkNumber('Scene', 'backgroundBlur', options.backgroundBlur))
     if (options.fog != null) this.#fog = Fog.fromInput(options.fog, 'Scene')
   }
@@ -140,7 +150,7 @@ export class Scene extends Node {
   /** @internal @returns {Record<string, unknown>} */
   cloneOptions() {
     return { ...super.cloneOptions(), background: this.#background, environment: this.#environment,
-      environmentIntensity: this.environmentIntensity, backgroundBlur: this.backgroundBlur, fog: this.#fog ? this.#fog.toJSON() : null }
+      environmentIntensity: this.environmentIntensity, environmentRotation: this.environmentRotation, backgroundBlur: this.backgroundBlur, fog: this.#fog ? this.#fog.toJSON() : null }
   }
 
   /** @internal @returns {Record<string, unknown>} */
@@ -156,6 +166,7 @@ export class Scene extends Node {
       if (env) json.environment = env
     }
     if (this.environmentIntensity !== 1) json.environmentIntensity = this.environmentIntensity
+    if (this.environmentRotation) json.environmentRotation = this.environmentRotation
     if (this.backgroundBlur) json.backgroundBlur = this.backgroundBlur
     if (this.#fog) json.fog = this.#fog.toJSON()
     return json

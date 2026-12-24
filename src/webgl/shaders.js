@@ -744,7 +744,7 @@ ${TURNED}
 #endif
 #endif
 #ifdef POINT_SHADOW
-    if (float(i) == uPointShadowIndex) radiance *= pointShadowAt(uPunctualPosition[i], surfaceNormal, d, turned);
+    if (float(i) == uPointShadowIndex) radiance *= mix(1.0, pointShadowAt(uPunctualPosition[i], surfaceNormal, d, turned), uPointShadowStrength);
 #endif
 ${LIGHT_CONTRIBUTION}
 ${throughLight(`vec3 light = uPunctualColor[i] * falloff * cone;
@@ -752,7 +752,7 @@ ${throughLight(`vec3 light = uPunctualColor[i] * falloff * cone;
       if (tile >= 0.0 && cone > 0.0) light *= spotShadow(int(tile), -surfaceNormal, d, 1.0);
 #endif
 #ifdef POINT_SHADOW
-      if (float(i) == uPointShadowIndex) light *= pointShadowAt(uPunctualPosition[i], -surfaceNormal, d, 1.0);
+      if (float(i) == uPointShadowIndex) light *= mix(1.0, pointShadowAt(uPunctualPosition[i], -surfaceNormal, d, 1.0), uPointShadowStrength);
 #endif`)}
   }
 #endif
@@ -1005,6 +1005,11 @@ ${ALL_ROUND_UNIFORMS}
 uniform sampler2D uEnvMap;   // equirectangular, prefiltered: each mip a step rougher
 uniform float uEnvMaxLod;
 uniform vec3 uEnvSH[9];      // irradiance as spherical harmonics, already divided by PI
+uniform vec2 uEnvTurn;       // the scene's environmentRotation, about the vertical: its cos and sin
+// a direction in the world as the environment's image has it
+vec3 envTurned(vec3 d) {
+  return vec3(d.x * uEnvTurn.x - d.z * uEnvTurn.y, d.y, d.x * uEnvTurn.y + d.z * uEnvTurn.x);
+}
 #endif
 #if defined(ENV_MAP) || defined(STUDIO)
 uniform float uEnvIntensity; // the scene's environmentIntensity
@@ -1021,6 +1026,7 @@ uniform sampler2D uShadowGlass;      // what glass between it and a point lets t
 uniform mat4 uShadowMatrix;         // world to shadow map [0, 1] coordinates and depth
 uniform float uShadowTexel;         // 1 / map size
 uniform float uShadowBias;          // world units to push the lookup out along the normal
+uniform float uShadowStrength;      // the light's shadowStrength: how much of its light its shadow takes
 #ifdef SHADOW_SOFT
 uniform highp sampler2D uShadowDepth; // the same map read as depths, for soft shadows' blocker search
 uniform vec3 uShadowSoft;          // how far the edge spreads a unit of gap, world units a unit of map depth, map coordinates a world unit
@@ -1034,6 +1040,7 @@ uniform sampler2D uSpotShadowGlass;          // their glass layers, tiled the sa
 uniform mat4 uSpotShadowMatrix[4];           // world to a tile's coordinates and depth
 uniform vec4 uSpotShadowTile[4];             // each tile's bounds in the map: x0, y0, x1, y1
 uniform float uSpotShadowBias[4];            // world units a unit of distance, to push the lookup out along the normal
+uniform float uSpotShadowStrength[4];        // each light's shadowStrength
 uniform float uSpotShadowTexel;              // 1 / map size
 #if NUM_PUNCTUAL > 0
 uniform float uPunctualShadow[NUM_PUNCTUAL]; // which tile a point or spot light's shadow is in, or -1
@@ -1057,6 +1064,7 @@ uniform float uCausticTolerance;    // how near, along the light, bent light mus
 #ifdef POINT_SHADOW
 uniform samplerCubeShadow uPointShadowMap; // a point light's depth all round it, a cube face each way
 uniform float uPointShadowIndex;           // which punctual light it is
+uniform float uPointShadowStrength;        // its shadowStrength
 uniform vec2 uPointShadowNearFar;          // its faces' near and far planes
 uniform float uPointShadowTexel;           // a texel's size at a distance of 1
 uniform float uPointShadowBias;            // world units a unit of distance, to push the lookup out along the normal
@@ -1109,6 +1117,12 @@ vec3 F_Schlick(float VoH, vec3 f0, float f90) {
 #pragma part toon
 #endif
 
+// This pixel's: how much more of a light its highlight sends back for the light a microfacet throws
+// into its neighbour, which comes out after more bounces - lost to the single bounce the highlight
+// counts, a fifth of it on a metal of roughness 0.6 and over half at 1 (Kulla and Conty, as Filament
+// has it: 1 + f0 (1 / E - 1), E what one bounce returns of light from all round). Set in main.
+vec3 lightRebound;
+
 vec3 shade(vec3 n, vec3 v, vec3 l, vec3 radiance, vec3 diffuse, vec3 f0, float f90, float a) {
 #ifdef TOON
   return toonShade(n, v, l, radiance, diffuse, a);
@@ -1125,7 +1139,7 @@ vec3 shade(vec3 n, vec3 v, vec3 l, vec3 radiance, vec3 diffuse, vec3 f0, float f
 #else
   vec3 specular = D_GGX(NoH, a) * V_SmithGGXCorrelated(NoV, NoL, a) * F * PI;
 #endif
-  return (diffuse * (1.0 - F) + specular) * radiance * NoL;
+  return (diffuse * (1.0 - F) + specular * lightRebound) * radiance * NoL;
 }
 
 #ifdef SHEEN
@@ -1318,7 +1332,8 @@ vec3 sunShadow(vec3 n, vec3 l, float turned) {
 #ifdef CAUSTICS
   if (uCausticTile < 0.0) lit *= causticStraight();
 #endif
-  return lit;
+  // a lighter shadow lets that share of the light through
+  return mix(vec3(1.0), lit, uShadowStrength);
 }
 #endif
 #ifdef SPOT_SHADOWS
@@ -1333,7 +1348,7 @@ vec3 spotShadow(int k, vec3 n, float distance, float turned) {
 #ifdef CAUSTICS
   if (float(k) == uCausticTile) lit *= causticStraight();
 #endif
-  return lit;
+  return mix(vec3(1.0), lit, uSpotShadowStrength[k]);
 }
 #endif
 
@@ -1358,7 +1373,7 @@ vec3 matcapAt(vec3 n, vec3 v) {
 vec3 irradianceAt(vec3 n) {
   vec3 e = uAmbient + mix(uHemisphereGround, uHemisphereSky, n.y * 0.5 + 0.5);
 #ifdef ENV_MAP
-  e += envIrradiance(n) * uEnvIntensity * uEnvStrength;
+  e += envIrradiance(envTurned(n)) * uEnvIntensity * uEnvStrength;
 #elif defined(STUDIO)
   e += studio(n) * 0.35 * uEnvIntensity * uEnvStrength;
 #endif
@@ -1369,7 +1384,7 @@ vec3 irradianceAt(vec3 n) {
 vec3 reflected(vec3 r, vec3 n, float roughness, vec3 irradiance) {
 #ifdef ENV_MAP
   // a lower mip, convolved for that roughness
-  return textureLod(uEnvMap, equirectUv(r), roughness * uEnvMaxLod).rgb * uEnvIntensity * uEnvStrength;
+  return textureLod(uEnvMap, equirectUv(envTurned(r)), roughness * uEnvMaxLod).rgb * uEnvIntensity * uEnvStrength;
 #elif defined(STUDIO)
   // leaned towards the surface normal
   return mix(studio(r), studio(n), roughness * roughness) * uEnvIntensity * uEnvStrength;
@@ -1418,7 +1433,16 @@ void main() {
   }
 #endif
 #ifdef ALPHA_TEST
+#ifdef ALPHA_TO_COVERAGE
+  // The cut's edge, a pixel wide: how much of this pixel is inside it. That share of the pixel's
+  // samples is drawn (alpha to coverage), so the edge is as smooth as a mesh's own; where the alpha
+  // is level there is no edge to find, and the pixel is in or out
+  float cutWidth = fwidth(base.a);
+  float cut = cutWidth > 1e-5 ? (base.a - uAlphaTest) / cutWidth + 0.5 : step(uAlphaTest, base.a);
+  if (cut <= 0.0) discard;
+#else
   if (base.a < uAlphaTest) discard;
+#endif
   base.a = 1.0;
 #endif
   // how much of what is behind it this hides: its opacity - less for glass, which lets light through
@@ -1635,6 +1659,12 @@ void main() {
   diffuse *= 1.0 - throughTint.a;
 #endif
 
+  // what one bounce off this roughness returns, seen from here: for the lights' highlights, and the
+  // light from all round below
+  float NoV = clamp(abs(dot(n, v)), 1e-4, 1.0);
+  vec2 dfg = envDFG(roughness, NoV);
+  lightRebound = 1.0 + f0 * (1.0 / max(dfg.x + dfg.y, 0.05) - 1.0);
+
   vec3 color = vec3(0.0);
 ${DIRECTIONAL_LIGHTS}
 ${PUNCTUAL_LIGHTS}
@@ -1642,8 +1672,6 @@ ${RECT_LIGHTS}
 
   // ambient: flat, hemisphere and environment light
   vec3 irradiance = irradianceAt(n);
-  float NoV = clamp(abs(dot(n, v)), 1e-4, 1.0);
-  vec2 dfg = envDFG(roughness, NoV);
   vec3 brdf = f0 * dfg.x + f90 * dfg.y;
   // the light from all round reflected more than once, and - as a direct light's (1 - F) - what the
   // dielectric layer reflects, taken off what reaches the diffuse under it
@@ -1688,9 +1716,15 @@ ${RECT_LIGHTS}
 #endif
   color += indirect + ambientSpecular + emissive;
 #ifdef SHEEN
-  // over the base, which loses a little of its light to it
-  sheen += irradiance * sheenTint * sheenEnvironment(NoV, sheenRoughness);
-  color = color * (1.0 - 0.157 * max(sheenTint.r, max(sheenTint.g, sheenTint.b))) + sheen;
+  // the light from all round, as much as the sheen's lobe sends back of it - less in a crease
+  float sheenBack = sheenEnvironment(NoV, sheenRoughness);
+  vec3 sheenAmbient = irradiance * sheenTint * sheenBack;
+#if defined(AO_MAP) || defined(SSAO)
+  sheenAmbient *= open;
+#endif
+  sheen += sheenAmbient;
+  // over the base, which loses to it the light it sends back (KHR_materials_sheen's albedo scaling)
+  color = color * (1.0 - sheenBack * max(sheenTint.r, max(sheenTint.g, sheenTint.b))) + sheen;
 #endif
 #ifdef CLEARCOAT
   // the coat's reflection, over the base - which loses the light the coat reflects away
@@ -1760,6 +1794,10 @@ ${RECT_LIGHTS}
 #ifdef GLASS_SELF
   // see-through, so drawn without depth: nothing, laid over what is there, leaves it as it was
   if (hidden) fragColor = vec4(0.0);
+#endif
+#ifdef ALPHA_TO_COVERAGE
+  // read for the samples to cover, not written (the renderer masks it): the colour stays whole
+  fragColor.a = min(cut, 1.0);
 #endif
 }
 `

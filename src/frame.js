@@ -58,6 +58,7 @@ const OVER_LIMIT = {
  * @property {number} [penumbra] spot
  * @property {boolean} [castShadow] directional, spot, point, rect
  * @property {number} [shadowSoftness] directional, spot, point: contact-hardening soft shadows, 0 for the plain edge
+ * @property {number} [shadowStrength] directional, spot, point, rect: how dark its shadows are, 0-1 (1)
  * @property {boolean} [caustics] directional, spot, rect: glass bends this light into caustics
  * @property {number} [shadowTile] spot, rect: which spot shadow is its, or -1
  * @property {Vec3} [shadowFrom] rect, in a refine sample: where its shadow is drawn from - a point
@@ -253,6 +254,7 @@ function worldBox(i) {
  * @property {Color | Texture | null} background
  * @property {Scene['environment']} environment
  * @property {number} environmentIntensity
+ * @property {number} [environmentRotation] radians about the vertical
  * @property {number} backgroundBlur 0-1
  * @property {import('./fog.js').Fog | null} fog distance fog
  * @property {ShadowFrame | null} shadow the shadow-casting light's view, when there is one and something casts
@@ -423,6 +425,7 @@ export function collect(scene, camera, { display = true, labels = display, light
     background: scene.background,
     environment: scene.environment,
     environmentIntensity: scene.environmentIntensity,
+    environmentRotation: scene.environmentRotation,
     backgroundBlur: scene.backgroundBlur,
     fog: scene.fog,
     stamp: nextStamp(),

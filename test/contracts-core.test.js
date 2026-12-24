@@ -42,6 +42,7 @@ nodeContract(Scene, (o) => new Scene(o), {
   background: { value: '#102030', read: (s) => (s.background ? hex(s.background) : null), expect: 0x102030, default: null, bad: 'notacolour', error: 'notacolour' },
   environment: { value: 'studio', read: (s) => s.environment, bad: 42, error: 'environment' },
   environmentIntensity: { value: 0.5, read: (s) => s.environmentIntensity, default: 1, bad: 'bright', error: 'environmentIntensity' },
+  environmentRotation: { value: 1.2, read: (s) => s.environmentRotation, default: 0, bad: 'round', error: 'environmentRotation' },
   backgroundBlur: { value: 0.3, read: (s) => s.backgroundBlur, default: 0, bad: 'soft', error: 'backgroundBlur' },
   fog: { value: { color: '#203040', density: 0.08 }, read: (s) => s.fog?.toJSON() ?? null, default: null, bad: 'thick', error: "'fog' must be" },
 })
@@ -166,6 +167,7 @@ nodeContract(DirectionalLight, (o) => new DirectionalLight(o), {
   castShadow: { value: true, read: (l) => l.castShadow, default: false },
   caustics: { value: true, read: (l) => l.caustics, default: false },
   shadowSoftness: { value: 0.8, read: (l) => l.shadowSoftness, default: 0, bad: 1.5, error: 'shadowSoftness' },
+  shadowStrength: { value: 0.4, read: (l) => l.shadowStrength, default: 1, bad: 1.5, error: 'shadowStrength' },
   shadowBounds: { value: { min: [-5, 0, -5], max: [5, 3, 5] }, read: (l) => l.shadowBounds && [Array.from(l.shadowBounds.min), Array.from(l.shadowBounds.max)],
     expect: [[-5, 0, -5], [5, 3, 5]], default: null, bad: { min: [1, 0, 0], max: [0, 1, 1] }, error: 'shadowBounds' },
 })
@@ -174,6 +176,7 @@ nodeContract(PointLight, (o) => new PointLight(o), {
   range: { value: 5, read: (l) => l.range, default: 0, bad: -1, error: 'range' },
   castShadow: { value: true, read: (l) => l.castShadow, default: false },
   shadowSoftness: { value: 0.8, read: (l) => l.shadowSoftness, default: 0, bad: 1.5, error: 'shadowSoftness' },
+  shadowStrength: { value: 0.4, read: (l) => l.shadowStrength, default: 1, bad: 1.5, error: 'shadowStrength' },
 })
 nodeContract(SpotLight, (o) => new SpotLight(o), {
   ...lightRows(), ...aimRows(),
@@ -183,6 +186,7 @@ nodeContract(SpotLight, (o) => new SpotLight(o), {
   castShadow: { value: true, read: (l) => l.castShadow, default: false },
   caustics: { value: true, read: (l) => l.caustics, default: false },
   shadowSoftness: { value: 0.8, read: (l) => l.shadowSoftness, default: 0, bad: 1.5, error: 'shadowSoftness' },
+  shadowStrength: { value: 0.4, read: (l) => l.shadowStrength, default: 1, bad: 1.5, error: 'shadowStrength' },
 })
 
 // --- materials and textures

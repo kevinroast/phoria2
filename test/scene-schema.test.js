@@ -96,7 +96,7 @@ describe('the scene description schema', () => {
   })
 
   it('accepts what toJSON() writes', () => {
-    const scene = new Scene({ background: '#123', environment: 'studio', environmentIntensity: 0.5, fog: { color: 'white', density: 0.02 } })
+    const scene = new Scene({ background: '#123', environment: 'studio', environmentIntensity: 0.5, environmentRotation: 1.2, fog: { color: 'white', density: 0.02 } })
     const raw = new Geometry({ positions: [0, 0, 0, 1, 0, 0, 0, 1, 0], uvs: [0, 0, 1, 0, 0, 1], indices: [0, 1, 2] })
     const crate = new Mesh({
       name: 'crate', geometry: box({ size: 2 }), position: [0, 1, 0], rotation: [0, 0.5, 0], scale: 2, castShadow: true, data: { id: 7 },
@@ -115,14 +115,16 @@ describe('the scene description schema', () => {
       new OrthographicCamera({ height: 20, far: 50 }),
       new AmbientLight({ intensity: 0.2 }),
       new HemisphereLight({ sky: 'skyblue', ground: 'brown' }),
-      new DirectionalLight({ direction: [-1, -2, -1], castShadow: true }),
-      new PointLight({ range: 10, color: 'red' }),
-      new SpotLight({ target: [0, 0, 0], angle: 0.4, penumbra: 0.3, range: 20 }),
-      new RectAreaLight({ position: [0, 3, 0], width: 2, height: 0.5, castShadow: true }),
+      new DirectionalLight({ direction: [-1, -2, -1], castShadow: true, shadowStrength: 0.5 }),
+      new PointLight({ range: 10, color: 'red', shadowStrength: 0.5 }),
+      new SpotLight({ target: [0, 0, 0], angle: 0.4, penumbra: 0.3, range: 20, shadowStrength: 0.5 }),
+      new RectAreaLight({ position: [0, 3, 0], width: 2, height: 0.5, castShadow: true, shadowStrength: 0.5 }),
     )
     const json = JSON.parse(JSON.stringify(scene.toJSON()))
     // every part made it into the description
     expect(json.children.length).toBe(13)
+    expect(json.environmentRotation).toBe(1.2)
+    expect(json.children.filter((/** @type {any} */ c) => c.shadowStrength === 0.5).length).toBe(4)
     expect(json.children[0].children[0].material.map).toEqual({ url: 'crate.png', repeat: [2, 2] })
     expect(json.children[0].children[1].geometry.indices).toEqual([0, 1, 2])
     expect(validate(json)).toEqual([])

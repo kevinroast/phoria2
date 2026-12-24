@@ -50,6 +50,7 @@ import { morphCount, placementDefines, skinOf } from './shape.js'
  * @property {Occlusion | null} ssao ambient occlusion, on a lit opaque mesh
  * @property {boolean} behind glass, drawn over the picture behind it
  * @property {boolean} self one-sided glass, by its own nearest depth
+ * @property {boolean} smooth a solid cut-out whose edge is smoothed by the samples it covers (the frame's smoothCuts)
  */
 
 /** Compare each draw's defines with those its signature found - for the tests. */
@@ -72,6 +73,8 @@ const hookId = (hook) => {
 // clipped) would be lost, one draw taking another's program. Room for 2^30 material parts and 2^13
 // deform parts.
 const SIGNATURE_DEFORM = 2 ** 40
+// above a material's own part (a count times 1024), below the deforming's
+const SIGNATURE_SMOOTH = 2 ** 39
 /** Each material part of a signature, by what it is made of. @type {Map<string, number>} */
 const OWN_NUMBERS = new Map()
 /** Each deform part, by its make-up. 0 is none. @type {Map<number, number>} */
@@ -181,7 +184,7 @@ function makeMemo(material, kind, mask, hook) {
 export function drawSignature(t, memo) {
   const { item } = t, geometry = item.geometry
   return ((item.instances ? 1 : 0) | (item.clip ? 2 : 0) | (t.sprites ? 4 : 0) | (t.receives ? 8 : 0) | (t.ssao ? 16 : 0) | (t.behind ? 32 : 0)
-    | (geometry.colors !== null ? 64 : 0) | (geometry.uvs2 ? 128 : 0) | (t.self ? 256 : 0) | (item.dissolve ? 512 : 0)) + memo.own + deformPart(item) * SIGNATURE_DEFORM
+    | (geometry.colors !== null ? 64 : 0) | (geometry.uvs2 ? 128 : 0) | (t.self ? 256 : 0) | (item.dissolve ? 512 : 0)) + memo.own + (t.smooth ? SIGNATURE_SMOOTH : 0) + deformPart(item) * SIGNATURE_DEFORM
 }
 
 /**
@@ -223,6 +226,7 @@ export function drawDefines(t, memo, state) {
   if (t.ssao) d.push('SSAO', ...(t.ssao.depth ? ['SSAO_DEPTH'] : []))
   if (t.behind) d.push('REFRACTION')
   if (t.self) d.push('GLASS_SELF')
+  if (t.smooth) d.push('ALPHA_TO_COVERAGE')
   // a material's own GLSL, spliced into this program
   if (memo.hook) d.push(...memo.hook.defines)
   return d

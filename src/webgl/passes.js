@@ -5,7 +5,7 @@
 import * as mat3 from '../math/mat3.js'
 import * as mat4 from '../math/mat4.js'
 import { irradianceSH } from '../irradiance.js'
-import { BLUE_NOISE_SIZE, POINT_SHADOW_SIZE, SHADOW_MAP_SIZE, SOFT_SPREAD, softnessOf, SPOT_ATLAS_SIZE } from '../shadow.js'
+import { BLUE_NOISE_SIZE, POINT_SHADOW_SIZE, SHADOW_MAP_SIZE, SOFT_SPREAD, softnessOf, SPOT_ATLAS_SIZE, strengthOf } from '../shadow.js'
 import { CLIP, CLIP_ONLY_FRAGMENT, COMMON, CUTOUT, EQUIRECT, FULLSCREEN_VERTEX, MESH_VERTEX, TONE_MAP } from './shaders.js'
 import { setHookUniforms } from './hooks.js'
 import { glassMapDefines, setGlassMapUniforms, setGlassUniforms, setPlacementUniforms, setShapeUniforms, shapeDefines, shapePlacement } from './shape.js'
@@ -85,6 +85,7 @@ uniform vec3 uCameraPosition;
 uniform sampler2D uBackground;
 uniform float uLod;          // blur: a rougher mip of a prefiltered environment
 uniform float uIntensity;
+uniform vec2 uTurn;          // the environment's turn about the vertical, where the background is it: cos and sin
 uniform int uHdr;            // 1: linear radiance, tone mapped like the scene; 0: an sRGB picture, shown as is
 out vec4 fragColor;
 ${COMMON}
@@ -93,6 +94,7 @@ ${TONE_MAP}
 void main() {
   vec4 far = uInverseViewProjection * vec4(vUv * 2.0 - 1.0, 1.0, 1.0);
   vec3 d = normalize(far.xyz / far.w - uCameraPosition);
+  d = vec3(d.x * uTurn.x - d.z * uTurn.y, d.y, d.x * uTurn.y + d.z * uTurn.x);
   vec3 c = textureLod(uBackground, equirectUv(d), uLod).rgb * uIntensity;
   if (uHdr == 1) c = toneMap(c);
   fragColor = outputColor(c, 1.0, 1.0);
@@ -509,11 +511,12 @@ export class Passes {
    * Draw a panorama background: an HDR image (tone mapped like the scene) or an ordinary picture.
    * @param {FrameDescription} frame @param {Texture} texture
    * @param {{ exposure: number, toneMapping: number, linear?: boolean }} tone linear: written in linear light, for a chain that encodes it later
+   * @returns {boolean} drawn - the picture is covered, and solid
    */
   background(frame, texture, tone) {
     const hdr = texture.isHDR
     const env = hdr ? this.environment(texture) : null
-    if (hdr && !env) return
+    if (hdr && !env) return false
     const program = this.programs.ready('background', tone.linear ? ['LINEAR_OUTPUT'] : [], BACKGROUND)
     this.programs.bound.useProgram(program.program)
     const blur = Math.min(Math.max(frame.backgroundBlur, 0), 1)
@@ -527,12 +530,16 @@ export class Passes {
       program.set('uLod', blur * 6)
       program.set('uIntensity', 1)
     }
+    // a background that is the environment turns with it, so the backdrop shows what lights the scene
+    const turn = frame.environment === texture ? frame.environmentRotation ?? 0 : 0
+    program.set('uTurn', [Math.cos(turn), Math.sin(turn)])
     program.set('uHdr', hdr ? 1 : 0)
     program.set('uExposure', tone.exposure)
     program.set('uToneMapping', tone.toneMapping)
     program.set('uInverseViewProjection', mat4.invert(mat4.create(), frame.camera.viewProjection))
     program.set('uCameraPosition', frame.camera.position)
     this.programs.fullscreenPasses(() => this.programs.drawFullscreen())
+    return true
   }
 
   /**
@@ -571,6 +578,7 @@ export class Passes {
       uShadowTexel: 1 / SHADOW_MAP_SIZE,
       // pushed out along the normal by a texel and a half
       uShadowBias: shadow.texelSize * 1.5,
+      uShadowStrength: strengthOf(shadow.light),
     }
     if (softness > 0) {
       // how far the edge spreads a unit of gap; the world units a unit of the map's depth spans -
@@ -611,6 +619,7 @@ export class Passes {
       this.#beginDepth()
     }
     const matrices = new Float32Array(16 * 4), tiles = new Float32Array(4 * 4), bias = new Float32Array(4), soft = new Float32Array(4 * 4), shape = new Float32Array(4 * 4)
+    const strength = new Float32Array(4).fill(1)
     const half = SPOT_ATLAS_SIZE / 2
     for (const spot of spots) {
       const x = spot.tile % 2, y = Math.floor(spot.tile / 2)
@@ -623,6 +632,7 @@ export class Passes {
       matrices.set(mat4.multiply(new Float32Array(16), toTile, spot.viewProjection), spot.tile * 16)
       tiles.set([x * 0.5, y * 0.5, x * 0.5 + 0.5, y * 0.5 + 0.5], spot.tile * 4)
       bias[spot.tile] = spot.texelAngle * 1.5
+      strength[spot.tile] = strengthOf(spot.light)
       // contact-hardening: how far the edge spreads a unit of gap (0 for the plain edge; spotSpread), the view's
       // near and far planes to turn the map's depths into distances, and the map's coordinates a
       // world unit at a distance of 1
@@ -644,7 +654,7 @@ export class Passes {
     const anySoft = spots.some((s) => spotSpread(s.light) !== 0)
     return {
       define: 'SPOT_SHADOWS', sampler: 'uSpotShadowMap', texture: this.#spotShadow.texture,
-      uniforms: { uSpotShadowMatrix: matrices, uSpotShadowTile: tiles, uSpotShadowBias: bias, uSpotShadowTexel: 1 / SPOT_ATLAS_SIZE, ...(anySoft ? { uSpotShadowSoft: soft, uSpotShadowShape: shape } : {}) },
+      uniforms: { uSpotShadowMatrix: matrices, uSpotShadowTile: tiles, uSpotShadowBias: bias, uSpotShadowStrength: strength, uSpotShadowTexel: 1 / SPOT_ATLAS_SIZE, ...(anySoft ? { uSpotShadowSoft: soft, uSpotShadowShape: shape } : {}) },
       soft: anySoft ? { define: 'SPOT_SHADOWS_SOFT', sampler: 'uSpotShadowDepth', value: { texture: this.#spotShadow.texture, sampler: this.#depthReader() }, noise: this.#noise() } : null,
       glass: layer ? { define: 'SPOT_SHADOWS_GLASS', sampler: 'uSpotShadowGlass', texture: layer } : null,
       kept,
@@ -675,7 +685,7 @@ export class Passes {
     const softness = softnessOf(point.light)
     return {
       define: 'POINT_SHADOW', sampler: 'uPointShadowMap', texture: this.#pointShadow.texture,
-      uniforms: { uPointShadowNearFar: [point.near, point.far], uPointShadowTexel: point.texelAngle, uPointShadowBias: point.texelAngle * 1.5,
+      uniforms: { uPointShadowNearFar: [point.near, point.far], uPointShadowTexel: point.texelAngle, uPointShadowBias: point.texelAngle * 1.5, uPointShadowStrength: strengthOf(point.light),
         ...(softness > 0 ? { uPointShadowSoft: softness * SOFT_SPREAD } : {}) },
       soft: softness > 0 ? { define: 'POINT_SHADOW_SOFT', sampler: 'uPointShadowDepth', value: { texture: this.#pointShadow.texture, sampler: this.#depthReader() }, noise: this.#noise() } : null,
       // no glass layer: glass casts a point light's shadow as any caster does
