@@ -50,7 +50,7 @@ import { DrawnFrom } from './drawn.js'
 /** @import { CausticFrame, DrawItem } from '../frame.js' */
 
 /** The grid of rays is this many points across - a ray a caustic texel. */
-export const CAUSTIC_GRID = 512
+export const CAUSTIC_GRID = 1024
 // brightest a caustic gets, where rays bunch to a point: so a fold doesn't blow up
 const BRIGHTEST = 32
 // when the caustics are drawn every frame, how much of each frame's goes over the last's: a little

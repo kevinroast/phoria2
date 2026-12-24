@@ -383,9 +383,6 @@ const ENV_LEVELS = 6
  *   (drawn.js) - so it wasn't drawn again
  */
 
-// a shadow map's glass layer is this much smaller across than its depth: coloured light under glass
-// is soft anyway
-const GLASS_LAYER_SCALE = 2
 
 // each run of depth draws has a number: a program sets its once-a-run uniforms when the number it
 // last set them for differs (Program run). One count for every context, so no two runs share a number
@@ -743,12 +740,12 @@ export class Passes {
   /**
    * A shadow map's glass layer's target, from the pool - asked for every frame the map has glass,
    * drawn into or kept, so the pool keeps it.
-   * @param {string} name @param {number} mapSize the depth map's size; the layer is smaller
+   * @param {string} name @param {number} size the depth map's size, and the layer's: smaller, the
+   *   edge of a glass's shadow - its dark outline a texel wide, not antialiased - shows as a sawtooth
    * @returns {import('./targets.js').Target}
    */
-  #glassTarget(name, mapSize) {
+  #glassTarget(name, size) {
     const gl = this.gl
-    const size = mapSize / GLASS_LAYER_SCALE
     // depth wants more than 8 bits; where floats can't be drawn to, a step of 8 bits stands in
     return this.targets.get(name, { width: size, height: size, color: this.targets.float ? gl.RGBA16F : gl.RGBA8 })
   }

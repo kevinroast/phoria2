@@ -926,7 +926,7 @@ function insideGlassFirst(items, opaque) {
 }
 
 /** Caustics are this many texels square. */
-export const CAUSTIC_SIZE = 512
+export const CAUSTIC_SIZE = 1024
 
 /**
  * The caustic light's view, when a light asks for caustics and glass with thickness casts in its
