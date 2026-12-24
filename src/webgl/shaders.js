@@ -181,7 +181,7 @@ void cutOut() {}
 `
 
 // depth or stencil only - of what isn't cut away. A define adds the output a pass needs beside it:
-// NORMALS, GLASS_FILTER, CAUSTIC_GLASS - or TINT, one flat colour (a silhouette's)
+// NORMALS, GLASS_FILTER, CAUSTIC_GLASS, GLASS_BACK - or TINT, one flat colour (a silhouette's)
 export const CLIP_ONLY_FRAGMENT = /* glsl */ `
 precision highp float;
 in vec3 vWorldPosition;
@@ -204,12 +204,16 @@ uniform vec4 uTint; // as it is written: premultiplied, in the picture's encodin
 #if defined(ALPHA_TEST) || defined(HOOK_FRAGMENT) || defined(THICKNESS_MAP) || defined(GLASS_MAP)
 in vec2 vUv;
 #endif
-#if defined(HOOK_FRAGMENT) || defined(NORMALS) || defined(CAUSTIC_GLASS) || defined(GLASS_FILTER)
+#if defined(HOOK_FRAGMENT) || defined(NORMALS) || defined(CAUSTIC_GLASS) || defined(GLASS_FILTER) || defined(GLASS_BACK)
 in vec3 vNormal;
 #endif
 #ifdef NORMALS
 // ambient occlusion's prepass: each pixel's normal in view space, as the picture shades it
 uniform mat4 uView;
+#endif
+#ifdef GLASS_BACK
+// solid glass's back faces, for the glass to bend again where its light leaves: the camera's position
+uniform vec3 uGlassEye;
 #endif
 #ifdef GLASS_FILTER
 uniform mat4 uViewProjection;
@@ -257,9 +261,9 @@ ${CUTOUT}
 ${CLIP}
 void main() {
   clipAway(vWorldPosition);
-#if (defined(NORMALS) || defined(CAUSTIC_GLASS) || defined(GLASS_FILTER)) && defined(FLAT_SHADING)
+#if (defined(NORMALS) || defined(CAUSTIC_GLASS) || defined(GLASS_FILTER) || defined(GLASS_BACK)) && defined(FLAT_SHADING)
   vec3 normal = normalize(cross(dFdx(vWorldPosition), dFdy(vWorldPosition)));
-#elif defined(HOOK_FRAGMENT) || defined(NORMALS) || defined(CAUSTIC_GLASS) || defined(GLASS_FILTER)
+#elif defined(HOOK_FRAGMENT) || defined(NORMALS) || defined(CAUSTIC_GLASS) || defined(GLASS_FILTER) || defined(GLASS_BACK)
   vec3 normal = normalize(vNormal);
 #if defined(NORMALS) && defined(DOUBLE_SIDED)
   if (!gl_FrontFacing) normal = -normal;
@@ -274,7 +278,14 @@ ${HOOK_BASE_VALUE}
   }
 #endif
   cutOut();
-#ifdef NORMALS
+#ifdef GLASS_BACK
+  // the back face's normal, outwards, in the world (worked out from the pixels, a flat one faces the
+  // camera), and how far it is from the camera
+#ifdef FLAT_SHADING
+  normal = -normal;
+#endif
+  fragColor = vec4(normal, distance(uGlassEye, vWorldPosition));
+#elif defined(NORMALS)
   fragColor = vec4(normalize(mat3(uView) * normal) * 0.5 + 0.5, 1.0);
 #elif defined(GLASS_FILTER)
   // a glass caster in a shadow map's glass layer: the light it lets through - the layer multiplies
@@ -917,6 +928,11 @@ uniform sampler2D uBehind;
 #ifdef GLASS_SELF
 // a solid piece of glass's own nearest depth: only its nearest surface draws
 uniform highp sampler2D uGlassSelf;
+#endif
+#ifdef GLASS_BACK
+// a solid piece of glass's back surface, where the light bent on its way in leaves and bends again:
+// its normal in the world and its distance from the camera (nothing where there is none)
+uniform highp sampler2D uGlassBack;
 #endif
 uniform vec4 uRefraction;      // ior, thickness (its own units), dispersion's half spread of the ior, 1 for a thin wall
 uniform float uSpectrum;       // how much of that spread this picture bends by: 1, or a refine sample's 0-2

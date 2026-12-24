@@ -150,6 +150,8 @@ function worldBox(i) {
  * @property {number} [z]
  * @property {number} [reach] that sphere's radius in the world (a vertex hook's bounds added); -1 when its
  *   bounds can't cull it - instances, frustumCulled: false, a vertex hook that doesn't say how far it moves
+ * @property {boolean} [holds] glass with something solid inside it, this frame (sortDraws): it bends what
+ *   is behind by its thickness, not by its back surface, which what it holds is in front of
  * @property {DrawGroup | null} [group] @internal an opaque draw's place in the order, with its material's
  *   other draws (sortDraws)
  */
@@ -795,6 +797,86 @@ function sortDraws(frame) {
     if (ox !== oy) return ox < oy ? -1 : 1
     return x.depth > y.depth ? -1 : x.depth < y.depth ? 1 : 0
   })
+  insideGlassFirst(frame.transparent, frame.opaque)
+}
+
+const corner = new Vec3(), glassBox = new Box3()
+/** @type {DrawItem[]} */
+const ordered = []
+/** @type {Map<DrawItem, DrawItem[]>} */
+const within = new Map()
+/** A piece of glass's box in the world, into glassBox. @param {DrawItem} glass */
+function boxOf(glass) {
+  glassBox.makeEmpty()
+  const b = glass.geometry.bounds, m = glass.worldMatrix
+  for (let c = 0; c < 8; c++) {
+    const x = c & 1 ? b.max.x : b.min.x, y = c & 2 ? b.max.y : b.min.y, z = c & 4 ? b.max.z : b.min.z
+    glassBox.expandByXYZ(m[0] * x + m[4] * y + m[8] * z + m[12], m[1] * x + m[5] * y + m[9] * z + m[13], m[2] * x + m[6] * y + m[10] * z + m[14])
+  }
+}
+/**
+ * Is a draw inside the glass whose box is in glassBox: its middle in the box, and it the smaller?
+ * @param {DrawItem} inner @param {DrawItem} glass
+ */
+function insideGlass(inner, glass) {
+  const r = inner.reach ?? -1, reach = /** @type {number} */ (glass.reach)
+  if (r <= 0 || r >= reach || inner.x === undefined) return false
+  return glassBox.containsPoint(corner.set(inner.x, /** @type {number} */ (inner.y), /** @type {number} */ (inner.z)))
+}
+/**
+ * Glass seen through glass, in the order that shows it (the renderer takes the picture behind again
+ * for glass over glass). Back to front alone can't say: a drink's middle and its tumbler's are about
+ * as far away. What is inside a shell - double-sided glass, a tumbler's wall - is drawn before it,
+ * and the shell's near side bends it with the rest. What is inside a solid piece - ice in a drink -
+ * is drawn after it, bending the piece in its turn: the piece's bend carries what is behind it right
+ * through itself, and would carry what it holds out of place. Inside: its middle in the glass's box,
+ * the smaller of the two, the same renderOrder - which still decides first.
+ *
+ * And each solid piece is marked with whether something not see-through is inside it (holds).
+ * @param {DrawItem[]} items sorted @param {DrawItem[]} opaque
+ */
+function insideGlassFirst(items, opaque) {
+  /** @type {DrawItem[] | null} */
+  let glasses = null
+  for (const item of items) {
+    item.holds = false
+    if ((item.reach ?? -1) > 0 && item.node.drawMode === 'triangles' && isGlass(item.material)) (glasses ??= []).push(item)
+  }
+  if (!glasses) return
+  // the smallest glass each thing is inside
+  /** @type {Map<DrawItem, DrawItem> | null} */
+  let parents = null
+  for (const glass of glasses) {
+    boxOf(glass)
+    if (!glass.material.doubleSided) glass.holds = opaque.some((o) => insideGlass(o, glass))
+    if (items.length < 2) continue
+    for (const inner of items) {
+      if (inner === glass || inner.node.renderOrder !== glass.node.renderOrder || !insideGlass(inner, glass)) continue
+      const has = (parents ??= new Map()).get(inner)
+      if (!has || /** @type {number} */ (has.reach) > /** @type {number} */ (glass.reach)) parents.set(inner, glass)
+    }
+  }
+  if (!parents) return
+  for (const [inner, glass] of parents) {
+    const list = within.get(glass)
+    if (list) list.push(inner)
+    else within.set(glass, [inner])
+  }
+  /** @param {DrawItem} item */
+  const place = (item) => {
+    const inner = within.get(item)
+    // in the order they were sorted into: items is walked in it, and so were these gathered
+    if (inner && item.material.doubleSided) inner.forEach(place)
+    ordered.push(item)
+    if (inner && !item.material.doubleSided) inner.forEach(place)
+  }
+  // gathered by walking the map, not items: put each glass's back in sorted order
+  const at = new Map(items.map((item, i) => [item, i]))
+  for (const list of within.values()) list.sort((x, y) => /** @type {number} */ (at.get(x)) - /** @type {number} */ (at.get(y)))
+  for (const item of items) if (!parents.has(item)) place(item)
+  for (let i = 0; i < ordered.length; i++) items[i] = ordered[i]
+  ordered.length = 0
+  within.clear()
 }
 
 /** Caustics are this many texels square. */

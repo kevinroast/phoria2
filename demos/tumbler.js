@@ -1,10 +1,10 @@
 import { Geometry, Group, HemisphereLight, Mesh, RectAreaLight, View, box, cylinder, lathe, roundedBox } from 'phoria2'
 
 // A heavy-based whisky tumbler on a checkerboard table, lit like a product shot by two softboxes and
-// a strip light behind. Glass seen through glass: the drink is its own piece of glass, drawn after
-// the tumbler (renderOrder), so it bends the checks behind both - the thin walls shift them a
-// little, the thick base and the drink sweep them round. The ice is rounded boxes of glass in the
-// drink; the softboxes are crisp rectangles in the glass; the glass stands in its own soft ground
+// a strip light behind. Glass seen through glass: the drink is its own solid piece of glass inside
+// the tumbler's thin wall, and the ice rounded boxes of clear glass inside the drink - each bends
+// what is behind it, the glass behind it too. The thin walls shift the checks a little; the thick
+// base, the drink and the ice bend twice, in and out again, and sweep them round; the softboxes are crisp rectangles in the glass; the glass stands in its own soft ground
 // shadow, lighter than a solid's. Still, the picture refines. Built from an agent eval's page (eval
 // v3, glass-tumbler-refraction).
 
@@ -18,8 +18,8 @@ const TABLE = -0.0006
 const FILL = BASE + (H - BASE) * 0.667
 const LIFT = 0.0006
 const LIQUIDS = {
-  whisky: { color: '#dd8a1e', ice: '#ffe6bf' },
-  cola: { color: '#3a1709', ice: '#b9937a' },
+  whisky: { color: '#dd8a1e' },
+  cola: { color: '#3a1709' },
   empty: null,
 }
 
@@ -149,14 +149,14 @@ export default function run({ canvas, gui }) {
     material: { color: '#222226', emissive: '#ffffff', emissiveIntensity: 3.2 }, receiveShadow: true,
   }))
 
-  // the tumbler: a thin-walled shell and a solid base, the drink its own glass drawn after them
-  // (renderOrder 1), the ice after that
+  // the tumbler: a thin-walled shell and a solid base, the drink its own solid glass inside the
+  // shell, the ice inside the drink
   const clear = { color: '#ffffff', transmission: 1, roughness: 0.015, ior: 1.5, attenuationColor: '#cfeee2', attenuationDistance: 0.06 }
   const glass = scene.add(new Group({ name: 'tumbler' }))
   glass.add(new Mesh({ geometry: lathe({ points: wallProfile(), segments: SEGMENTS }), material: { ...clear, thickness: 0.004, thinWalled: true, doubleSided: true }, castShadow: true }))
-  glass.add(new Mesh({ geometry: lathe({ points: baseProfile(), segments: SEGMENTS }), material: { ...clear, thickness: 0.02, doubleSided: true, attenuationDistance: 0.05 }, castShadow: true }))
+  glass.add(new Mesh({ geometry: lathe({ points: baseProfile(), segments: SEGMENTS }), material: { ...clear, thickness: 0.02, attenuationDistance: 0.05 }, castShadow: true }))
   const drink = scene.add(new Mesh({
-    geometry: lathe({ points: drinkProfile(), segments: SEGMENTS }), renderOrder: 1, castShadow: true,
+    geometry: lathe({ points: drinkProfile(), segments: SEGMENTS }), castShadow: true,
     material: { transmission: 1, thickness: 0.05, ior: 1.33, roughness: 0.02, attenuationColor: '#dd8a1e', attenuationDistance: 0.045 },
   }))
   const cube = roundedBox({ size: 0.024, radius: 0.0045, segments: 5 })
@@ -165,7 +165,7 @@ export default function run({ canvas, gui }) {
     { floating: [0.011, FILL - 0.0055, -0.008], resting: [0.014, BASE + 0.0135, -0.004], rotation: [-0.2, 1.15, 0.42] },
   ]
   const ice = SPOTS.map((s) => scene.add(new Mesh({
-    geometry: cube, rotation: s.rotation, renderOrder: 2, castShadow: true,
+    geometry: cube, rotation: s.rotation, castShadow: true,
     material: { transmission: 1, thickness: 0.022, ior: 1.31, roughness: 0.1, attenuationColor: '#eaf6ff', attenuationDistance: 0.12 },
   })))
 
@@ -177,10 +177,6 @@ export default function run({ canvas, gui }) {
     ice.forEach((c, i) => {
       const [x, y, z] = liquid ? SPOTS[i].floating : SPOTS[i].resting
       c.position.set(x, y, z)
-      // ice in a drink takes its colour; dry, it is clear
-      c.material.color.set(liquid ? liquid.ice : '#ffffff')
-      c.material.attenuationColor.set(liquid ? liquid.ice : '#eaf6ff')
-      c.material.attenuationDistance = liquid ? 0.05 : 0.12
     })
   }
   pour()

@@ -152,18 +152,49 @@ vec3 coatShade(vec3 n, vec3 v, vec3 l, vec3 radiance, float a) {
 // how far light goes in glass, along a ray turned by an ior: a solid piece's thickness (as glTF has it),
 // or across a thin wall that thick - further the more slanting, up to four times. A thickness map
 // scales it: a vase's walls thin, its foot thick
-float glassPath(vec3 r, vec3 n) {
+float glassThickness() {
   float t = uRefraction.y * vThicknessScale;
 #ifdef THICKNESS_MAP
   t *= uThicknessMapTexel.g;
 #endif
+  return t;
+}
+float glassPath(vec3 r, vec3 n) {
+  float t = glassThickness();
   return uRefraction.w > 0.0 ? t / max(abs(dot(r, n)), 0.25) : t;
 }
 vec2 bentTo(vec3 n, vec3 v, float ior) {
   // where the ray comes out: off the line it came in on by as much as the glass bends it - through a
   // thin wall, the sideways shift of a pane, out parallel to how it went in
   vec3 r = refract(-v, n, 1.0 / ior);
-  vec4 clip = uViewProjection * vec4(vWorldPosition + r * glassPath(r, n), 1.0);
+  vec3 out_ = vWorldPosition + r * glassPath(r, n);
+#ifdef GLASS_BACK
+  // a solid piece bends twice: in here, and again where the light leaves by its back surface - found
+  // straight behind this pixel, then where the bent ray comes to it. Only for a piece about as deep
+  // as its thickness says - a thickness map's share of it, here: a shell drawn as one surface (a
+  // bottle with no inside wall, a vase's walls above its solid foot) is far deeper, and keeps its
+  // thickness
+  vec4 back = texelFetch(uGlassBack, ivec2(gl_FragCoord.xy), 0);
+  float deep = back.a - distance(uCameraPosition, vWorldPosition);
+  float solid = back.a > 0.0 && deep > 0.0 ? smoothstep(4.0, 3.0, deep / max(glassThickness(), 1e-6)) : 0.0;
+  if (solid > 0.0) {
+    vec3 leaves = vWorldPosition + r * deep;
+    vec4 at = uViewProjection * vec4(leaves, 1.0);
+    vec4 there = texelFetch(uGlassBack, ivec2(clamp(at.xy / at.w * 0.5 + 0.5, 0.0, 1.0) * vec2(textureSize(uGlassBack, 0) - 1)), 0);
+    if (there.a > 0.0) {
+      back = there;
+      deep = clamp(dot(uCameraPosition + normalize(leaves - uCameraPosition) * there.a - vWorldPosition, r), 0.0, deep * 2.0);
+      leaves = vWorldPosition + r * deep;
+    }
+    vec3 outward = normalize(back.xyz);
+    vec3 beyond = refract(r, -outward, ior);
+    // too slanting to leave: turned back inside, as a prism's face mirrors
+    if (dot(beyond, beyond) < 0.5) beyond = reflect(r, -outward);
+    // and on as far again as it is deep, to what is behind
+    out_ = mix(out_, leaves + beyond * deep, solid);
+  }
+#endif
+  vec4 clip = uViewProjection * vec4(out_, 1.0);
   return clamp(clip.xy / clip.w * 0.5 + 0.5, 0.0, 1.0);
 }
 // one mip level of the picture behind, read with a smooth (cubic B-spline) filter in four bilinear

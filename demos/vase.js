@@ -3,7 +3,8 @@ import { loadGLTF } from 'phoria2/gltf'
 
 // A glass vase of flowers on a plinth, from Khronos's glTF sample models (see public/models/CREDITS.md).
 // Its glass has a thickness map (KHR_materials_volume's thicknessTexture): thin walls you see the
-// stems through cleanly, and a solid foot and bulb that bend what is behind them as a lens. The sun
+// stems through cleanly, and a solid foot and bulb that bend what is behind them as a lens - twice, in
+// at the front and out again at their true back surface. The sun
 // casts the vase's faint shadow - darker at its outline, where the light grazes the walls - and its
 // caustics: the light the thick foot bends, while the thin walls only tint it. The sample model sets
 // alpha-blended glass beside this one for comparison; that one is left out. Still, the picture

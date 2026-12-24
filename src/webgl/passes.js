@@ -773,12 +773,14 @@ export class Passes {
    * picture culls them so the depths match. With `filter`, glass casters into a glass layer: the
    * light each lets through, drawn by its faces towards the light only, so solid glass tints it once.
    * @param {DrawItem[]} casters @param {ArrayLike<number>} viewProjection
-   * @param {{ normals?: ArrayLike<number> | null, filter?: boolean, culled?: boolean }} [options] normals: the
-   *   view matrix; culled: faces culled as the picture culls them, without the normals
+   * @param {{ normals?: ArrayLike<number> | null, filter?: boolean, culled?: boolean, back?: ArrayLike<number> | null }} [options] normals: the
+   *   view matrix; culled: faces culled as the picture culls them, without the normals; back: the
+   *   camera's position - solid glass's back faces only, each pixel's normal in the world and its
+   *   distance from the camera (GLASS_BACK)
    */
-  drawDepth(casters, viewProjection, { normals = null, filter = false, culled = false } = {}) {
+  drawDepth(casters, viewProjection, { normals = null, filter = false, culled = false, back = null } = {}) {
     const gl = this.gl
-    const normalMatrix = normals || filter ? new Float32Array(9) : null
+    const normalMatrix = normals || filter || back ? new Float32Array(9) : null
     // a glass layer's faces reflect away more of the light the more it grazes them: the shader finds
     // the light's direction at each face through the inverse of the light's view
     const lightInverse = filter ? mat4.invert(new Float32Array(16), /** @type {Float32Array} */ (viewProjection)) ?? mat4.create() : null
@@ -795,7 +797,7 @@ export class Passes {
       const placed = filter ? -1 : shapePlacement(item)
       let choice = placed < 0 ? undefined : choices.get(material)?.[placed]
       if (!choice) {
-        choice = this.#depthChoice(item, !!normals, filter)
+        choice = this.#depthChoice(item, !!normals, filter, !!back)
         if (placed >= 0 && !choice.pending) {
           let row = choices.get(material)
           if (!row) choices.set(material, row = [])
@@ -811,6 +813,7 @@ export class Passes {
         program.set('uViewProjection', viewProjection)
         if (filter) program.set('uLightInverse', lightInverse)
         if (normals) program.set('uView', normals)
+        if (back) program.set('uGlassEye', back)
       }
       program.model(item.worldMatrix)
       setPlacementUniforms(program, item, this.resources)
@@ -822,7 +825,7 @@ export class Passes {
         if (!mat3.normalFromMat4(normalMatrix, item.worldMatrix)) mat3.identity(normalMatrix)
         program.normalMatrix(normalMatrix)
       }
-      const wound = normals || filter || culled
+      const wound = normals || filter || culled || back
       if (wound) {
         // the picture's culling, so a back face never stands in front of what is drawn - or, for a
         // glass layer, so light is tinted once going through solid glass (the winding, the node's
@@ -830,7 +833,7 @@ export class Passes {
         if (item.material.doubleSided) gl.disable(gl.CULL_FACE)
         else {
           gl.enable(gl.CULL_FACE)
-          gl.cullFace(gl.BACK)
+          gl.cullFace(back ? gl.FRONT : gl.BACK)
         }
       }
       setShapeUniforms(program, item, cutout, texture)
@@ -842,16 +845,20 @@ export class Passes {
   /**
    * The depth program for a caster: its shape as the picture draws it - a cut-out's holes, the shape
    * a hook moves and its fragment hook's holes - and what the pass adds.
-   * @param {DrawItem} item @param {boolean} normals @param {boolean} filter
+   * @param {DrawItem} item @param {boolean} normals @param {boolean} filter @param {boolean} [back]
    * @returns {DepthChoice}
    */
-  #depthChoice(item, normals, filter) {
+  #depthChoice(item, normals, filter, back = false) {
     const material = item.material
     const { defines, hook, cutout } = shapeDefines(item, true)
     if (normals) {
       defines.push('NORMALS')
       if (material.flatShading) defines.push('FLAT_SHADING')
       if (material.doubleSided) defines.push('DOUBLE_SIDED')
+    }
+    if (back) {
+      defines.push('GLASS_BACK')
+      if (material.flatShading) defines.push('FLAT_SHADING')
     }
     if (filter) {
       defines.push('GLASS_FILTER')

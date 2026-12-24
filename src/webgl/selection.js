@@ -50,6 +50,7 @@ import { morphCount, placementDefines, skinOf } from './shape.js'
  * @property {Occlusion | null} ssao ambient occlusion, on a lit opaque mesh
  * @property {boolean} behind glass, drawn over the picture behind it
  * @property {boolean} self one-sided glass, by its own nearest depth
+ * @property {boolean} back solid glass that bends again where the light leaves it: its back surface drawn first
  * @property {boolean} smooth a solid cut-out whose edge is smoothed by the samples it covers (the frame's smoothCuts)
  */
 
@@ -70,11 +71,12 @@ const hookId = (hook) => {
 // The signature is one number: the draw's own 10 flag bits, then the material's part from bit 10, then a
 // skinned or morphed mesh's part from bit 40. Both parts are small numbers handed out in turn, so the
 // whole stays exact - a number is an exact integer only to 2^53; past it the low bits (instanced,
-// clipped) would be lost, one draw taking another's program. Room for 2^30 material parts and 2^13
+// clipped) would be lost, one draw taking another's program. Room for 2^28 material parts and 2^13
 // deform parts.
 const SIGNATURE_DEFORM = 2 ** 40
 // above a material's own part (a count times 1024), below the deforming's
 const SIGNATURE_SMOOTH = 2 ** 39
+const SIGNATURE_BACK = 2 ** 38
 /** Each material part of a signature, by what it is made of. @type {Map<string, number>} */
 const OWN_NUMBERS = new Map()
 /** Each deform part, by its make-up. 0 is none. @type {Map<number, number>} */
@@ -184,7 +186,7 @@ function makeMemo(material, kind, mask, hook) {
 export function drawSignature(t, memo) {
   const { item } = t, geometry = item.geometry
   return ((item.instances ? 1 : 0) | (item.clip ? 2 : 0) | (t.sprites ? 4 : 0) | (t.receives ? 8 : 0) | (t.ssao ? 16 : 0) | (t.behind ? 32 : 0)
-    | (geometry.colors !== null ? 64 : 0) | (geometry.uvs2 ? 128 : 0) | (t.self ? 256 : 0) | (item.dissolve ? 512 : 0)) + memo.own + (t.smooth ? SIGNATURE_SMOOTH : 0) + deformPart(item) * SIGNATURE_DEFORM
+    | (geometry.colors !== null ? 64 : 0) | (geometry.uvs2 ? 128 : 0) | (t.self ? 256 : 0) | (item.dissolve ? 512 : 0)) + memo.own + (t.smooth ? SIGNATURE_SMOOTH : 0) + (t.back ? SIGNATURE_BACK : 0) + deformPart(item) * SIGNATURE_DEFORM
 }
 
 /**
@@ -226,6 +228,7 @@ export function drawDefines(t, memo, state) {
   if (t.ssao) d.push('SSAO', ...(t.ssao.depth ? ['SSAO_DEPTH'] : []))
   if (t.behind) d.push('REFRACTION')
   if (t.self) d.push('GLASS_SELF')
+  if (t.back) d.push('GLASS_BACK')
   if (t.smooth) d.push('ALPHA_TO_COVERAGE')
   // a material's own GLSL, spliced into this program
   if (memo.hook) d.push(...memo.hook.defines)

@@ -52,6 +52,7 @@ import { fogLight, TONE_MAPPING } from './tone.js'
  *   surfaces are fogged in light, towards it
  * @property {WebGLTexture | null} behind the picture behind the see-through things - the opaque ones
  *   drawn - mipmapped, for glass to bend; taken when the frame has glass
+ * @property {WebGLTexture | null} glassBack the back surfaces of the solid glass being drawn (#glassBack), or null
  * @property {WebGLTexture | null} glassSelf the one-sided glass being drawn: its own nearest depth, so
  *   only its nearest surface draws - a vase's foot not over its bulb, whatever order they are in
  * @property {boolean} smoothCuts solid cut-outs (alphaTest) have their edges smoothed by the samples they
@@ -239,6 +240,34 @@ const ownDepthGlass = (item) => {
   const source = item.geometry.source
   return !(source && ONE_SURFACE.has(source.type) && !item.instances && !item.material.shader?.vertex && !item.geometry.deform)
 }
+/**
+ * Solid glass that bends twice - where light goes in, and again where it leaves by its back surface,
+ * drawn first to find it (#glassBack): a piece with a thickness of its own - a thickness map's glass
+ * where the map says it is thick (the shader's to judge). Not a thin wall, which only shifts what is
+ * behind; nor one with something solid inside it (holds), which is in front of its back surface.
+ * @param {DrawItem} item
+ */
+const backGlass = (item) => solidGlass(item) && !item.holds && item.material.thickness > 0 && !item.material.thinWalled
+// The most times a frame takes the picture behind glass again, for glass seen through glass
+const GLASS_LAYERS = 8
+const WHOLE = [-Infinity, -Infinity, Infinity, Infinity]
+/**
+ * Where a draw is on the screen at most: its bounding sphere's rectangle, in clip coordinates - the
+ * whole screen when its bounds aren't known, or reach the camera.
+ * @param {DrawItem} item @param {ArrayLike<number>} vp @returns {number[]}
+ */
+function screenRect(item, vp) {
+  const r = item.reach ?? -1, x = item.x, y = item.y, z = item.z
+  if (r < 0 || x === undefined || y === undefined || z === undefined) return WHOLE
+  const w = vp[3] * x + vp[7] * y + vp[11] * z + vp[15]
+  // an orthographic view's w is 1 everywhere; otherwise its nearest point's
+  const near = vp[3] === 0 && vp[7] === 0 && vp[11] === 0 ? w : w - r
+  if (near <= 1e-6) return WHOLE
+  const cx = (vp[0] * x + vp[4] * y + vp[8] * z + vp[12]) / w, cy = (vp[1] * x + vp[5] * y + vp[9] * z + vp[13]) / w
+  const rx = r * Math.hypot(vp[0], vp[4], vp[8]) / near, ry = r * Math.hypot(vp[1], vp[5], vp[9]) / near
+  return [cx - rx, cy - ry, cx + rx, cy + ry]
+}
+const overlaps = (/** @type {number[]} */ a, /** @type {number[]} */ b) => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3]
 // renderers made, so each keeps its own refine average in a shared context's pool
 let renderers = 0
 // the step out of linear light, at the end of a linear frame's chain
@@ -265,7 +294,7 @@ void main() {
  * The traits of the draw being chosen a program (selection.js) - one object, filled for each draw.
  * @type {import('./selection.js').DrawTraits}
  */
-const TRAITS = { kind: 'mesh', item: /** @type {any} */ (null), sprites: false, receives: false, shadows: [], fog: null, shadowTexels: false, ssao: null, behind: false, self: false, smooth: false }
+const TRAITS = { kind: 'mesh', item: /** @type {any} */ (null), sprites: false, receives: false, shadows: [], fog: null, shadowTexels: false, ssao: null, behind: false, self: false, back: false, smooth: false }
 
 // counting a cap's faces into the stencil: the solids' surfaces, colour and depth left alone
 const CLIP_MASK = /** @type {[string, string]} */ ([MESH_VERTEX, CLIP_ONLY_FRAGMENT])
@@ -728,7 +757,7 @@ export class WebGLRenderer {
     const env = frame.environment
     const bg = frame.background
     const occlusion = plain ? null : this.#ambientOcclusion, groundShadow = plain ? null : this.#groundShadow
-    const passes = gpu.loadPasses(frame.transparent.some(ownDepthGlass) || !!frame.shadow || frame.spotShadows.length > 0 || !!frame.pointShadow || frame.outlines.length > 0 || (typeof env === 'object' && !!env.image) || (!!bg && !('getHex' in bg) && !!bg.image) || !!occlusion || !!groundShadow)
+    const passes = gpu.loadPasses(frame.transparent.some(ownDepthGlass) || frame.transparent.some(backGlass) || !!frame.shadow || frame.spotShadows.length > 0 || !!frame.pointShadow || frame.outlines.length > 0 || (typeof env === 'object' && !!env.image) || (!!bg && !('getHex' in bg) && !!bg.image) || !!occlusion || !!groundShadow)
     // ambient occlusion, the ground shadow and FXAA: their code loads the first time one is on (their
     // targets, like every pass's, are freed by the pool once no frame uses them)
     const effects = occlusion || groundShadow || (this.fxaa && !plain) ? gpu.loadEffects() : null
@@ -744,7 +773,7 @@ export class WebGLRenderer {
       wait, linear: (linear && float) || !!target?.srgb, width, height,
       environment: passes && typeof env === 'object' ? passes.environment(env) : null, shadows: [], occlusion: null, ...this.#lightsOf(frame),
       fogLight: frame.fog ? fogLight(frame.fog.color, TONE_MAPPING[this.toneMapping], this.exposure) : null,
-      behind: null, glassSelf: null, smoothCuts: false, programs: new Map(), serial: nextStamp(), stamp: frame.stamp ?? nextStamp(),
+      behind: null, glassSelf: null, glassBack: null, smoothCuts: false, programs: new Map(), serial: nextStamp(), stamp: frame.stamp ?? nextStamp(),
     }
     if (passes && typeof env === 'object' && env.image && !state.environment) {
       warnOnce(env, env.isHDR ? "this device can't render to float textures, which HDR environments need - lighting without it"
@@ -859,8 +888,48 @@ export class WebGLRenderer {
       this.#endDraws()
       state.behind = this.#behind(drawingInto, width, height, behindColor)
     }
+    // glass seen through glass: glass over anything see-through drawn since the picture behind was
+    // taken - a drink behind its tumbler's wall, ice in the drink, smoke behind a window - has it
+    // taken again first, so it bends that too. Only then: glass side by side shares one picture
+    const vp = frame.camera.viewProjection
+    /** @type {number[][]} */
+    const since = []
+    let layers = 1
+    /** The solid glass from here to the next layer: their back surfaces, for bending twice. @param {number} start */
+    const backs = (start) => {
+      state.glassBack = null
+      if (!passes || !float) return
+      const solid = []
+      /** @type {number[][]} */
+      const seen = []
+      for (let i = start; i < frame.transparent.length; i++) {
+        const item = frame.transparent[i]
+        if (!refracts(item)) continue
+        const rect = screenRect(item, vp)
+        // the next layer's, or one of these in front of another: each back surface found alone
+        if (seen.some((s) => overlaps(s, rect))) break
+        seen.push(rect)
+        if (backGlass(item)) solid.push(item)
+      }
+      if (solid.length) state.glassBack = this.#glassBack(passes, solid, frame, drawingInto, width, height)
+    }
+    if (glassy) backs(0)
     this.#beginDraws()
-    for (const item of frame.transparent) {
+    for (let index = 0; index < frame.transparent.length; index++) {
+      const item = frame.transparent[index]
+      if (glassy) {
+        const rect = screenRect(item, vp)
+        if (refracts(item) && layers < GLASS_LAYERS && since.some((s) => overlaps(s, rect))) {
+          this.#endDraws()
+          state.behind = this.#behind(drawingInto, width, height, behindColor)
+          gl.enable(gl.BLEND)
+          backs(index)
+          this.#beginDraws()
+          since.length = 0
+          layers++
+        }
+        since.push(rect)
+      }
       // a solid piece of glass is see-through but shows one surface: its nearest, which its own depth
       // finds - drawn alone first, so whatever is drawn after it (ice in a drink) isn't hidden
       const solid = passes && ownDepthGlass(item)
@@ -964,6 +1033,31 @@ export class WebGLRenderer {
     gl.bindFramebuffer(gl.FRAMEBUFFER, into)
     gl.enable(gl.BLEND)
     return /** @type {WebGLTexture} */ (self.depthTexture)
+  }
+
+  /**
+   * The back surfaces of solid glass - none in front of another - into a target of their own: each
+   * pixel's nearest back face, its normal in the world and its distance from the camera, for the
+   * glass to bend again where its light leaves (GLASS_BACK). Leaves `into` bound again.
+   * @param {Passes} passes @param {DrawItem[]} items @param {FrameDescription} frame
+   * @param {WebGLFramebuffer | null} into @param {number} width @param {number} height
+   * @returns {WebGLTexture}
+   */
+  #glassBack(passes, items, frame, into, width, height) {
+    const gl = this.gl
+    const back = this.#gpu.targets.get('glass-back', { width, height, color: gl.RGBA16F, filter: 'nearest', depth: 'texture' })
+    gl.bindFramebuffer(gl.FRAMEBUFFER, back.framebuffer)
+    gl.disable(gl.BLEND)
+    gl.enable(gl.DEPTH_TEST)
+    gl.depthFunc(gl.LEQUAL)
+    gl.depthMask(true)
+    gl.clearColor(0, 0, 0, 0)
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
+    passes.drawDepth(items, frame.camera.viewProjection, { back: frame.camera.position })
+    gl.cullFace(gl.BACK)
+    gl.bindFramebuffer(gl.FRAMEBUFFER, into)
+    gl.enable(gl.BLEND)
+    return /** @type {WebGLTexture} */ (back.texture)
   }
 
   /** @internal The widest or tallest picture the GPU can draw, in pixels. @returns {number} */
@@ -1239,6 +1333,7 @@ export class WebGLRenderer {
     // glass, over the picture behind it: bent and tinted, and blurred where it is rough
     const behind = transparent && kind === 'mesh' && refracts(item) ? state.behind : null
     const self = behind ? state.glassSelf : null
+    const back = behind && backGlass(item) ? state.glassBack : null
 
     // the program: the material's (its features, its hooks), the frame's (its lights, shadows, fog) and
     // the draw's own - placed by instances or not, cut, drawn as squares, receiving shadows, occluded,
@@ -1262,6 +1357,7 @@ export class WebGLRenderer {
     t.ssao = ssao
     t.behind = !!behind
     t.self = !!self
+    t.back = !!back
     t.smooth = state.smoothCuts && kind === 'mesh' && !transparent && material.alphaTest > 0
     const programs = this.#gpu.programs
     let chosen = chooseProgram(t, memo, state, programs)
@@ -1338,6 +1434,7 @@ export class WebGLRenderer {
     }
     if (behind) program.set('uBehind', behind)
     if (self) program.set('uGlassSelf', self)
+    if (back) program.set('uGlassBack', back)
     if (ssao) {
       program.set('uSsao', ssao.texture)
       program.set('uSsaoScale', ssao.scale)

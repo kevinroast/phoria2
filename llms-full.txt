@@ -610,7 +610,7 @@ higher for frosted.
 
 | Option | Default | |
 |---|---|---|
-| `thickness` | 0 | in its own units: what is behind is bent by its `ior` over it - about the object's depth for a solid piece; 0 is a thin shell (a bubble, a window) that doesn't bend. `thicknessMap` (green) scales it across the surface - a vase's thin walls and thick foot, as glTF models bring it; caustics bend only where it is a fifth or more |
+| `thickness` | 0 | in its own units: what is behind is bent by its `ior` over it - about the object's depth for a solid piece, which then bends twice, in at its front and out at its true back surface (a lens, a heavy base, an ice cube); 0 is a thin shell (a bubble, a window) that doesn't bend. `thicknessMap` (green) scales it across the surface - a vase's thin walls and thick foot (which bends twice too), as glTF models bring it; caustics bend only where it is a fifth or more |
 | `attenuationColor`, `attenuationDistance` | white, Infinity | its body's tint: the colour light turns after that distance through it - deeper the thicker (`{ transmission: 1, thickness: 1, attenuationColor: '#e0a030', attenuationDistance: 0.5 }` is amber) |
 | `dispersion` | 0 | splits what it bends into colours: 0.3-0.5 window glass, about 1 flint and crystal, 2+ to show it off (refined, a smooth rainbow) |
 | `thinWalled` | false | a vessel's wall: what is behind shifts a little, as through a pane, rather than bending; it tints deeper seen edge-on |
@@ -620,12 +620,16 @@ higher for frosted.
   `thinWalled: true` with `thickness` the wall's, and `doubleSided: true` so its far side shows.
 - **Strong bending** (a magnifying heavy base) comes from solid parts: model the base as its own solid disc.
 - **A liquid in a glass**: see-through (wine, whisky) - its own solid glass piece (`transmission: 1`,
-  `thickness` about its width, `attenuationColor` for its colour) with `renderOrder: 1`, drawn after the
-  vessel; opaque (milk, paint) - an ordinary glossy material.
+  `thickness` about its width, `attenuationColor` for its colour) inside the vessel; ice, more solid
+  pieces inside the liquid. No `renderOrder`: what is inside glass is ordered for you. Opaque (milk,
+  paint) - an ordinary glossy material.
 - Glass that casts shadows casts coloured light, by its colour and its `map` (stained glass throws its
   colours; grey from a point light); clear glass a faint shadow,
-  darker where the light grazes it - its outline. Glass seen through glass
-  shows the solids behind both, not the farther glass.
+  darker where the light grazes it - its outline.
+- **Glass seen through glass** shows the farther glass, bent, and anything else see-through behind
+  it (smoke, a blended label) - up to eight layers deep; each layer costs a copy of the picture, only
+  where glass is in front of something see-through.
+- A solid piece with something solid inside it (a fly in amber) bends by its `thickness` alone.
 
 **More surfaces** - each 0-1 unless given, on any material:
 
