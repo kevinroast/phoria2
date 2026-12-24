@@ -13,7 +13,8 @@
 //    far side - landing inside it if a surface comes first (a pool's floor) - bent out again there by
 //    the far side's own normal (a prism's second face, a lens's back), and on to where it meets the
 //    depth map: where each lands, how far from the light, and how strong (a spot's cone where it left
-//    the light). Caught inside (total internal reflection), it's lost. A sheet with no far side of its
+//    the light). Too slanting to leave (total internal reflection), it is mirrored off the far side
+//    and goes on from there. A sheet with no far side of its
 //    own - water's surface - is as deep as its thickness, and the ray leaves it through a mirror image
 //    of its front. Rays that miss the glass, or that a solid stops first, don't count: straight light
 //    is left to the shadow map;
@@ -206,7 +207,7 @@ void main() {
   float back = texelFetch(uBackDepth, texel, 0).r;
   if (back > depth + 1e-5) {
     // a solid piece: through it to its far side - landing in it if a surface comes first - and out
-    // by the far side's normal; caught inside, lost
+    // by the far side's normal, or mirrored off it
     vec3 far;
     int met = through(p, t, uReach, hit, far);
     if (met == 0) return;
@@ -215,7 +216,9 @@ void main() {
       far = normalize(far);
       if (dot(far, t) < 0.0) far = -far;
       vec3 o = refract(t, -far, ior);
-      if (dot(o, o) < 0.5) return;
+      // too slanting to leave: mirrored off the far side, and on from there to where it lands - one
+      // bounce followed, the rest of its way taken as straight
+      if (dot(o, o) < 0.5) o = reflect(t, far);
       landed = march(hit + o * 1e-4, o, uReach, hit);
     }
   } else {

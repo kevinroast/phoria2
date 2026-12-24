@@ -1,4 +1,4 @@
-import { Geometry, HemisphereLight, Mesh, RectAreaLight, View, box, cylinder, extrude, lathe, plane, sphere } from 'phoria2'
+import { Geometry, HemisphereLight, Mesh, RectAreaLight, View, box, curve, cylinder, extrude, lathe, plane, sphere } from 'phoria2'
 
 // A glass still life on a photographer's sweep, each piece the glass it would be made of: a dense
 // flint prism and a cut gem whose hard facet edges split what they bend into rainbow fringes
@@ -111,8 +111,11 @@ base.rgb *= mix(0.05, 1.0, smoothstep(-w, w, k));` } } }))
   piece(standOnFloor(new Mesh({ geometry: lathe({ points: gem, segments: 16 }), rotation: [0.55, 0.2, 0],
     material: { transmission: 1, roughness: 0.01, ior: 2.61, dispersion: 2, thickness: 1.1, flatShading: true } }), plinth.position[0], plinth.position[2], 0.42))
   // a pear in art glass: smooth soda-lime, amber-bodied - deeper where it is fuller - under a thin
-  // iridescent film, the picture that started all this. A brown stem in its top
-  const pear = [[0, 0], [0.16, 0.02], [0.33, 0.13], [0.41, 0.3], [0.38, 0.5], [0.27, 0.68], [0.19, 0.84], [0.15, 0.98], [0.1, 1.08], [0, 1.12]]
+  // iridescent film, the picture that started all this. A brown stem in its top. Its outline is a
+  // smooth curve through a few points: straight-sided rings would each bend the view as a cone
+  // does, and the pear show in bands
+  const outline = [[0, 0], [0.16, 0.02], [0.33, 0.13], [0.41, 0.3], [0.38, 0.5], [0.27, 0.68], [0.19, 0.84], [0.15, 0.98], [0.1, 1.08], [0, 1.12]]
+  const pear = curve(outline.map(([x, y]) => [x, y, 0])).points(56).map((p) => [Math.max(p[0], 0), p[1]])
   const pearMesh = piece(standOnFloor(new Mesh({ geometry: lathe({ points: pear, segments: 64 }),
     material: { transmission: 1, roughness: 0.02, ior: 1.52, thickness: 0.8, attenuationColor: '#e8a83a', attenuationDistance: 0.9, iridescence: 0.55, iridescenceThickness: 520 } }), 0, -1.5))
   pearMesh.add(new Mesh({ geometry: cylinder({ radius: 0.025, height: 0.22, segments: 8 }), position: [0.02, 1.18, 0], rotation: [0, 0, -0.25],
