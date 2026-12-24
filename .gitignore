@@ -4,6 +4,7 @@ dist-demos
 
 # kept locally, not published: planning notes, the API design notes, code reviews and the agent eval
 PHORIA2.md
+PHORIA2-HISTORY.md
 API-DESIGN.md
 REVIEW.md
 eval/
