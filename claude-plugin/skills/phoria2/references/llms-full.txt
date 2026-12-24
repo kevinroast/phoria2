@@ -1,9 +1,7 @@
 # phoria2 - reference for app writers
 
-Small 3D for the web, for business apps: charts, labelled scenes, diagrams, dashboards, explainers,
-editors and product viewers. WebGL 2, plain ES modules, no dependencies.
-
-This is the whole API in one page, written for people and coding agents building with phoria2. Demos:
+Small 3D for the web, for business apps. WebGL 2, plain ES modules, no dependencies. This is the whole
+API in one page, for people and coding agents building with phoria2. Demos:
 https://kevs3d.co.uk/phoria2/ - source: https://github.com/kevinroast/phoria2
 
 ## When to use it
@@ -105,8 +103,7 @@ view.scene.add(new DirectionalLight({ direction: [-1, -2, -1] }))
 view.start((dt) => cube.rotateY(0.6 * dt))
 ```
 
-The canvas needs a size from CSS; the View matches its drawing buffer to it and follows resizes
-itself. A scene with no lights is lit automatically (with a console note).
+The View matches its drawing buffer to the canvas's CSS size and follows resizes itself. A scene with no lights is lit automatically (with a console note).
 
 ## View
 
@@ -118,14 +115,14 @@ const view = new View({ canvas: '#c', orbit: true })
 |---|---|---|
 | `canvas` | a new full-window canvas | element or CSS selector |
 | `camera` | `'perspective'`: a three-quarter view from the front right and above | a preset - `'perspective'`, `'isometric'`, `'top'`, `'front'`, `'side'` (fitted to the scene on the first frame, unless you place or frame the camera first) - camera options (`{ position, target, fov }`), or a camera |
-| `orbit` | `false` | `true`, or options: `{ autoRotate, inertia, smoothing, minDistance, maxDistance, minPitch, maxPitch, pan, zoom, mode, targetBounds }` - `pan` and `zoom` on (`true`); `pan: 'ground'` pans across the level plane through the target, so it keeps its height (a tilted map); `targetBounds: { min, max }` is the world box the target stays in as you pan, pitch limits just short of straight down and up (about ±PI/2). `autoRotate`: `true` (a slow turn) or radians per second; it pauses while the user drags. `inertia`: how much of a fling's speed is kept each 1/60 s - 0.85 by default, 0 stops dead, 0.95 glides a long way (`true` and `false` are the default and 0). `smoothing`: seconds the camera takes to catch up with a drag (0.05 by default) - it turns a little each frame, so it moves evenly whatever the mouse's rate; 0 follows each move as it comes. `mode`: `'orbit'` (the default; `'map'` with `camera: 'top'`) or `'map'` - drags pan and the view never turns, for plans. `minDistance`/`maxDistance` limit zooming: the distance to the target, or for an orthographic camera the height of the view. `rotateSpeed` (radians a pixel of drag, 0.005), `zoomSpeed` (the share of the distance a wheel step moves, 0.1), `zoomToCursor` (true: the wheel zooms towards the point under the pointer). Left-drag orbits, right-drag pans, wheel zooms |
+| `orbit` | `false` | `true`, or options: `{ autoRotate, inertia, smoothing, minDistance, maxDistance, minPitch, maxPitch, pan, zoom, mode, targetBounds }` - `pan` and `zoom` on (`true`); `pan: 'ground'` pans across the level plane through the target, so it keeps its height (a tilted map); `targetBounds: { min, max }` is the world box the target stays in as you pan. `minPitch`/`maxPitch` (radians above the horizon) default to just short of straight down and up (about ±PI/2). `autoRotate`: `true` (a slow turn) or radians per second; it pauses while the user drags. `inertia`: how much of a fling's speed is kept each 1/60 s - 0.85 by default, 0 stops dead, 0.95 glides a long way (`true` and `false` are the default and 0). `smoothing`: seconds the camera takes to catch up with a drag (0.05 by default) - it turns a little each frame, so it moves evenly whatever the mouse's rate; 0 follows each move as it comes. `mode`: `'orbit'`, or `'map'` - drags pan and the view never turns, for plans (the default with `camera: 'top'`). `minDistance`/`maxDistance` limit zooming: the distance to the target, or for an orthographic camera the height of the view. `rotateSpeed` (radians a pixel of drag, 0.005), `zoomSpeed` (the share of the distance a wheel step moves, 0.1), `zoomToCursor` (true: the wheel zooms towards the point under the pointer). Left-drag orbits, right-drag pans, wheel zooms |
 | `background` | transparent | a colour |
 | `highlight` | none | a colour mixed into whatever is under the pointer |
 | `tooltip` | none | `(hit) => content` - see Interaction |
 | `framing` | `'height'` | what stays in view as the canvas changes shape: `'height'`, `'width'`, or `'both'` (nothing framed is ever cut off - good for tiles). Also `{ keep, aspect }` |
 | `renderMode` | `'auto'` | `'auto'` draws only when something changed (idle views cost nothing); `'always'` draws every frame without that check - a little faster for scenes that move every frame, at the cost of the idle saving and refine; `'manual'` only when asked - `view.render()`, or `view.invalidate()` for the next frame |
 | `toneMapping`, `exposure` | `'neutral'`, `1` | `'neutral'` \| `'aces'` \| `'none'`; also `view.toneMapping`, `view.exposure` |
-| `bloom` | off | glow round bright parts (emissive, additive points and lines): `true` or `{ strength, radius, threshold }` - threshold in light (1 a white surface fully lit; brighter glows more, past white); also `view.bloom` |
+| `bloom` | off | glow round bright parts (emissive, additive points and lines): `true` or `{ strength, radius, threshold }` (1, 0.6, 0.6) - threshold in light (1 a white surface fully lit; brighter glows more, past white); also `view.bloom` |
 | `ambientOcclusion` | off | shading in the creases: `true` or `{ strength, radius }`; also `view.ambientOcclusion` - see Product viewer passes |
 | `groundShadow` | off | a soft shadow on the ground under the solids, no light needed: `true` or `{ opacity, softness, height, y, size }`; also `view.groundShadow` |
 | `fxaa` | `false` | smooth jagged edges with a pass over the finished picture; also `view.fxaa` |
@@ -134,7 +131,7 @@ const view = new View({ canvas: '#c', orbit: true })
 | `pixelRatio` | `min(devicePixelRatio, 2)` | |
 | `labels` | `true` | show the scene's labels and overlays; `false` for a second view of a scene another view shows (see "Two views of one scene") |
 | `context` | `'auto'` | WebGL context: own for the first four views on a page, then one shared context - so a page can hold any number of views; `'own'` or `'shared'` to choose |
-| `antialias` | `true` | multisampled edges; `false` is cheaper (pair with `fxaa`) |
+| `antialias` | `true` | multisampled edges; `false` is cheaper (pair with `fxaa`). `outlineAntialias` (`true`) is the same for outlines |
 | `debug` | off | helpers drawn over the scene - see `view.debug` below |
 | `keyboard` | `false` | `true` or `{ label: (hit) => text }`: use without a pointer, with a screen reader - see Interaction |
 | `description` | none | what the view shows, for screen readers (the canvas's label); made from the scene when `keyboard` is on |
@@ -153,7 +150,7 @@ Methods:
 - `start(fn?)` - `fn(dt, t)` every frame. Time and node update handlers run anyway; you only need
   `start` for your own per-frame code. `stop()` freezes time (handlers and `fn`) until `start()`;
   changes still redraw.
-- `frame(node?, { padding, direction, duration })` - move the camera so a node (default: the whole
+- `frame(node?, { padding, direction, duration })` - move the camera so a node or a `Box3` (default: the whole
   scene) fills the view, keeping the viewing direction - centred across, a little below the middle.
   It fits what the camera draws - not hidden nodes, nor a
   chart's axis labels for the edges it isn't showing - so a chart fills the view. `padding` is the
@@ -195,8 +192,6 @@ Methods:
   view.debug = { lights: true, shadows: true, bounds: 'hovered', stats: 'bottom-right' }
   ```
 - `render()`, `invalidate()` (redraw after changing data the view can't see), `dispose()`.
-
-If a page shows nothing or the wrong thing, `console.log(await view.explain())` before anything else.
 
 ## Changing things later
 
@@ -327,7 +322,7 @@ bars.setColor(3, 'red')
 `setInstance(i, { position, rotation, quaternion, scale, color })`. An instance's `color` multiplies the
 material's colour, which is white unless you set one - so the instance colour shows as given. `count` defaults to the number
 of rows in `data`. For very large data, write `bars.instanceMatrices` (16 numbers per instance,
-column-major) directly and call `bars.needsUpdate()`. An instance scaled to 0 is hidden: it draws
+column-major) and `bars.instanceColors` (3 per instance, linear rgb) directly and call `bars.needsUpdate()`. An instance scaled to 0 is hidden: it draws
 nothing, and bounds, framing, shadows and labels leave it out - so a pool can keep spare instances.
 Positions and quaternions also take `{ x, y, z }` and `{ x, y, z, w }`, as physics engines return them:
 `bricks.setInstance(i, { position: body.translation(), quaternion: body.rotation() })`.
@@ -522,7 +517,9 @@ the second UV set), `mipmaps` (true), `anisotropy` (8 - keeps floors sharp into 
 off), `filter` (`'linear'` | `'nearest'`), `flipY` (false). Each map keeps its own placement.
 
 A **bump map** is a height texture (red channel) shown as bumps - no normal map to make, so it suits
-heights drawn in code. `bumpScale` is how high a height of 1 stands, in the mesh's units. A cut-out (`alphaTest`) is what is left of it everywhere: its shadow, its outline, ambient
+heights drawn in code. `bumpScale` is how high a height of 1 stands, in the mesh's units.
+
+A **cut-out** (`alphaTest`) is what is left of it everywhere: its shadow, its outline, ambient
 occlusion, and picking - hover, click and tooltips go through its holes to what is behind (picked on
 the GPU, which reads the texture). `pickAll`, `pickArea` and `Raycaster` see only geometry, so to them a
 cut-out is its whole shape.
@@ -647,8 +644,8 @@ Under a `normalMap` or `bumpMap`, highlights are widened where the relief is fin
 shiny grained surface gives a sheen as it turns, not sparkles; seen close it is as sharp as ever.
 glTF models bring all of these, factors and textures, from their `KHR_materials_*` extensions. Maps that
 are the same texture (glTF packs a coat and its roughness, or a sheen's colour and roughness, in one image)
-share one texture unit. A draw has 16 units: a material with more maps than that leaves in a frame with
-shadows and glass is drawn without these effects' maps (their factors kept), with a warning.
+share one texture unit. A draw has 16 units: a material whose maps don't fit beside a frame's shadows
+and glass is drawn without these effects' maps (their factors kept), with a warning.
 
 **Models without UVs** (scans, CAD exports) can still take maps: `triplanar: 40` projects them
 from the mesh's three axes instead of using UVs, repeating 40 times per unit of the mesh's own space.
@@ -656,7 +653,7 @@ The maps stay on the mesh as it moves; normal maps follow the surface; a map's `
 on top, as with UVs (animate `offset` to scroll a pattern). 0 (the default) uses the UVs.
 
 ```js
-{ bumpMap: pores, bumpScale: 0.0005, roughnessMap: sheen, triplanar: 45 }   // bone texture on a scanned skull
+{ bumpMap: pores, bumpScale: 0.0005, roughnessMap: grain, triplanar: 45 }   // bone texture on a scanned skull
 ```
 
 **Shader hooks** - a few lines of GLSL of your own, run at fixed points inside phoria2's shader, for
@@ -683,7 +680,7 @@ Three hooks, each optional. What each can use (✎ = change it; everything else 
 |---|---|---|---|
 | `vertex` - each vertex, before it is placed | ✎ `local` (vec3, own space), ✎ `n` (vec3 normal), `uv` (vec2), `index` (int: the instance), `origin` (vec3: where the node's or instance's origin is in the world), ✎ `move` (vec3: a move in world units, after it is placed - sway and waves the same size whatever each instance's scale) | ✎ `local`, ✎ `size` (float, times the material's), `index` (int: the point) | ✎ `local`, `along` (float: 0 at a segment's start, 1 at its end), `index` (int: the segment) - runs once per end, so a segment moves but stays straight |
 | `fragment` - each pixel, before lighting | ✎ `base` (vec4: linear colour, alpha), ✎ `emissive` (vec3), ✎ `normal` (vec3: the shading normal, world space, facing the viewer - bend it for relief lit per pixel), `vUv`, `vWorldPosition`, `vNormal`, `vColor`; `discard` | ✎ `base`, `pointUv` (vec2, 0-1 across the point), `index` (int); `discard` | ✎ `base`, `distance` (float: along the line, in the geometry's units), `index` (int: the segment); `discard` |
-| `lit` - each pixel, after lighting | ✎ `color` (vec3, linear, lit), ✎ `base.a` | ✎ `color`, ✎ `base.a` | ✎ `color`, ✎ `base.a` |
+| `lit` - each pixel, after lighting | ✎ `color` (vec3: the lit colour, after tone mapping, still linear), ✎ `base.a` | ✎ `color`, ✎ `base.a` | ✎ `color`, ✎ `base.a` |
 
 Every hook can also read `uTime` - the View's clock in seconds - and the uniforms you give, and
 call functions for randomness and texture without a texture (hooks can't define their own). `p`
@@ -982,8 +979,6 @@ and `target` yourself; the orbit always turns about wherever the target is.
   })
   ```
 
-  With `mode: 'map'` drags pan and nothing else turns the view; an orthographic camera's zoom limits
-  (`minDistance`, `maxDistance`) are the view's height.
 - **Go and look at something, without changing the angle or the zoom**: `view.controls.moveTo(point,
   { duration })` moves the target to a world point and the camera with it - where `frame()` would
   also zoom to fit. With a duration it eases there; a press or the wheel stops it where it is, and
@@ -1116,8 +1111,6 @@ chair.onDrag = (drag) => {
   text, else its data, else its name, with "3 of 12" - or `keyboard: { label: (hit) => text }`. The
   canvas is labelled with `description`, or from the scene: each chart's `summary()` ("Sales: bar
   chart of 12 rows by month, sales"), else "3D view of 12 items".
-- **Reduced motion** (`reducedMotion`, under View): motion of your own (a `Timeline`, an `onUpdate` spin)
-  can check `view.reducedMotion`.
 
 ## Charts: `phoria2/charts`
 
@@ -1834,6 +1827,18 @@ and points, whose `text` is a function. Particle emitters can't be described yet
 **JSON Schema** for descriptions ships with the package: `phoria2/schema.json` - validate one before
 `create()`, or hand it to a model generating scenes (charts: see Charts).
 
+```js
+import { create } from 'phoria2'
+
+view.scene.add(create({
+  type: 'group', children: [
+    { type: 'mesh', geometry: { type: 'box', size: 2 }, material: { color: 'orange' }, position: [0, 1, 0] },
+    { type: 'label', text: 'Crate', position: [0, 2.4, 0] },
+  ],
+}))
+await view.scene.ready   // textures named by url have loaded
+```
+
 **Node types of your own**: give the class a static `type` and register it, and `create()` builds its
 descriptions. Options of its own add to its parent's; to write them in descriptions too, add them in
 `toJSON()`.
@@ -1849,16 +1854,4 @@ class Beacon extends Group {
 }
 registerType(Beacon)
 create({ type: 'beacon', blink: 2, position: [0, 3, 0] })
-```
-
-```js
-import { create } from 'phoria2'
-
-view.scene.add(create({
-  type: 'group', children: [
-    { type: 'mesh', geometry: { type: 'box', size: 2 }, material: { color: 'orange' }, position: [0, 1, 0] },
-    { type: 'label', text: 'Crate', position: [0, 2.4, 0] },
-  ],
-}))
-await view.scene.ready   // textures named by url have loaded
 ```
