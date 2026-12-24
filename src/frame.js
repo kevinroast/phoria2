@@ -4,7 +4,7 @@ import { Mat4 } from './value/Mat4.js'
 import { Vec3 } from './value/Vec3.js'
 import { Box3 } from './value/Box3.js'
 import { warnOnce } from './validate.js'
-import { fitPointShadow, fitShadow, fitSpotShadow, SOFT_SPREAD, softnessOf, SPOT_TILES } from './shadow.js'
+import { fitPointShadow, fitShadow, fitSpotShadow, SOFT_SPREAD, softnessOf, SPOT_ATLAS_SIZE, SPOT_TILES } from './shadow.js'
 import { worldPlane } from './clip.js'
 import { sampleLight } from './refine.js'
 import { hiddenInstance } from './scene/drawables.js'
@@ -88,6 +88,47 @@ function coneOver(at, direction, boxes) {
     }
   }
   return Math.min(widest, RECT_SHADOW_ANGLE)
+}
+
+const aim = [0, 0, 0]
+/**
+ * Which way a rect light's shadow looks: at the middle of what casts in front of it, so its cone is
+ * no wider than they need - a softbox off to one side, aimed at the middle of a table, would open as
+ * wide as its furthest piece on both sides. The middle of the narrowest cone round their boxes'
+ * corners, near enough: from their mean, a few steps towards whichever is furthest off.
+ * @param {ArrayLike<number>} at @param {ArrayLike<number>} direction the light's own @param {Box3[]} boxes
+ * @returns {number[]} a unit vector - kept until the next call
+ */
+function aimOver(at, direction, boxes) {
+  /** Each corner in front of the light, as a unit vector from it. @param {(x: number, y: number, z: number) => void} each */
+  const corners = (each) => {
+    for (const b of boxes) {
+      if (b.isEmpty()) continue
+      for (let i = 0; i < 8; i++) {
+        const x = (i & 1 ? b.max[0] : b.min[0]) - at[0], y = (i & 2 ? b.max[1] : b.min[1]) - at[1], z = (i & 4 ? b.max[2] : b.min[2]) - at[2]
+        const length = Math.hypot(x, y, z)
+        if (x * direction[0] + y * direction[1] + z * direction[2] > 0 && length > 0) each(x / length, y / length, z / length)
+      }
+    }
+  }
+  const unit = () => {
+    const length = Math.hypot(aim[0], aim[1], aim[2])
+    if (length > 1e-6) { aim[0] /= length; aim[1] /= length; aim[2] /= length }
+    return length > 1e-6
+  }
+  aim[0] = aim[1] = aim[2] = 0
+  corners((x, y, z) => { aim[0] += x; aim[1] += y; aim[2] += z })
+  if (!unit()) return [direction[0], direction[1], direction[2]]
+  for (let step = 2; step < 10; step++) {
+    let least = 2, fx = 0, fy = 0, fz = 0
+    corners((x, y, z) => {
+      const d = x * aim[0] + y * aim[1] + z * aim[2]
+      if (d < least) { least = d; fx = x; fy = y; fz = z }
+    })
+    aim[0] += (fx - aim[0]) / step; aim[1] += (fy - aim[1]) / step; aim[2] += (fz - aim[2]) / step
+    if (!unit()) break
+  }
+  return aim
 }
 
 /** Shadow fitting's world boxes, reused each frame. @type {Box3[]} */
@@ -200,6 +241,7 @@ function worldBox(i) {
  * @typedef {object} SpotShadowFrame
  * @property {FrameLight} light
  * @property {number} tile 0 - 3
+ * @property {boolean} whole the only one: its shadow has the whole map, not a tile
  * @property {Mat4} viewProjection world to the light's clip space
  * @property {number} texelAngle a shadow map texel's size at a distance of 1, for the bias
  * @property {number} near its view's near plane
@@ -708,15 +750,19 @@ function shadowsOf(frame, found, view, scene, lightSample) {
       // is round all its instances (a city's, with a searchlight on one roof), and one instance can't
       // be left out of the map anyway
       const own = boxes.map((b, i) => !items[i].instances && b.containsPoint(at))
-      const direction = /** @type {Vec3} */ (light.direction), casting = boxes.filter((_, i) => !own[i])
+      const casting = boxes.filter((_, i) => !own[i])
+      // a spot's shadow looks along its cone; a rect light's, at what casts in front of it
+      const direction = light.kind === 'rect' ? aimOver(at, /** @type {Vec3} */ (light.direction), casting) : /** @type {Vec3} */ (light.direction)
       const angle = light.kind === 'rect' ? coneOver(at, direction, casting) : /** @type {number} */ (light.angle)
-      const fit = fitSpotShadow(at, direction, angle, light.range ?? 0, casting, receiving)
+      // a light alone has the whole map: twice the texels across
+      const whole = spots.length === 1
+      const fit = fitSpotShadow(at, direction, angle, light.range ?? 0, casting, receiving, whole ? SPOT_ATLAS_SIZE : SPOT_ATLAS_SIZE / 2)
       if (!fit) continue
       const planes = frustumPlanes(fit.viewProjection)
       const seen = []
       for (let i = 0; i < items.length; i++) if (!own[i] && boxInFrustum(planes, boxes[i])) seen.push(items[i])
       light.shadowTile = frame.spotShadows.length
-      frame.spotShadows.push({ light, tile: light.shadowTile, viewProjection: fit.viewProjection, texelAngle: fit.texelAngle, near: fit.near, far: fit.far, casters: seen })
+      frame.spotShadows.push({ light, tile: light.shadowTile, whole, viewProjection: fit.viewProjection, texelAngle: fit.texelAngle, near: fit.near, far: fit.far, casters: seen })
     }
   }
   if (items.length && sun >= 0) {

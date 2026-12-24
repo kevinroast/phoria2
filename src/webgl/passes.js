@@ -610,7 +610,7 @@ export class Passes {
     const drawn = this.#drawn.spots.begin().object(this.#spotShadow.texture).object(glassTarget).number(spots.length)
     for (const spot of spots) {
       const [solid, glass] = splitGlass(spot.casters)
-      drawn.number(spot.tile).numbers(spot.viewProjection).casters(solid).casters(glass, true)
+      drawn.number(spot.tile).number(spot.whole ? 1 : 0).numbers(spot.viewProjection).casters(solid).casters(glass, true)
     }
     const kept = drawn.same()
     if (!kept) {
@@ -623,14 +623,18 @@ export class Passes {
     const half = SPOT_ATLAS_SIZE / 2
     for (const spot of spots) {
       const x = spot.tile % 2, y = Math.floor(spot.tile / 2)
+      // its part of the map, in the map's coordinates: a tile, or all of it for a light alone
+      const part = spot.whole ? [0, 0, 1, 1] : [x * 0.5, y * 0.5, x * 0.5 + 0.5, y * 0.5 + 0.5]
       if (!kept) {
-        gl.viewport(x * half, y * half, half, half)
+        if (spot.whole) gl.viewport(0, 0, SPOT_ATLAS_SIZE, SPOT_ATLAS_SIZE)
+        else gl.viewport(x * half, y * half, half, half)
         this.drawDepth(splitGlass(spot.casters)[0], spot.viewProjection)
       }
-      // clip space to this tile's part of the map, and depth to [0, 1]
-      const toTile = new Float32Array([0.25, 0, 0, 0, 0, 0.25, 0, 0, 0, 0, 0.5, 0, x * 0.5 + 0.25, y * 0.5 + 0.25, 0.5, 1])
+      // clip space to its part of the map, and depth to [0, 1]
+      const across = (part[2] - part[0]) / 2
+      const toTile = new Float32Array([across, 0, 0, 0, 0, across, 0, 0, 0, 0, 0.5, 0, part[0] + across, part[1] + across, 0.5, 1])
       matrices.set(mat4.multiply(new Float32Array(16), toTile, spot.viewProjection), spot.tile * 16)
-      tiles.set([x * 0.5, y * 0.5, x * 0.5 + 0.5, y * 0.5 + 0.5], spot.tile * 4)
+      tiles.set(part, spot.tile * 4)
       bias[spot.tile] = spot.texelAngle * 1.5
       strength[spot.tile] = strengthOf(spot.light)
       // contact-hardening: how far the edge spreads a unit of gap (0 for the plain edge; spotSpread), the view's
@@ -644,7 +648,8 @@ export class Passes {
       if (glassTarget) {
         this.#glassLayers(glassTarget, (size) => {
           for (const spot of glassy) {
-            gl.viewport((spot.tile % 2) * size / 2, Math.floor(spot.tile / 2) * size / 2, size / 2, size / 2)
+            if (spot.whole) gl.viewport(0, 0, size, size)
+            else gl.viewport((spot.tile % 2) * size / 2, Math.floor(spot.tile / 2) * size / 2, size / 2, size / 2)
             this.drawDepth(splitGlass(spot.casters)[1], spot.viewProjection, { filter: true })
           }
         })

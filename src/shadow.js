@@ -107,7 +107,7 @@ function steps(v) {
   return 2 ** (Math.ceil(Math.log2(Math.max(v, 1e-3)) * 16) / 16)
 }
 
-/** Spot shadows' map: four tiles, each half its size across, one to a light. */
+/** Spot shadows' map: four tiles, each half its size across, one to a light - or all of it, to a light alone. */
 export const SPOT_ATLAS_SIZE = 2048
 export const SPOT_TILES = 4
 
@@ -117,9 +117,10 @@ export const SPOT_TILES = 4
  * @param {ArrayLike<number>} position @param {ArrayLike<number>} direction
  * @param {number} angle the cone's half-angle @param {number} range 0 for unlimited
  * @param {Box3[]} casters @param {Box3[]} receivers
+ * @param {number} [size] the texels across its part of the map: a tile's, or the whole map's for a light alone
  * @returns {{ viewProjection: Mat4, texelAngle: number, near: number, far: number } | null} texelAngle: a shadow map texel's size at a distance of 1
  */
-export function fitSpotShadow(position, direction, angle, range, casters, receivers) {
+export function fitSpotShadow(position, direction, angle, range, casters, receivers, size = SPOT_ATLAS_SIZE / 2) {
   const boxes = casters.filter((b) => !b.isEmpty())
   if (!boxes.length) return null
   const d = normalized(direction)
@@ -145,7 +146,7 @@ export function fitSpotShadow(position, direction, angle, range, casters, receiv
   const projection = mat4.perspective(mat4.create(), fov, 1, near, far)
   const viewProjection = new Mat4()
   mat4.multiply(viewProjection, projection, view)
-  return { viewProjection, texelAngle: 2 * Math.tan(fov / 2) / (SPOT_ATLAS_SIZE / 2), near, far }
+  return { viewProjection, texelAngle: 2 * Math.tan(fov / 2) / size, near, far }
 }
 
 /** A point light's shadow: a cube of six square faces, each this many texels across. */

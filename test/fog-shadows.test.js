@@ -497,3 +497,46 @@ describe('coloured shadows', () => {
     expect(round(glassFilter(new Material({ transmission: 0, opacity: 0.25 }), identity))).toEqual([0.75, 0.75, 0.75])
   })
 })
+
+describe('a rect or spot light alone, and a rect light off to one side', () => {
+  const shadowsOf = (/** @type {any[]} */ lights, /** @type {number[][]} */ at = [[0, 0.5, 0]]) => {
+    const s = new Scene()
+    s.add(new Mesh({ geometry: box({ width: 20, height: 0.1, depth: 20 }), position: [0, -0.05, 0], receiveShadow: true, castShadow: false }))
+    for (const position of at) s.add(new Mesh({ geometry: box(1), position, castShadow: true }))
+    for (const light of lights) s.add(light)
+    s.updateWorldTree()
+    return collect(s, new PerspectiveCamera({ position: [0, 5, 10], target: [0, 0, 0], aspect: 1 })).spotShadows
+  }
+
+  it('gives a light alone the whole map - twice the texels across - and each of several a tile', () => {
+    const spot = () => new SpotLight({ position: [0, 5, 0], target: [0, 0, 0], angle: 0.5, castShadow: true })
+    const [alone] = shadowsOf([spot()])
+    const pair = shadowsOf([spot(), spot()])
+    expect(alone.whole).toBe(true)
+    expect(pair.map((p) => p.whole)).toEqual([false, false])
+    expect(alone.texelAngle).toBeCloseTo(pair[0].texelAngle / 2, 10)
+  })
+
+  it('aims a rect light\'s shadow at what casts, so its cone is no wider than that needs', () => {
+    // a softbox over the left end of a row of boxes, aimed at the row's middle
+    const row = [[-4, 0.5, 0], [0, 0.5, 0], [4, 0.5, 0]]
+    const rect = () => new RectAreaLight({ position: [-4, 5, 2], target: [0, 0.5, 0], width: 1, height: 1, castShadow: true })
+    const [fit] = shadowsOf([rect()], row)
+    // every caster's corners are inside its view
+    const inside = (/** @type {number[]} */ p) => {
+      const m = fit.viewProjection, w = m[3] * p[0] + m[7] * p[1] + m[11] * p[2] + m[15]
+      return w > 0 && Math.abs((m[0] * p[0] + m[4] * p[1] + m[8] * p[2] + m[12]) / w) <= 1 && Math.abs((m[1] * p[0] + m[5] * p[1] + m[9] * p[2] + m[13]) / w) <= 1
+    }
+    for (const [x, y, z] of row) for (const dx of [-0.5, 0.5]) for (const dy of [-0.5, 0.5]) for (const dz of [-0.5, 0.5]) expect(inside([x + dx, y + dy, z + dz])).toBe(true)
+    // and it is sharper than a cone about the light's own aim would be: that one's half-angle is the
+    // angle to the furthest corner of the right-hand box
+    const d = [4, -4.5, -2].map((v) => v / Math.hypot(4, 4.5, 2))
+    let along = 0
+    for (const [x, y, z] of row) for (const dx of [-0.5, 0.5]) for (const dy of [-0.5, 0.5]) for (const dz of [-0.5, 0.5]) {
+      const to = [x + dx + 4, y + dy - 5, z + dz - 2]
+      along = Math.max(along, Math.acos((to[0] * d[0] + to[1] * d[1] + to[2] * d[2]) / Math.hypot(...to)))
+    }
+    const aimed = 2 * Math.tan(Math.min(2 * Math.min(along, 1.15) * 1.1 + 0.05, Math.PI * 0.95) / 2) / 2048
+    expect(fit.texelAngle).toBeLessThan(aimed * 0.9)
+  })
+})
