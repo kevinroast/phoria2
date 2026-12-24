@@ -517,7 +517,19 @@ the second UV set), `mipmaps` (true), `anisotropy` (8 - keeps floors sharp into 
 off), `filter` (`'linear'` | `'nearest'`), `flipY` (false). Each map keeps its own placement.
 
 A **bump map** is a height texture (red channel) shown as bumps - no normal map to make, so it suits
-heights drawn in code. `bumpScale` is how high a height of 1 stands, in the mesh's units.
+heights drawn in code. `bumpScale` is how high a height of 1 stands, in the mesh's units. Paving, brick, tiles and planks
+want one: joints that are only painted darker look flat, and with heights they catch the light as grooves.
+
+```js
+// stone slabs drawn on a canvas - white high, the joints dark and low - as the colour and the bumps
+const c = document.createElement('canvas'); c.width = c.height = 512
+const g = c.getContext('2d')
+g.fillStyle = '#444'; g.fillRect(0, 0, 512, 512)
+g.fillStyle = '#fff'
+for (let row = 0; row < 4; row++) for (let col = -1; col < 2; col++) g.fillRect(col * 256 + (row % 2) * 128 + 6, row * 128 + 6, 244, 116)
+const slabs = () => new Texture({ image: c, repeat: [3, 3] })
+const paving = { color: '#8f98a8', roughness: 0.7, map: slabs(), bumpMap: slabs(), bumpScale: 0.02 }
+```
 
 A **cut-out** (`alphaTest`) is what is left of it everywhere: its shadow, its outline, ambient
 occlusion, and picking - hover, click and tooltips go through its holes to what is behind (picked on
@@ -750,6 +762,16 @@ shader: { fragment: `
   vec2 slope = vec2(sfbm(q + vec2(e, 0.0), 4) - h, sfbm(q + vec2(0.0, e), 4) - h) / e;
   normal = normalize(normal - vec3(slope.x, 0.0, slope.y) * 0.05);` }
 
+// paving with real grooves (a floor facing up): slabs in running bond, each its own shade, and the
+// normal leaning into every joint - darker joints alone look painted on; these catch the light
+shader: { fragment: `
+  vec2 p = vWorldPosition.xz * vec2(1.0, 2.0);       // slabs 1 by 0.5
+  p.x += 0.5 * mod(floor(p.y), 2.0);                  // every other row half a slab along
+  vec2 f = fract(p) - 0.5;
+  vec2 joint = smoothstep(0.44, 0.5, abs(f));         // 0 on the slab, 1 in the joint
+  base.rgb *= (0.7 + 0.5 * hash(floor(p))) * (1.0 - 0.6 * max(joint.x, joint.y));
+  normal = normalize(normal + vec3(sign(f.x) * joint.x, 0.0, sign(f.y) * joint.y) * 0.8);` }
+
 // a wave with its normal bent to match, so the light follows the folds (a plane, a flag, a sheet)
 shader: { uniforms: { uAmp: 0.2 }, vertex: `
   float phase = local.x * 3.0 - uTime * 4.0;
@@ -821,6 +843,8 @@ Mistakes to avoid:
 - **`index` is an int**: `float(index)` to do sums with it.
 - **Bend the normal when you move vertices**, or the light shades the shape as it was: change `n`
   (meshes) to match, and keep it normalised. Waves on a flat plane need `segments` to bend at all.
+- **A pattern with depth needs its normal bent too** - joints, grooves, panel lines: changing only
+  `base` paints them on a flat surface (the recipes above bend `normal`).
 - **Fine relief belongs in the fragment hook**: moving vertices can only be as sharp as the mesh's
   resolution - a steep step (cracks, tiles, grooves) becomes a staircase between them. Bend `normal`
   in the fragment hook instead, lit per pixel, and keep any vertex movement gentle.
