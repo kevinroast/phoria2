@@ -4,7 +4,7 @@ import { DirectionalLight, Fog, Group, InstancedMesh, Mesh, PerspectiveCamera, P
 import { collect } from '../src/frame.js'
 import { fitPointShadow, fitSpotShadow, strengthOf } from '../src/shadow.js'
 import { ChangeWatch } from '../src/watch.js'
-import { lightBehind, toneCurve, TONE_MAPPING } from '../src/webgl/tone.js'
+import { fogLight, lightBehind, toneCurve, TONE_MAPPING } from '../src/webgl/tone.js'
 import { Box3 } from '../src/value/Box3.js'
 import { fakeCanvas, fakeGL } from './fakes.js'
 import { forgetModules } from '../src/webgl/context.js'
@@ -24,6 +24,45 @@ function recording() {
   }
   return { renderer, defines, ...rest }
 }
+
+describe('fog mixed in as light', () => {
+  const lin = (/** @type {number} */ v) => ((v / 255 + 0.055) / 1.055) ** 2.4
+  /** A lit colour a share of the way into fog, as the mesh shader shows it. */
+  const fogged = (/** @type {number[]} */ lit, /** @type {number[]} */ fog, /** @type {number} */ f, /** @type {number} */ tone, exposure = 1) => {
+    const { light, rest } = fogLight(fog, tone, exposure)
+    return toneCurve(lit.map((v, i) => (v + (light[i] - v) * f) * exposure), tone).map((v, i) => v + rest[i] * f)
+  }
+
+  it('ends on the fog\'s colour exactly, whatever it is - white, a strong hue, a channel at full', () => {
+    for (const tone of [TONE_MAPPING.none, TONE_MAPPING.aces, TONE_MAPPING.neutral]) {
+      for (const fog of [[1, 1, 1], [1, lin(178), lin(112)], [0, 0.9, 0], [0.2, 0.3, 0.4], [0, 0, 0]]) {
+        for (const exposure of [1, 0.5, 2]) {
+          fogged([0.5, 0.4, 0.3], fog, 1, tone, exposure).forEach((v, i) => expect(v).toBeCloseTo(fog[i], 5))
+        }
+      }
+    }
+  })
+
+  it('comes on evenly: part-way in is near a plain blend, not white a quarter of the way into white fog', () => {
+    const ground = [0.55, 0.5, 0.42]
+    for (const tone of [TONE_MAPPING.aces, TONE_MAPPING.neutral]) {
+      const shown = toneCurve(ground, tone)
+      for (const fog of [[1, 1, 1], [1, lin(178), lin(112)], [lin(222), lin(160), lin(105)]]) {
+        for (const f of [0.25, 0.5, 0.75]) {
+          fogged(ground, fog, f, tone).forEach((v, i) => expect(Math.abs(v - (shown[i] + (fog[i] - shown[i]) * f))).toBeLessThan(0.12))
+        }
+        // and a peach fog keeps its hue on the way: never redder than the fog itself is
+        const half = fogged(ground, fog, 0.5, tone)
+        expect(half[1] / half[0]).toBeGreaterThan(Math.min(shown[1] / shown[0], fog[1] / fog[0]) - 0.05)
+      }
+    }
+  })
+
+  it('still lets a bright light shine through: a lamp half-way into fog stays brighter than the fog', () => {
+    const lamp = fogged([8, 8, 8], [0.5, 0.55, 0.6], 0.5, TONE_MAPPING.neutral)
+    expect(Math.min(...lamp)).toBeGreaterThan(0.6)
+  })
+})
 
 describe('Fog', () => {
   it('is exponential by default, linear given near and far, and says why it refuses', () => {

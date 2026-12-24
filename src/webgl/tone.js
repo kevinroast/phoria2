@@ -78,6 +78,27 @@ export function toneCurve(c, toneMapping) {
   return out
 }
 
+/** As bright as fog's own light is taken to be, a channel: see fogLight. */
+const FOG_CEILING = 0.9
+
+/**
+ * Fog as light to mix surfaces towards before the tone map, so that what is bright shines on through
+ * it: `light`, and `rest` - what to add at full fog for its colour exactly.
+ *
+ * The light behind a colour near white is huge (the curves only creep up to white), and mixed in
+ * part-way it would swamp everything: white fog a quarter in would already be white, and peach fog
+ * red. So fog's light is that of its colour held to FOG_CEILING a channel, which is an ordinary
+ * surface's worth of light, and the little that leaves out - with what the neutral curve's undoing
+ * misses for a strong hue - is added by how far into the fog a pixel is.
+ * @param {ArrayLike<number>} c linear colour @param {number} toneMapping as TONE_MAPPING @param {number} exposure
+ * @returns {{ light: number[], rest: number[] }}
+ */
+export function fogLight(c, toneMapping, exposure) {
+  const light = lightBehind([0, 1, 2].map((i) => Math.min(c[i], FOG_CEILING)), toneMapping, exposure)
+  const shown = toneCurve(light.map((v) => v * Math.max(exposure, 1e-6)), toneMapping)
+  return { light, rest: shown.map((v, i) => c[i] - v) }
+}
+
 /**
  * The light, before the exposure, that a tone map turns into this colour - toneCurve run backwards,
  * as bloom's untone runs it. A channel at white, which the curves never quite reach, counts as

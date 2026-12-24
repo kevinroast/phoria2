@@ -60,7 +60,8 @@ void clipAway(vec3 p) {
 export const FOG = /* glsl */ `
 #ifdef FOG
 uniform vec3 uFogColor;   // linear
-uniform vec3 uFogLight;   // the light the tone map turns into uFogColor
+uniform vec3 uFogLight;   // the light the tone map turns into uFogColor, held short of white
+uniform vec3 uFogRest;    // what that leaves short of uFogColor, added by how deep in fog
 uniform vec2 uFogRange;   // linear fog: near, far
 uniform float uFogDensity; // exponential fog
 in float vFogDepth;
@@ -1751,10 +1752,10 @@ ${RECT_LIGHTS}
 #if defined(FOG) && !defined(FOG_ADD) && !defined(FOG_MULTIPLY)
   // fogged in light, before the tone map, as mist dims light: what is bright - a lamp, an emissive
   // panel - shines on through it, and bloom still finds it bright. Far off it meets the fog's colour
-  // exactly, uFogLight being what tone maps to it. The colour clear of fog goes on to the lit hook and
+  // exactly: uFogLight tone maps to it, but for uFogRest (tone.js fogLight). The colour clear of fog goes on to the lit hook and
   // the highlight; what they change fades into the fog afterwards, as it always has
   float fogF = fogAmount();
-  vec3 inFog = toneMap(mix(color, uFogLight, fogF));
+  vec3 inFog = toneMap(mix(color, uFogLight, fogF)) + uFogRest * fogF;
   color = toneMap(color);
   vec3 clearOfFog = color;
 #define FOG_IN_LIGHT

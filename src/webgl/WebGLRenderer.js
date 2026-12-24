@@ -16,7 +16,7 @@ import { forgetBindings } from './programs.js'
 import { uvMatrix } from './resources.js'
 import { blit } from './targets.js'
 import { drawKind } from '../scene/kinds.js'
-import { lightBehind, TONE_MAPPING } from './tone.js'
+import { fogLight, TONE_MAPPING } from './tone.js'
 
 
 /** @import { FrameDescription, DrawItem, FrameLight, FrameCap } from '../frame.js' */
@@ -48,7 +48,7 @@ import { lightBehind, TONE_MAPPING } from './tone.js'
  * @property {Ltc | null} ltc rect-area lights' tables, once loaded - when the frame has one
  * @property {WebGLTexture | null} more the many small lights past the punctual limit, as a texture - when the frame has any
  * @property {Occlusion | null} occlusion ambient occlusion, for the lit opaque meshes
- * @property {number[] | null} fogLight the light the tone map turns into the fog's colour - lit
+ * @property {{ light: number[], rest: number[] } | null} fogLight the light the tone map turns into the fog's colour, and what to add at full fog to reach it (tone.js fogLight) - lit
  *   surfaces are fogged in light, towards it
  * @property {WebGLTexture | null} behind the picture behind the see-through things - the opaque ones
  *   drawn - mipmapped, for glass to bend; taken when the frame has glass
@@ -743,7 +743,7 @@ export class WebGLRenderer {
       // in linear light: into float targets encoded at the end, or into a target that encodes itself
       wait, linear: (linear && float) || !!target?.srgb, width, height,
       environment: passes && typeof env === 'object' ? passes.environment(env) : null, shadows: [], occlusion: null, ...this.#lightsOf(frame),
-      fogLight: frame.fog ? lightBehind(frame.fog.color, TONE_MAPPING[this.toneMapping], this.exposure) : null,
+      fogLight: frame.fog ? fogLight(frame.fog.color, TONE_MAPPING[this.toneMapping], this.exposure) : null,
       behind: null, glassSelf: null, smoothCuts: false, programs: new Map(), serial: nextStamp(), stamp: frame.stamp ?? nextStamp(),
     }
     if (passes && typeof env === 'object' && env.image && !state.environment) {
@@ -1360,7 +1360,10 @@ export class WebGLRenderer {
     if (hook) setHookUniforms(program, material, frame.time ?? 0, frame.camera.position, this.#glTexture)
     if (fog) {
       program.set('uFogColor', fog.color)
-      if (state.fogLight) program.set('uFogLight', state.fogLight)
+      if (state.fogLight) {
+        program.set('uFogLight', state.fogLight.light)
+        program.set('uFogRest', state.fogLight.rest)
+      }
       program.set('uFogRange', [fog.near, fog.far])
       program.set('uFogDensity', fog.density)
     }
