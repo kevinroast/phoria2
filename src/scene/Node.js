@@ -431,6 +431,35 @@ export class Node {
     return /** @type {T} */ (nodes[0])
   }
 
+  /**
+   * Add a child without moving it: it keeps the place, turn and size it has in the world, and its
+   * position, rotation and scale are set to what that takes under this node. For picking something
+   * up, mounting one thing on another, or dropping it back into the scene - `hand.attach(item)`,
+   * `scene.attach(item)`. (add() keeps a node's own position, so it jumps to wherever that is under
+   * its new parent.) Exact unless the two parents' uneven scales and turns differ in a way that would
+   * shear it, which position, rotation and scale can't hold - then it is the nearest fit.
+   * @template {Node} T
+   * @param {T} node
+   * @returns {T}
+   */
+  attach(node) {
+    const child = /** @type {T} */ (toNode(node))
+    child.updateWorld()
+    this.updateWorld()
+    // its world matrix, in this node's space
+    const local = this.worldMatrix.clone().invert().multiply(child.worldMatrix)
+    this.add(child)
+    local.getPosition(child.position)
+    const q = quat.fromMat3(new Float32Array(4), normalizedRotation(local))
+    child.quaternion.copy(quat.normalize(q, q))
+    local.getScale(child.scale)
+    if (mat4.determinant(local) < 0) child.scale[0] = -child.scale[0]
+    // one placed by its matrix alone keeps that, exactly
+    if (!child.matrixAutoUpdate) child.matrix.copy(local)
+    child.updateWorldTree()
+    return child
+  }
+
   /** Remove children. Safe inside update handlers and traverse(): the walk goes on over the children as they were. @param {...Node} nodes @returns {this} */
   remove(...nodes) {
     for (const node of nodes) {

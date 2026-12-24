@@ -8,6 +8,55 @@ const close = (a, b, digits = 5) => {
   for (let i = 0; i < b.length; i++) expect(a[i]).toBeCloseTo(b[i], digits)
 }
 
+describe('Node.attach', () => {
+  it('moves a node to a new parent without moving it in the world, where add() would', () => {
+    const scene = new Scene()
+    const arm = scene.add(new Group({ position: [3, 1, -2], rotation: [0.4, 1.1, -0.3], scale: 2 }))
+    const hand = arm.add(new Group({ position: [0, 2, 0], rotation: [0, 0, 0.7] }))
+    const item = scene.add(new Mesh({ geometry: box(1), position: [5, 0.5, 4], rotation: [0.2, -0.9, 0.5], scale: [1, 1.5, 0.5] }))
+    const leaf = item.add(new Node({ position: [0, 1, 0] }))
+    scene.updateWorldTree()
+    const before = [...item.worldMatrix], leafBefore = [...leaf.worldMatrix]
+    // picked up: returned, reparented, in place - and its children with it, without waiting for a frame
+    expect(hand.attach(item)).toBe(item)
+    expect(item.parent).toBe(hand)
+    expect(scene.children).not.toContain(item)
+    close([...item.worldMatrix], before, 4)
+    close([...leaf.worldMatrix], leafBefore, 4)
+    scene.updateWorldTree()
+    close([...item.worldMatrix], before, 4)
+    // carried: it moves with the hand now
+    arm.position.x += 10
+    scene.updateWorldTree()
+    expect(item.worldPosition[0]).toBeCloseTo(before[12] + 10, 4)
+    // and dropped where it is
+    const held = [...item.worldMatrix]
+    scene.attach(item)
+    expect(item.parent).toBe(scene)
+    close([...item.position], held.slice(12, 15), 4)
+    scene.updateWorldTree()
+    close([...item.worldMatrix], held, 4)
+  })
+
+  it('keeps a mirrored node mirrored, a matrix-placed one exact, and refuses what add() refuses', () => {
+    const scene = new Scene()
+    const flipped = scene.add(new Group({ scale: [-1, 1, 1], rotation: [0, 0.5, 0] }))
+    const part = scene.add(new Node({ position: [1, 2, 3], rotation: [0.3, 0.2, 0.1] }))
+    scene.updateWorldTree()
+    const before = [...part.worldMatrix]
+    flipped.attach(part)
+    scene.updateWorldTree()
+    close([...part.worldMatrix], before, 4)
+    const fixed = scene.add(new Node({ matrixAutoUpdate: false }))
+    fixed.matrix.compose([4, 0, 0], [0, 0, 0, 1], [1, 1, 1])
+    flipped.attach(fixed)
+    scene.updateWorldTree()
+    close([...fixed.worldPosition], [4, 0, 0], 4)
+    expect(() => part.attach(flipped)).toThrow('loop')
+    expect(() => part.attach(part)).toThrow('itself')
+  })
+})
+
 describe('Node transforms', () => {
   it('takes position, rotation and scale options in any vector form', () => {
     const n = new Node({ position: { x: 1, y: 2, z: 3 }, rotation: [0, Math.PI / 2, 0], scale: 2 })

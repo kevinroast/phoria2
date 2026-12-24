@@ -231,6 +231,7 @@ node.onUpdate((node, dt, t) => { node.rotation.y += dt })
 scene.find('lamp'); scene.findAll((n) => n.name.startsWith('rack')); scene.traverse((n) => {})
 node.translate(x, y, z); node.rotateY(rad); node.lookAt([0, 0, 0])  // a camera with a target moves its target; a light shines there
 node.remove(child); node.removeFromParent(); node.dispose()
+hand.attach(item)        // add() without moving it: keeps its world place, turn and size (pick up, mount, drop: scene.attach(item))
 node.bounds              // world-space Box3: .min, .max, .getCenter(), .getSize()
 node.boundsFrom(camera)  // the same, for only what that camera draws (hidden and showFrom-off parts left out)
 node.worldPosition       // read only
