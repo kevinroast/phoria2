@@ -239,6 +239,7 @@ export class ChangeWatch {
     if (node.isDrawable) this.#drawable(node)
     else if (node.isLabel) this.#label(node)
     else if (node.lightKind) this.#light(node)
+    else if (node.isReflectionProbe) this.#probe(node)
     const children = node.children
     for (let i = 0; i < children.length; i++) this.#node(children[i], camera)
   }
@@ -388,6 +389,22 @@ export class ChangeWatch {
     this.#push(label.occlude ? 1 : 0)
     this.#push(label.leader ? 1 : 0)
     this.#push(label.minScale)
+  }
+
+  /** A reflection probe: its picture's version, its box, and the nodes it names. @param {any} probe */
+  #probe(probe) {
+    this.#push(probe.version)
+    this.#push(probe.intensity)
+    this.#push(probe.near)
+    this.#push(probe.far)
+    this.#push(probe.update === 'manual' ? 0 : probe.update === 'frame' ? -1 : probe.update)
+    if (probe.bounds) {
+      this.#pushAll(probe.bounds.min)
+      this.#pushAll(probe.bounds.max)
+    }
+    for (const node of probe.exclude) this.#push(idOf(node))
+    this.#push(probe.serves ? probe.serves.length : -1)
+    if (probe.serves) for (const node of probe.serves) this.#push(idOf(node))
   }
 
   /** @param {any} light */

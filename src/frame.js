@@ -193,6 +193,8 @@ function worldBox(i) {
  *   bounds can't cull it - instances, frustumCulled: false, a vertex hook that doesn't say how far it moves
  * @property {boolean} [holds] glass with something solid inside it, this frame (sortDraws): it bends what
  *   is behind by its thickness, not by its back surface, which what it holds is in front of
+ * @property {FrameProbe | null} [probe] the reflection probe whose box it stands in, where a frame has probes: its
+ *   reflections and ambient light, in place of the scene's environment
  * @property {DrawGroup | null} [group] @internal an opaque draw's place in the order, with its material's
  *   other draws (sortDraws)
  */
@@ -289,6 +291,17 @@ function worldBox(i) {
  */
 
 /**
+ * A reflection probe as a frame has it: where it is, and its box in the world - null for a probe of
+ * the whole scene.
+ * @typedef {object} FrameProbe
+ * @property {import('./scene/ReflectionProbe.js').ReflectionProbe} probe
+ * @property {[number, number, number]} position
+ * @property {[number, number, number] | null} min
+ * @property {[number, number, number] | null} max
+ * @property {Set<any> | null} [serves] the nodes that use it, where the probe names them: those and all under them
+ */
+
+/**
  * @typedef {object} FrameDescription
  * @property {{ view: Mat4, projection: Mat4, viewProjection: Mat4, position: Vec3, near: number, far: number, camera: Camera }} camera
  * @property {FrameLight[]} lights
@@ -299,6 +312,7 @@ function worldBox(i) {
  * @property {Scene['environment']} environment
  * @property {number} environmentIntensity
  * @property {number} [environmentRotation] radians about the vertical
+ * @property {FrameProbe[]} [probes] the scene's reflection probes, smallest box first - none in a probe's own picture
  * @property {number} backgroundBlur 0-1
  * @property {import('./fog.js').Fog | null} fog distance fog
  * @property {ShadowFrame | null} shadow the shadow-casting light's view, when there is one and something casts
@@ -426,7 +440,8 @@ let taken = 0
  * square: each casting light is moved there across its size, its shadow sharp (refine.js sampleLight).
  * @param {Scene} scene
  * @param {Camera} camera
- * @param {{ display?: boolean, labels?: boolean, lightSample?: [number, number] | null, rehearse?: { dissolve?: boolean | Set<any> } | null, reuse?: FrameDescription | null }} [options]
+ * @param {{ display?: boolean, labels?: boolean, lightSample?: [number, number] | null, without?: Node[] | null, rehearse?: { dissolve?: boolean | Set<any> } | null, reuse?: FrameDescription | null }} [options]
+ *   `without`: nodes left out with all under them, and no reflection probes used - a probe's own picture
  *   `reuse`: the frame this one replaces, whose draw items it takes over (see RECORDS above) - or null for
  *   the first of such frames, which keeps its own for the next. Left out, nothing is kept or taken
  *   `rehearse`: a frame of everything the scene could come to draw, for View.prepare() - hidden drawables
@@ -434,7 +449,7 @@ let taken = 0
  *   `dissolve`, all of it part dissolved - or, given a set of nodes, only what is under those. Lights stay as they are: how many there are is compiled in
  * @returns {FrameDescription}
  */
-export function collect(scene, camera, { display = true, labels = display, lightSample = null, rehearse = null, reuse } = {}) {
+export function collect(scene, camera, { display = true, labels = display, lightSample = null, without = null, rehearse = null, reuse } = {}) {
   // the draw items to take over: the old frame's, unless something still reads it (or it has gone already)
   const wasPool = pool, wasTaken = taken
   const old = reuse && !reuse.stale && !reuse.held && reuse.records ? reuse : null
@@ -513,6 +528,7 @@ export function collect(scene, camera, { display = true, labels = display, light
    * @param {FrameSilhouette | null} through the silhouette this subtree is shown through cover by, from above
    */
   const visit = (node, clip, outline, left, through) => {
+    if (without && without.includes(node)) return
     // per-camera visibility decides what this frame draws, without touching the scene
     const shown = node.shownTo(camera)
     if (!shown) {
@@ -592,6 +608,8 @@ export function collect(scene, camera, { display = true, labels = display, light
     } else if (node.lightKind) {
       // a light that isn't shown gives no light, rehearsal or not
       if (!unseen) addLight(/** @type {Light} */ (node))
+    } else if (node.isReflectionProbe) {
+      if (!unseen && !without) (frame.probes ??= []).push(frameProbe(node))
     }
     for (const child of node.children) visit(child, clip, outline, left, through)
     if (!shown) unseen--
@@ -615,6 +633,7 @@ export function collect(scene, camera, { display = true, labels = display, light
     } finally {
       rehearsing = wasRehearsing
     }
+    if (frame.probes) placeInProbes(frame, frame.probes)
     frame.outlines = frame.outlines.filter((o) => o.items.length)
     frame.silhouettes = frame.silhouettes.filter((s) => s.items.length)
     for (const [clip, items] of capped) frame.caps.push(capOf(clip, items))
@@ -635,6 +654,44 @@ export function collect(scene, camera, { display = true, labels = display, light
   release(found)
   sortDraws(frame)
   return frame
+}
+
+/**
+ * @param {import('./scene/ReflectionProbe.js').ReflectionProbe} probe @returns {FrameProbe}
+ */
+function frameProbe(probe) {
+  const p = probe.worldPosition, box = probe.bounds
+  return { probe, position: [p.x, p.y, p.z], min: box ? [box.min.x, box.min.y, box.min.z] : null, max: box ? [box.max.x, box.max.y, box.max.z] : null }
+}
+
+/**
+ * Each lit mesh's probe: the smallest box its middle is in, else a probe of the whole scene - of
+ * those that serve it.
+ * @param {FrameDescription} frame @param {FrameProbe[]} probes
+ */
+function placeInProbes(frame, probes) {
+  const volume = (/** @type {FrameProbe} */ p) => (p.min && p.max ? (p.max[0] - p.min[0]) * (p.max[1] - p.min[1]) * (p.max[2] - p.min[2]) : Infinity)
+  probes.sort((a, b) => volume(a) - volume(b))
+  for (const p of probes) {
+    if (!p.probe.serves) continue
+    const serves = p.serves = new Set()
+    for (const node of p.probe.serves) node.traverse((/** @type {any} */ n) => serves.add(n))
+  }
+  for (const list of [frame.opaque, frame.transparent]) {
+    for (const item of list) {
+      if (item.node.drawMode !== 'triangles' || item.material.unlit) continue
+      // its bounding sphere's middle, where culling found one; else where it is placed
+      const m = item.worldMatrix, known = item.reach !== undefined && item.reach >= 0
+      const x = known ? /** @type {number} */ (item.x) : m[12], y = known ? /** @type {number} */ (item.y) : m[13], z = known ? /** @type {number} */ (item.z) : m[14]
+      for (const p of probes) {
+        if (p.serves && !p.serves.has(item.node)) continue
+        if (!p.min || !p.max || (x >= p.min[0] && x <= p.max[0] && y >= p.min[1] && y <= p.max[1] && z >= p.min[2] && z <= p.max[2])) {
+          item.probe = p
+          break
+        }
+      }
+    }
+  }
 }
 
 /**
@@ -1109,6 +1166,7 @@ function drawItem(node, view, planes, clip, dissolve) {
   item.z = center[2]
   item.reach = reach
   item.group = null
+  item.probe = null
   return item
 }
 

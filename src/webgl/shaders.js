@@ -356,6 +356,17 @@ vec3 inputColor(vec4 c) {
 
 // a direction to equirectangular UVs: around from +x towards +z, and down from straight up (the
 // image's first row is the top, as glTF and image files have it)
+// The built-in 'studio' environment: a soft, bright overhead box over a darker floor, as a
+// function of direction - no texture needed.
+export const STUDIO = /* glsl */ `
+vec3 studio(vec3 d) {
+  float up = d.y * 0.5 + 0.5;
+  vec3 sky = mix(vec3(0.35, 0.36, 0.38), vec3(1.0), smoothstep(0.55, 0.95, up));
+  vec3 floorColor = vec3(0.18, 0.17, 0.16);
+  return mix(floorColor, sky, smoothstep(0.35, 0.55, up));
+}
+`
+
 export const EQUIRECT = /* glsl */ `
 vec2 equirectUv(vec3 d) {
   return vec2(atan(d.z, d.x) * 0.15915494 + 0.5, acos(clamp(d.y, -1.0, 1.0)) * 0.31830989);
@@ -1024,8 +1035,34 @@ uniform float uEnvMaxLod;
 uniform vec3 uEnvSH[9];      // irradiance as spherical harmonics, already divided by PI
 uniform vec2 uEnvTurn;       // the scene's environmentRotation, about the vertical: its cos and sin
 // a direction in the world as the environment's image has it
+#ifdef ENV_PROBE
+// a reflection probe's picture in place of the scene's environment: where it was taken from, and
+// its box in the world (far off every way for a probe of the whole scene)
+uniform vec3 uProbePosition;
+uniform vec3 uProbeMin;
+uniform vec3 uProbeMax;
+#endif
 vec3 envTurned(vec3 d) {
+#ifdef ENV_PROBE
+  // a probe's picture is the world as it stands
+  return d;
+#else
   return vec3(d.x * uEnvTurn.x - d.z * uEnvTurn.y, d.y, d.x * uEnvTurn.y + d.z * uEnvTurn.x);
+#endif
+}
+// where the environment's image shows what is seen along d from this surface
+vec3 envSeen(vec3 d) {
+#ifdef ENV_PROBE
+  // the picture was taken from one point, and this surface is somewhere else: follow the direction
+  // to the box's wall, and look up where the probe saw that spot - so a floor shows what stands on it
+  // where it stands, not as if it were far away
+  vec3 p = clamp(vWorldPosition, uProbeMin, uProbeMax);
+  vec3 along = mix(d, vec3(1e-6), lessThan(abs(d), vec3(1e-6)));
+  vec3 far = max((uProbeMax - p) / along, (uProbeMin - p) / along);
+  return normalize(p + d * min(far.x, min(far.y, far.z)) - uProbePosition);
+#else
+  return envTurned(d);
+#endif
 }
 #endif
 #if defined(ENV_MAP) || defined(STUDIO)
@@ -1167,14 +1204,7 @@ vec3 shade(vec3 n, vec3 v, vec3 l, vec3 radiance, vec3 diffuse, vec3 f0, float f
 #pragma part clearcoat
 #endif
 
-// The built-in 'studio' environment: a soft, bright overhead box over a darker floor, as a
-// function of direction - no texture needed.
-vec3 studio(vec3 d) {
-  float up = d.y * 0.5 + 0.5;
-  vec3 sky = mix(vec3(0.35, 0.36, 0.38), vec3(1.0), smoothstep(0.55, 0.95, up));
-  vec3 floorColor = vec3(0.18, 0.17, 0.16);
-  return mix(floorColor, sky, smoothstep(0.35, 0.55, up));
-}
+${STUDIO}
 
 // the split-sum environment BRDF: how much of the light from all round a surface reflects once, as
 // a scale on f0 and a bias on f90 (fitted to the integral - dfg.js; Karis' approximation fell 10 - 40%
@@ -1401,7 +1431,7 @@ vec3 irradianceAt(vec3 n) {
 vec3 reflected(vec3 r, vec3 n, float roughness, vec3 irradiance) {
 #ifdef ENV_MAP
   // a lower mip, convolved for that roughness
-  return textureLod(uEnvMap, equirectUv(envTurned(r)), roughness * uEnvMaxLod).rgb * uEnvIntensity * uEnvStrength;
+  return textureLod(uEnvMap, equirectUv(envSeen(r)), roughness * uEnvMaxLod).rgb * uEnvIntensity * uEnvStrength;
 #elif defined(STUDIO)
   // leaned towards the surface normal
   return mix(studio(r), studio(n), roughness * roughness) * uEnvIntensity * uEnvStrength;

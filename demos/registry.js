@@ -45,6 +45,7 @@ export const DEMOS = [
   { name: 'shadows', title: 'hard or soft shadows - sun, spot and point lights', hint: 'Drag to orbit · pick a light below' },
   { name: 'point lights', title: "jack-o'-lantern - candle inside casting shadows, light escaping through the carved face, bloom" }, 
   { name: 'small lights', title: 'a courtyard of drifting lanterns - dozens of small point lights, lighting only a small range' },
+  { name: 'reflections', title: 'a gallery with real-time scene reflection probe' },
   { name: 'area lights', title: 'an area light in a photo studio - softbox light, glossy reflections, soft shadows, bloom' },
   { name: 'glass', title: 'glass items - refraction, caustics, tinted glass, coloured shadows, prism and a gem example' },
   { name: 'water', title: 'swimming pool - caustics, the sun light bent by the waves' },

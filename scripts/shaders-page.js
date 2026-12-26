@@ -17,7 +17,7 @@
 // log, and the check goes on. Run from shaders.html, or headless with `npm run shaders`.
 import {
   AmbientLight, DirectionalLight, Fog, Geometry, Group, HemisphereLight, InstancedMesh, Lines, Mesh, PerspectiveCamera,
-  PointLight, Points, RectAreaLight, Scene, SpotLight, Text, Texture, box,
+  PointLight, Points, RectAreaLight, ReflectionProbe, Scene, SpotLight, Text, Texture, box,
 } from '../src/index.js'
 import { install as installText } from '../src/text/world.js'
 import { GpuLabels } from '../src/text/labels.js'
@@ -340,6 +340,8 @@ try {
   const soft = (/** @type {Scene} */ scene) => {
     for (const light of scene.children) if (/** @type {any} */ (light).castShadow && /** @type {any} */ (light).lightKind) /** @type {any} */ (light).shadowSoftness = 0.5
   }
+  // a reflection probe: its picture taken, then the mesh lit by it - whole scene's, and fitted to a box
+  const probe = (/** @type {object} */ o = {}) => (/** @type {Scene} */ scene) => scene.add(new ReflectionProbe({ position: [0, 2, 0], resolution: 32, ...o }))
   // the features the rect light's code has its own paths for
   const meets = ['clearcoat', 'sheen', 'toon', 'translucent', 'brushed', 'iridescent', 'double', 'flat']
   const everything = featuresOf('mesh').filter((f) => f !== 'unlit' && f !== 'multiply')
@@ -354,6 +356,11 @@ try {
     ['rect shadow', () => drawable('mesh', [], {}), rect({ castShadow: true })],
     ['rect shadow translucent', () => drawable('mesh', ['translucent'], {}), rect({ castShadow: true })],
     ['rect shadow everything', () => drawable('mesh', everything, {}), rect({ castShadow: true })],
+    ['probe', () => drawable('mesh', [], {}), probe()],
+    ['probe box', () => drawable('mesh', [], {}), probe({ bounds: { min: [-5, -5, -5], max: [5, 5, 5] } })],
+    ['probe everything', () => drawable('mesh', everything, {}), probe()],
+    ['probe hooks+everything', () => drawable('mesh', everything, { hooks: true }), probe()],
+    ['probe instanced', () => drawable('mesh', [], { instanced: true }), probe()],
     // soft shadows from the sun, the spot and the point light
     ['soft shadows', () => drawable('mesh', [], {}), soft],
     ['soft shadows translucent', () => drawable('mesh', ['translucent'], {}), soft],

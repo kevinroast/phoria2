@@ -603,6 +603,33 @@ round (`lightMapIntensity`, 1) - the soft, cheap lighting of architectural scene
 scene's environment - its light and its reflections - one material takes: lower for a matte floor in
 a shiny showroom, higher to make one product catch the light, without changing the scene's.
 
+**Reflection probes**: shiny things reflect the scene's environment, not each other. A
+`ReflectionProbe` is the scene as seen from a point - place one, and what is lit takes its
+reflections and ambient light from that picture instead: a chrome ball shows the floor and the things
+round it, a car body the plinth it stands on.
+
+```js
+const ball = scene.add(new Mesh({ geometry: sphere(0.5), position: [0, 0.5, 0], material: { metalness: 1, roughness: 0.05 } }))
+scene.add(new ReflectionProbe({ position: [0, 0.5, 0], exclude: ball }))   // seen from the ball's middle, without the ball
+```
+
+- Put it where the reflections should be seen from - the middle of the shiny thing - and `exclude`
+  that thing (a node or a list, with all under them), or it fills its own picture.
+- Its picture is taken once, before the first frame that uses it: `probe.needsUpdate()` takes it
+  again, `update: 'frame'` each frame and `update: n` every nth - for things that move, at the cost of
+  drawing the scene six more times. `resolution` (256) is each view's size: 32 to 1024, a power of two.
+- Where nothing is in the way it shows the scene's `environment` (or the background's colour, with
+  none), so an HDR's reflections stay. `intensity` (1) scales its reflections and light.
+- It shows everything as if far away - right for something small beside its surroundings. For a room,
+  give `bounds: { min, max }`, the room's box in the world: the probe then serves what stands in that
+  box, and the walls, floor and ceiling are reflected where they are. Several rooms take a probe
+  each; where boxes overlap the smallest wins.
+- `serves` (a node or a list) limits it to those nodes; left out, everything lit uses it.
+- A floor does not mirror what stands on it: a probe has one point of view, and things in the middle
+  of its box are shown as if on its walls. Unlit materials don't use it. It needs a GPU that draws to
+  float textures (nearly all); without, the environment is used. `renderer.info.probes` counts the
+  pictures taken in a frame.
+
 **Glass**: `transmission` (0-1) lets light through, keeping reflections whole (unlike `opacity`, which
 fades them too); `color` tints what shows through (`{ color: '#3d7fd6', transmission: 1 }` is blue
 glass). Give it an `environment` to reflect (`'studio'`, or better an `.hdr`); `roughness` low for clear,

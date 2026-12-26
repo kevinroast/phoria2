@@ -6,7 +6,8 @@ import * as mat3 from '../math/mat3.js'
 import * as mat4 from '../math/mat4.js'
 import { irradianceSH } from '../irradiance.js'
 import { BLUE_NOISE_SIZE, POINT_SHADOW_SIZE, SHADOW_MAP_SIZE, SOFT_SPREAD, softnessOf, SPOT_ATLAS_SIZE, strengthOf } from '../shadow.js'
-import { CLIP, CLIP_ONLY_FRAGMENT, COMMON, CUTOUT, EQUIRECT, FULLSCREEN_VERTEX, MESH_VERTEX, TONE_MAP } from './shaders.js'
+import { CLIP, CLIP_ONLY_FRAGMENT, COMMON, CUTOUT, EQUIRECT, FULLSCREEN_VERTEX, MESH_VERTEX, STUDIO, TONE_MAP } from './shaders.js'
+import { UNTONE_FUNCTION } from './tone.js'
 import { setHookUniforms } from './hooks.js'
 import { glassMapDefines, setGlassMapUniforms, setGlassUniforms, setPlacementUniforms, setShapeUniforms, shapeDefines, shapePlacement } from './shape.js'
 import { isGlass } from '../material/features.js'
@@ -63,6 +64,7 @@ function spotShape(light, viewProjection) {
 /** @import { Target, TargetPool } from './targets.js' */
 /** @import { Resources } from './resources.js' */
 /** @import { Texture, DataImage } from '../material/Texture.js' */
+/** @import { ReflectionProbe } from '../scene/ReflectionProbe.js' */
 /** @import { FrameDescription, FrameLight, ShadowFrame, SpotShadowFrame, PointShadowFrame, DrawItem, FrameOutline } from '../frame.js' */
 /** @import { Vec3 } from '../value/Vec3.js' */
 /** @import { Material } from '../material/Material.js' */
@@ -349,13 +351,57 @@ const OUTLINE_SMOOTH_WIDEN = /** @type {[string, string]} */ ([FULLSCREEN_VERTEX
 const OUTLINE_SMOOTH_COMPOSITE = /** @type {[string, string]} */ ([FULLSCREEN_VERTEX, OUTLINE_SMOOTH_COMPOSITE_FRAGMENT])
 
 // shadow maps only need depth - of what isn't cut away
+// One of a reflection probe's six views folded into its panorama: each direction the view covers
+// reads it, turned back from the colour drawn into the light that made it - what reflects it is tone
+// mapped again - and where nothing was drawn, what lies beyond: the scene's environment, or the
+// background's colour
+const PROBE_FOLD_FRAGMENT = /* glsl */ `
+precision highp float;
+in vec2 vUv;
+uniform sampler2D uFace;        // the view: linear, tone mapped, its alpha what was drawn
+uniform mat4 uFaceViewProjection;
+uniform sampler2D uBeyond;      // the scene's environment, where it is an image
+uniform int uBeyondKind;        // 0: a colour, as shown; 1: the image; 2: the built-in studio
+uniform vec3 uBeyondColor;
+uniform vec2 uTurn;             // the environment's turn about the vertical: cos and sin
+uniform float uIntensity;       // the scene's environmentIntensity
+uniform float uBeyondShare;     // how much of what lies beyond counts: all of it reflected, as light what the scene's own ambient takes
+out vec4 fragColor;
+${EQUIRECT}
+${STUDIO}
+${TONE_MAP}
+${UNTONE_FUNCTION}
+void main() {
+  vec3 d = equirectDirection(vUv);
+  vec4 clip = uFaceViewProjection * vec4(d, 0.0);
+  if (clip.w <= 0.0) discard;
+  vec2 at = clip.xy / clip.w;
+  if (max(abs(at.x), abs(at.y)) > 1.0) discard;
+  vec4 seen = texture(uFace, at * 0.5 + 0.5);
+  float cover = clamp(seen.a, 0.0, 1.0);
+  vec3 light = cover > 0.0 ? untone(seen.rgb / max(seen.a, 1e-4)) / uExposure : vec3(0.0);
+  vec3 beyond;
+  if (uBeyondKind == 1) {
+    vec3 t = vec3(d.x * uTurn.x - d.z * uTurn.y, d.y, d.x * uTurn.y + d.z * uTurn.x);
+    beyond = textureLod(uBeyond, equirectUv(t), 0.0).rgb * uIntensity;
+  } else if (uBeyondKind == 2) beyond = studio(d) * uIntensity;
+  else beyond = untone(uBeyondColor) / uExposure;
+  fragColor = vec4(mix(beyond * uBeyondShare, light, cover), 1.0);
+}
+`
+
 const DEPTH = /** @type {[string, string]} */ ([MESH_VERTEX, CLIP_ONLY_FRAGMENT])
+const PROBE_FOLD = /** @type {[string, string]} */ ([FULLSCREEN_VERTEX, PROBE_FOLD_FRAGMENT])
 const BACKGROUND = /** @type {[string, string]} */ ([FULLSCREEN_VERTEX, BACKGROUND_FRAGMENT])
 const PREFILTER = /** @type {[string, string]} */ ([FULLSCREEN_VERTEX, PREFILTER_FRAGMENT])
 
 // the prefiltered environment: 512 x 256 at roughness 0, halving to 16 x 8 at roughness 1
 const ENV_WIDTH = 512
 const ENV_LEVELS = 6
+// a probe's diffuse light is worked out from a panorama this wide
+const PROBE_LIGHT_WIDTH = 64
+// the share of the built-in studio's light that counts as ambient: the lit shader's irradianceAt()
+const STUDIO_LIGHT = 0.35
 
 /**
  * @typedef {object} Environment
@@ -400,6 +446,7 @@ export class Passes {
   /** The camera's world position, for shader hooks' fresnel and cameraPosition - set each frame too. @type {ArrayLike<number>} */
   cameraPosition = [0, 0, 0]
   /** @type {WeakMap<Texture, Environment>} */ #environments = new WeakMap()
+  /** Reflection probes' pictures, and when each was taken. @type {WeakMap<ReflectionProbe, { environment: Environment | null, textures: Environment | null, version: number, frames: number, width: number }>} */ #probes = new WeakMap()
   /** @type {{ texture: WebGLTexture, framebuffer: WebGLFramebuffer } | null} */ #shadow = null
   /** @type {WebGLSampler | null} */ #depthSampler = null
   /** @type {WebGLTexture | null} */ #blueNoise = null
@@ -438,6 +485,7 @@ export class Passes {
   /** Forget every GL object - after a lost context, when they are already gone. */
   reset() {
     this.#environments = new WeakMap()
+    this.#probes = new WeakMap()
     this.#shadow = null
     this.#depthSampler = null
     this.#blueNoise = null
@@ -478,10 +526,23 @@ export class Passes {
     gl.generateMipmap(gl.TEXTURE_2D)
 
     const prefiltered = this.#floatTexture(ENV_WIDTH, ENV_WIDTH / 2, ENV_LEVELS)
+    this.#prefilter(source, image.width, image.height, prefiltered)
+    env = { source, prefiltered, maxLod: ENV_LEVELS - 1, sh: irradianceSH(image), version: texture.version }
+    this.#environments.set(texture, env)
+    return env
+  }
+
+  /**
+   * A panorama's light as each roughness reflects it, into the levels of `prefiltered`.
+   * @param {WebGLTexture} source mipmapped @param {number} width @param {number} height the source's
+   * @param {WebGLTexture} prefiltered
+   */
+  #prefilter(source, width, height, prefiltered) {
+    const gl = this.gl
     const program = this.programs.ready('prefilter', [], PREFILTER)
     this.programs.bound.useProgram(program.program)
     program.set('uSource', source)
-    program.set('uSourceTexels', image.width * image.height)
+    program.set('uSourceTexels', width * height)
     const framebuffer = gl.createFramebuffer()
     gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer)
     gl.disable(gl.DEPTH_TEST)
@@ -492,16 +553,131 @@ export class Passes {
       gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, prefiltered, level)
       gl.viewport(0, 0, w, w / 2)
       program.set('uRoughness', level / (ENV_LEVELS - 1))
-      program.set('uCopyLod', Math.max(0, Math.log2(image.width / w)))
+      program.set('uCopyLod', Math.max(0, Math.log2(width / w)))
       this.programs.drawFullscreen()
     }
     gl.bindFramebuffer(gl.FRAMEBUFFER, null)
     gl.deleteFramebuffer(framebuffer)
     gl.enable(gl.DEPTH_TEST)
+  }
 
-    env = { source, prefiltered, maxLod: ENV_LEVELS - 1, sh: irradianceSH(image), version: texture.version }
-    this.#environments.set(texture, env)
-    return env
+  /**
+   * A reflection probe's picture as an environment, once it has been taken.
+   * @param {ReflectionProbe} probe @returns {Environment | null}
+   */
+  probeEnvironment(probe) {
+    return this.#probes.get(probe)?.environment ?? null
+  }
+
+  /**
+   * Is a probe's picture to be taken this frame? Asked once a frame: it counts them, for a probe
+   * taken every nth.
+   * @param {ReflectionProbe} probe @returns {boolean}
+   */
+  probeDue(probe) {
+    const taken = this.#probes.get(probe)
+    if (!taken || !taken.environment || taken.version !== probe.version) return true
+    if (probe.update === 'manual') return false
+    return probe.update === 'frame' || ++taken.frames >= probe.update
+  }
+
+  /**
+   * Take a reflection probe's picture: its six views, each drawn by `drawFace` into the target it is
+   * handed (which answers with that view's view-projection matrix), folded into a panorama, and that
+   * prefiltered as an HDR environment is - with its diffuse light worked out from a small copy read back.
+   * A view that can't be drawn whole yet - something in it still compiling - answers null: the picture
+   * isn't taken, the one it had stays, and it is due again next frame.
+   * @param {ReflectionProbe} probe
+   * @param {{ environment: Environment | null, studio: boolean, color: ArrayLike<number> | null, intensity: number, turn: number, exposure: number, toneMapping: number }} beyond
+   *   what it sees where nothing is in the way
+   * @param {(face: number, target: Target) => ArrayLike<number> | null} drawFace
+   * @returns {boolean} taken
+   */
+  takeProbe(probe, beyond, drawFace) {
+    const gl = this.gl, size = probe.resolution
+    // a panorama four views round, as sharp as they are - no wider than the GPU's textures go
+    const width = Math.min(size * 4, 4096), height = width / 2
+    let taken = this.#probes.get(probe)
+    if (!taken) {
+      this.#probes.set(probe, taken = { environment: null, textures: null, version: -1, frames: 0, width: 0 })
+      probe.onDispose(() => {
+        const t = this.#probes.get(probe)
+        if (t?.textures) {
+          gl.deleteTexture(t.textures.source)
+          gl.deleteTexture(t.textures.prefiltered)
+        }
+        this.#probes.delete(probe)
+      })
+    }
+    let env = taken.textures
+    if (env && taken.width !== width) {
+      gl.deleteTexture(env.source)
+      gl.deleteTexture(env.prefiltered)
+      env = taken.environment = null
+    }
+    const levels = Math.floor(Math.log2(width)) + 1
+    env ??= { source: this.#floatTexture(width, height, levels), prefiltered: this.#floatTexture(ENV_WIDTH, ENV_WIDTH / 2, ENV_LEVELS), maxLod: ENV_LEVELS - 1, sh: new Float32Array(27), version: 0 }
+    taken.textures = env
+    taken.width = width
+
+    const face = this.targets.get('probe-face', { width: size, height: size, color: gl.RGBA16F, depth: 'buffer' })
+    // a small panorama beside it, for the diffuse light: there, what lies beyond counts as the scene's
+    // own ambient light takes it - an image in full, the studio dimmed as irradianceAt() dims it, a
+    // background colour not at all (it is no light) - so what a probe lights sits with what it doesn't
+    const light = this.targets.get('probe-light', { width: PROBE_LIGHT_WIDTH, height: PROBE_LIGHT_WIDTH / 2, color: gl.RGBA16F })
+    const fold = gl.createFramebuffer()
+    for (let i = 0; i < 6; i++) {
+      const viewProjection = drawFace(i, face)
+      if (!viewProjection) {
+        // not whole yet: what is reflected meanwhile is the prefiltered picture, which this hasn't touched
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+        gl.deleteFramebuffer(fold)
+        return false
+      }
+      // the frame just drawn left its own programs, textures and state behind
+      const program = this.programs.ready('probe-fold', [], PROBE_FOLD)
+      this.programs.bound.useProgram(program.program)
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fold)
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, env.source, 0)
+      gl.viewport(0, 0, width, height)
+      gl.disable(gl.DEPTH_TEST)
+      gl.disable(gl.BLEND)
+      gl.disable(gl.CULL_FACE)
+      gl.disable(gl.SCISSOR_TEST)
+      gl.colorMask(true, true, true, true)
+      program.set('uFace', /** @type {WebGLTexture} */ (face.texture))
+      program.set('uFaceViewProjection', viewProjection)
+      program.set('uBeyondKind', beyond.environment ? 1 : beyond.studio ? 2 : 0)
+      if (beyond.environment) program.set('uBeyond', beyond.environment.source)
+      program.set('uBeyondColor', beyond.color ? [beyond.color[0], beyond.color[1], beyond.color[2]] : [0, 0, 0])
+      program.set('uTurn', [Math.cos(beyond.turn), Math.sin(beyond.turn)])
+      program.set('uIntensity', beyond.intensity)
+      program.set('uExposure', beyond.exposure)
+      program.set('uToneMapping', beyond.toneMapping)
+      program.set('uBeyondShare', 1)
+      this.programs.drawFullscreen()
+      gl.bindFramebuffer(gl.FRAMEBUFFER, light.framebuffer)
+      gl.viewport(0, 0, light.width, light.height)
+      program.set('uBeyondShare', beyond.environment ? 1 : beyond.studio ? STUDIO_LIGHT : 0)
+      this.programs.drawFullscreen()
+    }
+    // the diffuse light, from the small panorama read back
+    const data = new Float32Array(light.width * light.height * 4)
+    gl.bindFramebuffer(gl.FRAMEBUFFER, light.framebuffer)
+    gl.readPixels(0, 0, light.width, light.height, gl.RGBA, gl.FLOAT, data)
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+    gl.deleteFramebuffer(fold)
+    env.sh = irradianceSH({ data, width: light.width, height: light.height })
+    // the panorama's smaller levels, for sparse samples
+    gl.activeTexture(gl.TEXTURE15)
+    gl.bindTexture(gl.TEXTURE_2D, env.source)
+    gl.generateMipmap(gl.TEXTURE_2D)
+    this.#prefilter(env.source, width, height, env.prefiltered)
+
+    taken.environment = env
+    taken.version = probe.version
+    taken.frames = 0
+    return true
   }
 
   /**

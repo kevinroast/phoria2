@@ -2,7 +2,7 @@
 import { expect, it } from 'vitest'
 import {
   AmbientLight, DirectionalLight, Geometry, Group, HemisphereLight, InstancedMesh, Label, Lines, Material, Mesh, Text,
-  Camera, OrthographicCamera, PerspectiveCamera, PointLight, Points, RenderTexture, Scene, SpotLight, Texture, box, create, curve, cylinder,
+  Camera, OrthographicCamera, PerspectiveCamera, PointLight, Points, ReflectionProbe, RenderTexture, Scene, SpotLight, Texture, box, create, curve, cylinder,
   ellipse, extrude, grid, icosphere, lathe, outline, plane, sphere, torus, axes,
 } from '../src/index.js'
 import { NODE_HINTS, NODE_OPTIONS } from '../src/scene/Node.js'
@@ -187,6 +187,20 @@ nodeContract(SpotLight, (o) => new SpotLight(o), {
   caustics: { value: true, read: (l) => l.caustics, default: false },
   shadowSoftness: { value: 0.8, read: (l) => l.shadowSoftness, default: 0, bad: 1.5, error: 'shadowSoftness' },
   shadowStrength: { value: 0.4, read: (l) => l.shadowStrength, default: 1, bad: 1.5, error: 'shadowStrength' },
+})
+
+const NAMED = new Mesh({ geometry: box(1) })
+nodeContract(ReflectionProbe, (o) => new ReflectionProbe(o), {
+  bounds: { value: { min: [-4, 0, -3], max: [4, 3, 3] }, read: (p) => p.bounds && [Array.from(p.bounds.min), Array.from(p.bounds.max)],
+    expect: [[-4, 0, -3], [4, 3, 3]], default: null, bad: { min: [1, 0, 0], max: [0, 1, 1] }, error: 'bounds' },
+  resolution: { value: 64, read: (p) => p.resolution, default: 256, bad: 100, error: 'resolution' },
+  update: { value: 'frame', read: (p) => p.update, default: 'manual', bad: 'sometimes', error: 'update' },
+  near: { value: 0.5, read: (p) => p.near, default: 0.05, bad: 0, error: 'near' },
+  far: { value: 40, read: (p) => p.far, default: 1000, bad: -1, error: 'far' },
+  intensity: { value: 0.5, read: (p) => p.intensity, default: 1, bad: -1, error: 'intensity' },
+  // lists of live nodes: cloned with it, but not written as JSON
+  exclude: { value: [NAMED], read: (p) => p.exclude, default: [], bad: 'ball', error: 'exclude', keep: false },
+  serves: { value: [NAMED], read: (p) => p.serves, default: null, bad: 'ball', error: 'serves', keep: false },
 })
 
 // --- materials and textures

@@ -15,6 +15,7 @@ export { Drawable, Mesh, InstancedMesh, Points, Lines, Label } from './scene/dra
 export { Text } from './scene/Text.js'
 export { Camera, PerspectiveCamera, OrthographicCamera } from './scene/cameras.js'
 export { Light, AmbientLight, HemisphereLight, DirectionalLight, PointLight, SpotLight, RectAreaLight } from './scene/lights.js'
+export { ReflectionProbe } from './scene/ReflectionProbe.js'
 
 // geometry, materials, textures
 export { Geometry } from './geometry/Geometry.js'

@@ -3,6 +3,7 @@
 // halves them in size again and again, blurring as they go, adds them back up the chain, and draws
 // the picture with its glow wherever the chain says - the canvas, or the next step's target. Loaded
 // the first time a view asks for bloom.
+import { UNTONE_FUNCTION } from './tone.js'
 import { COMMON, FULLSCREEN_VERTEX, TONE_MAP } from './shaders.js'
 
 /** @import { Programs } from './programs.js' */
@@ -25,32 +26,7 @@ import { COMMON, FULLSCREEN_VERTEX, TONE_MAP } from './shaders.js'
 // apart); without float targets, nearer than 8 bits can.
 const UNTONE = /* glsl */ `
 ${TONE_MAP}
-// the light a surface's tone map turned into this colour (scaled by the exposure) - tone.js's
-// lightBehind, but only its brightness is run backwards - its brightest channel - and the colour
-// scaled to it, keeping the hue it shows: undoing the maps' hue shifts too (Neutral's desaturation,
-// ACES a channel at a time) pulls channels near white apart - a pale window's soft edge would glow
-// pure red
-vec3 untone(vec3 c) {
-  c = max(c, 0.0);
-  float top = max(c.r, max(c.g, c.b));
-  if (top <= 0.0) return c;
-  if (uToneMapping == 1) {
-    // ACES (Narkowicz) runs to ACES_TOP: white exactly, or past that, wasn't mapped
-    if (abs(top - 1.0) < 1e-3 || top >= ACES_TOP) return c;
-    // its rational curve solved for the light
-    float a = min(ACES_C * top - ACES_A, -1e-4), b = ACES_D * top - ACES_B, k = ACES_E * top;
-    return c * (min((-b - sqrt(max(b * b - 4.0 * a * k, 0.0))) / (2.0 * a), TONE_PEAK) / top);
-  } else if (uToneMapping == 2) {
-    // Khronos PBR Neutral, backwards: its highlight compression, then its toe
-    if (top >= 0.999) return c;
-    float d = 1.0 - NEUTRAL_START;
-    if (top > NEUTRAL_START) c *= min(NEUTRAL_START - d + d * d / (1.0 - top), TONE_PEAK) / top;
-    float y = min(c.r, min(c.g, c.b));
-    return c + (y < NEUTRAL_TOE ? 2.0 * sqrt(NEUTRAL_TOE * y) - y : NEUTRAL_TOE);
-  }
-  return c;
-}
-`
+${UNTONE_FUNCTION}`
 
 // halve the picture, sampling a 4 x 4 block round each texel - the first time picking out what is
 // bright enough to glow, with a soft knee so it doesn't switch on at a hard edge

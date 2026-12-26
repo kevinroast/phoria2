@@ -9,6 +9,7 @@ import { isGlass, nextStamp, setUniformsOf } from '../material/features.js'
 import { chooseProgram, materialMemo, shedProgram } from './selection.js'
 import { GLState } from './glstate.js'
 import { collect, holdFrame, solidItems } from '../frame.js'
+import { PerspectiveCamera } from '../scene/cameras.js'
 import { Box3 } from '../value/Box3.js'
 import { checkNumber, checkOneOf, checkOptions, checkRange, describe, fail, warnOnce } from '../validate.js'
 import { GLContext } from './context.js'
@@ -41,6 +42,7 @@ import { fogLight, TONE_MAPPING } from './tone.js'
  * @property {boolean} linear drawn in linear light into float targets, encoded to sRGB at the end
  * @property {number} width @property {number} height the pixels drawn
  * @property {Environment | null} environment the prefiltered environment, when it is an HDR image
+ * @property {Map<import('../frame.js').FrameProbe, Environment> | null} probes the frame's reflection probes whose pictures are taken, each as an environment
  * @property {ShadowMap[]} shadows directional, spot and point, for the meshes that receive them
  * @property {Record<string, any>} lights the lights' uniforms
  * @property {string[]} lightDefines the light counts and environment, compiled into lit programs
@@ -294,7 +296,12 @@ void main() {
  * The traits of the draw being chosen a program (selection.js) - one object, filled for each draw.
  * @type {import('./selection.js').DrawTraits}
  */
-const TRAITS = { kind: 'mesh', item: /** @type {any} */ (null), sprites: false, receives: false, shadows: [], fog: null, shadowTexels: false, ssao: null, behind: false, self: false, back: false, smooth: false }
+const TRAITS = { kind: 'mesh', item: /** @type {any} */ (null), sprites: false, receives: false, shadows: [], fog: null, shadowTexels: false, ssao: null, behind: false, self: false, back: false, smooth: false, probe: false }
+
+// a probe of the whole scene: its box so far off that what it reflects is seen as from the probe
+const PROBE_FAR_MIN = [-1e7, -1e7, -1e7], PROBE_FAR_MAX = [1e7, 1e7, 1e7]
+// the six ways a probe looks, and which way is up in each
+const PROBE_FACES = /** @type {[number, number, number][][]} */ ([[[1, 0, 0], [0, 1, 0]], [[-1, 0, 0], [0, 1, 0]], [[0, 1, 0], [0, 0, -1]], [[0, -1, 0], [0, 0, 1]], [[0, 0, 1], [0, 1, 0]], [[0, 0, -1], [0, 1, 0]]])
 
 // counting a cap's faces into the stencil: the solids' surfaces, colour and depth left alone
 const CLIP_MASK = /** @type {[string, string]} */ ([MESH_VERTEX, CLIP_ONLY_FRAGMENT])
@@ -409,12 +416,12 @@ export class WebGLRenderer {
    * the scene's things take to draw once (render textures' scenes too). totalDrawCalls and
    * totalTriangles are everything the frame sent to the GPU - those, and the scene drawn again for each
    * shadow map and for the depth pass (ambient occlusion, the ground shadow), and the full-screen
-   * passes (bloom, tone mapping...): what a slow GPU feels. renderTextures is how many were drawn for it;
+   * passes (bloom, tone mapping...): what a slow GPU feels. renderTextures is how many were drawn for it, probes how many reflection probes' pictures were taken;
    * shadowMaps how many shadow maps (a light's, or the ground shadow) were drawn, and shadowMapsKept
    * how many were as the frame before left them - nothing in their light or casters moved; glyphs the
    * letters of GPU labels sent to be drawn over it (those of hidden labels too, which draw nothing).
    */
-  info = { drawCalls: 0, triangles: 0, totalDrawCalls: 0, totalTriangles: 0, programs: 0, geometries: 0, textures: 0, compiling: 0, renderTextures: 0, shadowMaps: 0, shadowMapsKept: 0, glyphs: 0 }
+  info = { drawCalls: 0, triangles: 0, totalDrawCalls: 0, totalTriangles: 0, programs: 0, geometries: 0, textures: 0, compiling: 0, probes: 0, renderTextures: 0, shadowMaps: 0, shadowMapsKept: 0, glyphs: 0 }
   /** Of info.compiling, the draws left out while their GLSL loads (parts.js) - not compiling yet. */
   #waitingForParts = 0
   // The last draw's program and material, in this run of draws. A draw with the same two sets none of
@@ -644,11 +651,14 @@ export class WebGLRenderer {
     gpu.programs.wait = !!wait
     gpu.programs.pending = 0
     this.info.renderTextures = 0
+    this.info.probes = 0
     this.info.shadowMaps = 0
     this.info.shadowMapsKept = 0
     this.info.glyphs = 0
     // the render textures the frame shows, each drawn from its own camera first
     this.#renderTextures(frame, wait)
+    // and its reflection probes' pictures, those that are due
+    if (frame.probes) this.#probes(frame, frame.probes, wait)
     const acc = accumulate && this.canRefine ? accumulate : null
     this.#drawFrame(frame, { wait, target, linear, plain: false, accumulate: acc })
     // GPU labels over the picture shown (their code loads the first time a frame has them, and the
@@ -736,6 +746,49 @@ export class WebGLRenderer {
   }
 
   /**
+   * Take the pictures of the reflection probes that are due: the scene from each, six ways, as a frame
+   * of its own each way (no labels or overlays, none of the view's effects, nothing the probe leaves
+   * out, and lit by the scene's environment, not by probes). Whole pictures only: while something a
+   * probe sees is still compiling its picture isn't taken, and it is tried again next frame - the page
+   * isn't held up - unless the frame itself is to be complete (`wait`).
+   * @param {FrameDescription} frame @param {import('../frame.js').FrameProbe[]} probes @param {boolean} wait
+   */
+  #probes(frame, probes, wait) {
+    const gpu = this.#gpu
+    const passes = gpu.loadPasses(true)
+    if (!passes) return
+    if (!gpu.targets.float) return void warnOnce(frame.scene, "reflection probes need a device that can draw to float textures - this one can't, so the scene's environment is used")
+    const env = frame.environment
+    for (const p of probes) {
+      if (!passes.probeDue(p.probe)) continue
+      const scene = frame.scene, size = p.probe.resolution
+      const camera = new PerspectiveCamera({ fov: 92, near: p.probe.near, far: p.probe.far, position: p.position })
+      camera.aspect = 1
+      // where nothing is in the way it sees what the scene's environment shows, or the background's colour
+      const beyond = {
+        environment: typeof env === 'object' ? passes.environment(env) : null, studio: env === 'studio',
+        color: frame.background && 'getHex' in frame.background ? frame.background : null,
+        intensity: frame.environmentIntensity, turn: frame.environmentRotation ?? 0, exposure: this.exposure, toneMapping: TONE_MAPPING[this.toneMapping],
+      }
+      const taken = passes.takeProbe(p.probe, beyond, (face, target) => {
+        const [toward, up] = PROBE_FACES[face]
+        camera.lookAt([p.position[0] + toward[0], p.position[1] + toward[1], p.position[2] + toward[2]], up)
+        const sub = collect(scene, camera, { display: false, without: p.probe.exclude })
+        sub.background = null
+        if (!sub.lights.length) sub.lights = frame.lights
+        sub.time = frame.time
+        const compiling = this.info.compiling + gpu.programs.pending
+        // drawn in linear light, as it is - the target takes it as one that encodes itself does
+        this.#drawFrame(sub, { wait, target: { framebuffer: target.framebuffer, width: size, height: size, srgb: true }, linear: false, plain: true })
+        // something left out, still compiling: not a picture to keep
+        return this.info.compiling + gpu.programs.pending > compiling ? null : sub.camera.viewProjection
+      })
+      if (taken) this.info.probes++
+    }
+    this.gl.bindFramebuffer(this.gl.FRAMEBUFFER, null)
+  }
+
+  /**
    * Draw one frame - the view's, or a render texture's - into the canvas or `target`. `plain`: none
    * of the view's effects (a render texture's frame).
    * @param {FrameDescription} frame
@@ -757,7 +810,7 @@ export class WebGLRenderer {
     const env = frame.environment
     const bg = frame.background
     const occlusion = plain ? null : this.#ambientOcclusion, groundShadow = plain ? null : this.#groundShadow
-    const passes = gpu.loadPasses(frame.transparent.some(ownDepthGlass) || frame.transparent.some(backGlass) || !!frame.shadow || frame.spotShadows.length > 0 || !!frame.pointShadow || frame.outlines.length > 0 || (typeof env === 'object' && !!env.image) || (!!bg && !('getHex' in bg) && !!bg.image) || !!occlusion || !!groundShadow)
+    const passes = gpu.loadPasses(frame.transparent.some(ownDepthGlass) || frame.transparent.some(backGlass) || !!frame.shadow || frame.spotShadows.length > 0 || !!frame.pointShadow || frame.outlines.length > 0 || (typeof env === 'object' && !!env.image) || !!frame.probes || (!!bg && !('getHex' in bg) && !!bg.image) || !!occlusion || !!groundShadow)
     // ambient occlusion, the ground shadow and FXAA: their code loads the first time one is on (their
     // targets, like every pass's, are freed by the pool once no frame uses them)
     const effects = occlusion || groundShadow || (this.fxaa && !plain) ? gpu.loadEffects() : null
@@ -773,11 +826,17 @@ export class WebGLRenderer {
       wait, linear: (linear && float) || !!target?.srgb, width, height,
       environment: passes && typeof env === 'object' ? passes.environment(env) : null, shadows: [], occlusion: null, ...this.#lightsOf(frame),
       fogLight: frame.fog ? fogLight(frame.fog.color, TONE_MAPPING[this.toneMapping], this.exposure) : null,
-      behind: null, glassSelf: null, glassBack: null, smoothCuts: false, programs: new Map(), serial: nextStamp(), stamp: frame.stamp ?? nextStamp(),
+      probes: null, behind: null, glassSelf: null, glassBack: null, smoothCuts: false, programs: new Map(), serial: nextStamp(), stamp: frame.stamp ?? nextStamp(),
     }
     if (passes && typeof env === 'object' && env.image && !state.environment) {
       warnOnce(env, env.isHDR ? "this device can't render to float textures, which HDR environments need - lighting without it"
         : "'environment' needs an HDR image (a .hdr file) - lighting without it")
+    }
+    if (passes && frame.probes) {
+      for (const p of frame.probes) {
+        const taken = passes.probeEnvironment(p.probe)
+        if (taken) (state.probes ??= new Map()).set(p, taken)
+      }
     }
     // an HDR background is prefiltered here too, before the scene's target is bound: prefiltering
     // draws into targets of its own and leaves the framebuffer and viewport behind it
@@ -1334,6 +1393,8 @@ export class WebGLRenderer {
     const behind = transparent && kind === 'mesh' && refracts(item) ? state.behind : null
     const self = behind ? state.glassSelf : null
     const back = behind && backGlass(item) ? state.glassBack : null
+    // a reflection probe's picture, for what is lit and stands in its box
+    const probe = item.probe && state.probes && kind === 'mesh' && !material.unlit ? state.probes.get(item.probe) ?? null : null
 
     // the program: the material's (its features, its hooks), the frame's (its lights, shadows, fog) and
     // the draw's own - placed by instances or not, cut, drawn as squares, receiving shadows, occluded,
@@ -1358,6 +1419,7 @@ export class WebGLRenderer {
     t.behind = !!behind
     t.self = !!self
     t.back = !!back
+    t.probe = !!probe
     t.smooth = state.smoothCuts && kind === 'mesh' && !transparent && material.alphaTest > 0
     const programs = this.#gpu.programs
     let chosen = chooseProgram(t, memo, state, programs)
@@ -1415,7 +1477,17 @@ export class WebGLRenderer {
     // ordinary texture makes the draw fail. A unit already holding the texture isn't bound again
     // (programs.js bindTo)
     if (kind === 'mesh' && !material.unlit) {
-      if (state.environment) program.set('uEnvMap', state.environment.prefiltered)
+      if (probe && item.probe) {
+        // its picture and its box, for each draw: two probes' meshes may share a program
+        const p = item.probe
+        program.set('uEnvMap', probe.prefiltered)
+        program.set('uEnvMaxLod', probe.maxLod)
+        program.set('uEnvSH', probe.sh)
+        program.set('uEnvIntensity', p.probe.intensity)
+        program.set('uProbePosition', p.position)
+        program.set('uProbeMin', p.min ?? PROBE_FAR_MIN)
+        program.set('uProbeMax', p.max ?? PROBE_FAR_MAX)
+      } else if (state.environment) program.set('uEnvMap', state.environment.prefiltered)
       if (state.more) program.set('uMoreLights', state.more)
       if (state.ltc) {
         program.set('uLtcMatrix', state.ltc.matrix)

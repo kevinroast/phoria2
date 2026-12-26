@@ -51,6 +51,7 @@ import { morphCount, placementDefines, skinOf } from './shape.js'
  * @property {boolean} behind glass, drawn over the picture behind it
  * @property {boolean} self one-sided glass, by its own nearest depth
  * @property {boolean} back solid glass that bends again where the light leaves it: its back surface drawn first
+ * @property {boolean} probe lit by a reflection probe's picture, not the scene's environment
  * @property {boolean} smooth a solid cut-out whose edge is smoothed by the samples it covers (the frame's smoothCuts)
  */
 
@@ -77,6 +78,7 @@ const SIGNATURE_DEFORM = 2 ** 40
 // above a material's own part (a count times 1024), below the deforming's
 const SIGNATURE_SMOOTH = 2 ** 39
 const SIGNATURE_BACK = 2 ** 38
+const SIGNATURE_PROBE = 2 ** 37
 /** Each material part of a signature, by what it is made of. @type {Map<string, number>} */
 const OWN_NUMBERS = new Map()
 /** Each deform part, by its make-up. 0 is none. @type {Map<number, number>} */
@@ -186,7 +188,7 @@ function makeMemo(material, kind, mask, hook) {
 export function drawSignature(t, memo) {
   const { item } = t, geometry = item.geometry
   return ((item.instances ? 1 : 0) | (item.clip ? 2 : 0) | (t.sprites ? 4 : 0) | (t.receives ? 8 : 0) | (t.ssao ? 16 : 0) | (t.behind ? 32 : 0)
-    | (geometry.colors !== null ? 64 : 0) | (geometry.uvs2 ? 128 : 0) | (t.self ? 256 : 0) | (item.dissolve ? 512 : 0)) + memo.own + (t.smooth ? SIGNATURE_SMOOTH : 0) + (t.back ? SIGNATURE_BACK : 0) + deformPart(item) * SIGNATURE_DEFORM
+    | (geometry.colors !== null ? 64 : 0) | (geometry.uvs2 ? 128 : 0) | (t.self ? 256 : 0) | (item.dissolve ? 512 : 0)) + memo.own + (t.smooth ? SIGNATURE_SMOOTH : 0) + (t.back ? SIGNATURE_BACK : 0) + (t.probe ? SIGNATURE_PROBE : 0) + deformPart(item) * SIGNATURE_DEFORM
 }
 
 /**
@@ -203,7 +205,9 @@ export function drawDefines(t, memo, state) {
   if (kind === 'mesh') {
     if (!material.unlit) {
       d.push(...state.lightDefines)
-      if (state.environment) d.push('ENV_MAP')
+      // a reflection probe's picture in place of the scene's environment, whatever that is
+      if (t.probe) d.push('ENV_MAP', 'ENV_PROBE')
+      else if (state.environment) d.push('ENV_MAP')
       else if (state.studio) d.push('STUDIO')
     }
     // a map set to the second UV set reads it - where the geometry has one

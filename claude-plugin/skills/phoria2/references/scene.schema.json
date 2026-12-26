@@ -643,6 +643,56 @@
         },
         {
           "type": "object",
+          "required": ["type"],
+          "description": "The scene as seen from this point, reflected by what is lit near it in place of the scene's environment. Its picture is taken once, and again as update says.",
+          "$ref": "#/$defs/nodeOptions",
+          "properties": {
+            "type": {
+              "const": "reflection-probe"
+            },
+            "bounds": {
+              "description": "A box in the world - a room's walls, floor and ceiling: the probe serves what stands in it, and its reflections are fitted to its sides. Left out, it serves the whole scene, as an environment far away.",
+              "oneOf": [
+                {
+                  "type": "object",
+                  "required": ["min", "max"],
+                  "properties": {
+                    "min": { "$ref": "#/$defs/vec3" },
+                    "max": { "$ref": "#/$defs/vec3" }
+                  },
+                  "additionalProperties": false
+                },
+                { "type": "null" }
+              ]
+            },
+            "resolution": {
+              "enum": [32, 64, 128, 256, 512, 1024],
+              "description": "Each of its six views is this many pixels square (256)."
+            },
+            "update": {
+              "description": "When its picture is taken: 'manual' (the default) once, 'frame' each frame, or a number for every nth frame.",
+              "oneOf": [{ "enum": ["manual", "frame"] }, { "type": "integer", "minimum": 1 }]
+            },
+            "near": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "description": "The nearest it sees (0.05)."
+            },
+            "far": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "description": "The farthest it sees (1000)."
+            },
+            "intensity": {
+              "type": "number",
+              "minimum": 0,
+              "description": "How bright its reflections and light are beside what it saw (1)."
+            }
+          },
+          "unevaluatedProperties": false
+        },
+        {
+          "type": "object",
           "required": ["type", "src"],
           "description": "A Gaussian splat capture, loaded from its url. Needs phoria2/splat imported, which registers it.",
           "$ref": "#/$defs/nodeOptions",

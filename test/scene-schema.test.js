@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import {
   AmbientLight, DirectionalLight, Geometry, Group, HemisphereLight, InstancedMesh, Label, Lines, Material, Mesh, Node, Text,
-  OrthographicCamera, PerspectiveCamera, PointLight, Points, RectAreaLight, Scene, SpotLight, Texture, box, create,
+  OrthographicCamera, PerspectiveCamera, PointLight, Points, RectAreaLight, ReflectionProbe, Scene, SpotLight, Texture, box, create,
 } from '../src/index.js'
 import { GEOMETRY_TYPES } from '../src/describe.js'
 import { GENERATOR_OPTIONS } from '../src/geometry/generators.js'
@@ -62,12 +62,14 @@ describe('the scene description schema', () => {
 
   it('allows exactly each node type\'s options, less its handlers', () => {
     const classes = [Node, Group, Scene, Mesh, Points, Lines, InstancedMesh, Label, Text, PerspectiveCamera, OrthographicCamera,
-      AmbientLight, HemisphereLight, DirectionalLight, PointLight, SpotLight, RectAreaLight]
+      AmbientLight, HemisphereLight, DirectionalLight, PointLight, SpotLight, RectAreaLight, ReflectionProbe]
     const types = defs.node.anyOf.map((v) => v.properties.type.const)
     expect(types).toEqual([...classes.map((C) => C.type), 'splats', 'chart'])
     for (const C of classes) {
-      // a label's content is an element of the page's, which JSON can't hold - like its handlers
-      expect([C.type, names(variant(C.type))]).toEqual([C.type, [...C.OPTIONS.filter((o) => !HANDLERS.includes(o) && o !== 'content'), 'type'].sort()])
+      // a label's content is an element of the page's, which JSON can't hold - like its handlers, and the
+      // nodes a reflection probe names
+      const LIVE = ['content', 'exclude', 'serves']
+      expect([C.type, names(variant(C.type))]).toEqual([C.type, [...C.OPTIONS.filter((o) => !HANDLERS.includes(o) && !LIVE.includes(o)), 'type'].sort()])
     }
   })
 
@@ -119,10 +121,11 @@ describe('the scene description schema', () => {
       new PointLight({ range: 10, color: 'red', shadowStrength: 0.5 }),
       new SpotLight({ target: [0, 0, 0], angle: 0.4, penumbra: 0.3, range: 20, shadowStrength: 0.5 }),
       new RectAreaLight({ position: [0, 3, 0], width: 2, height: 0.5, castShadow: true, shadowStrength: 0.5 }),
+      new ReflectionProbe({ position: [0, 1, 0], bounds: { min: [-4, 0, -4], max: [4, 3, 4] }, resolution: 128, update: 30, near: 0.1, far: 50, intensity: 0.8 }),
     )
     const json = JSON.parse(JSON.stringify(scene.toJSON()))
     // every part made it into the description
-    expect(json.children.length).toBe(13)
+    expect(json.children.length).toBe(14)
     expect(json.environmentRotation).toBe(1.2)
     expect(json.children.filter((/** @type {any} */ c) => c.shadowStrength === 0.5).length).toBe(4)
     expect(json.children[0].children[0].material.map).toEqual({ url: 'crate.png', repeat: [2, 2] })
