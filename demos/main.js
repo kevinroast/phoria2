@@ -12,6 +12,8 @@ const demo = DEMOS.find((d) => slug(d.name) === name)
 const load = modules[`./${name}.js`]
 
 const info = document.getElementById('info')
+/** A demo is shown after this long whatever it is still waiting for, in ms. */
+const SHOW_BY = 20000
 
 // back to the gallery where the visitor left it: when they came from it, step back in history so the
 // browser restores their place; opened directly or in a new tab, the link loads the gallery
@@ -49,15 +51,25 @@ if (!demo || !load) {
   // model, a video - says it's loading; one that is quick never shows it
   const loading = Object.assign(document.createElement('div'), { className: 'hud hud-loading', textContent: 'Loading…' })
   const waiting = setTimeout(() => document.body.append(loading), 500)
+  // and the canvas is kept out of sight until the view has drawn a whole picture: shaders compile for
+  // a moment the first time, and until they have, what isn't ready is left out - a scene arriving a
+  // piece at a time. Hidden by opacity, not display: the view takes its size from the canvas. A demo
+  // that returns no view (several views, or its own canvas) shows at once; and none waits for ever
+  canvas.style.opacity = '0'
   let view
   try {
     const { default: run } = await load()
     view = await run({ canvas, gui, info })
+    // there for the tools from the start (the thumbnails' script asks it for its picture), not once shown
+    if (import.meta.env.DEV && view) Object.assign(window, { view })
+    const whole = /** @type {any} */ (view)?.whenComplete
+    if (typeof whole === 'function') await Promise.race([whole.call(view), new Promise((done) => setTimeout(done, SHOW_BY))])
   } finally {
     clearTimeout(waiting)
     loading.remove()
+    canvas.style.transition = 'opacity 0.4s'
+    canvas.style.opacity = '1'
   }
-  if (import.meta.env.DEV && view) Object.assign(window, { view })
   // demos without controls don't need an empty panel
   if (gui.isEmpty) gui.destroy()
 }

@@ -11,10 +11,7 @@ import { HemisphereLight, Mesh, PointLight, RectAreaLight, ReflectionProbe, View
 /** The room: half its width and depth, and its height, in metres. */
 const WIDE = 5, DEEP = 4, HIGH = 3.6
 
-export default async function run({ canvas, gui }) {
-  // kept out of sight until its first whole picture: shaders compile for a moment, and until they
-  // have, what isn't ready is left out - a room arriving a wall at a time. The page says 'Loading'
-  canvas.style.opacity = '0'
+export default function run({ canvas, gui }) {
   const view = new View({
     canvas, background: '#0c0d10',
     bloom: { strength: 0.35, radius: 0.5, threshold: 1.2 },
@@ -84,13 +81,9 @@ export default async function run({ canvas, gui }) {
   })
 
   let time = 0
-  view.start((dt) => {
+  return view.start((dt) => {
     time += dt
     lamp.position.set(Math.cos(time * 0.5) * 3.6, 2.5 + Math.sin(time * 0.9) * 0.4, Math.sin(time * 0.5) * 2.7)
     shiny[1].rotation.y = time * 0.3
   })
-  await view.whenComplete()
-  canvas.style.transition = 'opacity 0.4s'
-  canvas.style.opacity = '1'
-  return view
 }
