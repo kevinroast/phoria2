@@ -769,8 +769,6 @@ function shadowsOf(frame, found, view, scene, lightSample) {
   const points = frame.lights.filter((l) => l.kind === 'point' && l.castShadow)
   // what casts, with its world box - found once for every light fitted round it, into boxes kept from
   // frame to frame, as there can be thousands; nothing holds on to them
-  /** @type {DrawItem[]} */
-  const items = []
   // the lists of boxes are the walk's own, written over: each as long as what this frame put in it
   let drawn = 0
   if (sun >= 0 || spots.length || points.length) {
@@ -779,11 +777,13 @@ function shadowsOf(frame, found, view, scene, lightSample) {
       const box = casterBoxes[i] = n.expandBounds(worldBox(i))
       const item = seen[i] ?? drawItem(n, view, null, clips[i], dissolves[i])
       if (item) {
-        items.push(item)
+        SEEN[drawn] = item
         boxes[drawn++] = box
       }
     }
   }
+  /** @type {DrawItem[]} */
+  const items = firstOf(SEEN, drawn)
   if (boxes.length !== drawn) boxes.length = drawn
   if (lightSample && items.length) for (const light of [...(sun >= 0 ? [frame.lights[sun]] : []), ...spots]) sampleLight(light, lightSample)
   if (spots.length > SPOT_TILES) warnOnce(scene, `more than ${SPOT_TILES} spot and rect-area lights cast shadows - the extras don't`)
@@ -809,9 +809,10 @@ function shadowsOf(frame, found, view, scene, lightSample) {
     if (fit) {
       // each face draws only what it can see
       const faces = fit.viewProjections.map((viewProjection) => {
-        const planes = frustumPlanes(viewProjection), casters = []
-        for (let i = 0; i < items.length; i++) if (boxInFrustum(planes, boxes[i])) casters.push(items[i])
-        return { viewProjection, casters }
+        const planes = frustumPlanes(viewProjection, SHADOW_PLANES)
+        let n = 0
+        for (let i = 0; i < items.length; i++) if (boxInFrustum(planes, boxes[i])) SEEN[n++] = items[i]
+        return { viewProjection, casters: firstOf(SEEN, n) }
       })
       frame.pointShadow = { light, faces, near: fit.near, far: fit.far, texelAngle: fit.texelAngle }
     }
@@ -822,8 +823,13 @@ function shadowsOf(frame, found, view, scene, lightSample) {
       // the light's own fitting - a lamp round it - doesn't shadow it. Not an instanced mesh: its box
       // is round all its instances (a city's, with a searchlight on one roof), and one instance can't
       // be left out of the map anyway
-      const own = boxes.map((b, i) => !items[i].instances && b.containsPoint(at))
-      const casting = boxes.filter((_, i) => !own[i])
+      const own = OWN, casting = CASTING
+      let others = 0
+      for (let i = 0; i < boxes.length; i++) {
+        own[i] = !items[i].instances && boxes[i].containsPoint(at)
+        if (!own[i]) casting[others++] = boxes[i]
+      }
+      casting.length = others
       // a spot's shadow looks along its cone; a rect light's, at what casts in front of it
       const direction = light.kind === 'rect' ? aimOver(at, /** @type {Vec3} */ (light.direction), casting) : /** @type {Vec3} */ (light.direction)
       const angle = light.kind === 'rect' ? coneOver(at, direction, casting) : /** @type {number} */ (light.angle)
@@ -831,11 +837,11 @@ function shadowsOf(frame, found, view, scene, lightSample) {
       const whole = spots.length === 1
       const fit = fitSpotShadow(at, direction, angle, light.range ?? 0, casting, receiving, whole ? SPOT_ATLAS_SIZE : SPOT_ATLAS_SIZE / 2)
       if (!fit) continue
-      const planes = frustumPlanes(fit.viewProjection)
-      const seen = []
-      for (let i = 0; i < items.length; i++) if (!own[i] && boxInFrustum(planes, boxes[i])) seen.push(items[i])
+      const planes = frustumPlanes(fit.viewProjection, SHADOW_PLANES)
+      let n = 0
+      for (let i = 0; i < items.length; i++) if (!own[i] && boxInFrustum(planes, boxes[i])) SEEN[n++] = items[i]
       light.shadowTile = frame.spotShadows.length
-      frame.spotShadows.push({ light, tile: light.shadowTile, whole, viewProjection: fit.viewProjection, texelAngle: fit.texelAngle, near: fit.near, far: fit.far, casters: seen })
+      frame.spotShadows.push({ light, tile: light.shadowTile, whole, viewProjection: fit.viewProjection, texelAngle: fit.texelAngle, near: fit.near, far: fit.far, casters: firstOf(SEEN, n) })
     }
   }
   if (items.length && sun >= 0) {
@@ -1349,23 +1355,33 @@ function project(position, viewProjection, view, yScale) {
 
 /**
  * @internal The six planes of a view-projection matrix's frustum, each as a, b, c, d with its normal
- * pointing inwards. @param {ArrayLike<number>} m
+ * pointing inwards. @param {ArrayLike<number>} m @param {Float32Array[]} [out] six planes to write over, for a set nothing keeps
  */
-export function frustumPlanes(m) {
-  const rows = (i) => [m[i], m[4 + i], m[8 + i], m[12 + i]]
-  const r0 = rows(0), r1 = rows(1), r2 = rows(2), r3 = rows(3)
-  return [
-    [r3[0] + r0[0], r3[1] + r0[1], r3[2] + r0[2], r3[3] + r0[3]],
-    [r3[0] - r0[0], r3[1] - r0[1], r3[2] - r0[2], r3[3] - r0[3]],
-    [r3[0] + r1[0], r3[1] + r1[1], r3[2] + r1[2], r3[3] + r1[3]],
-    [r3[0] - r1[0], r3[1] - r1[1], r3[2] - r1[2], r3[3] - r1[3]],
-    [r3[0] + r2[0], r3[1] + r2[1], r3[2] + r2[2], r3[3] + r2[3]],
-    [r3[0] - r2[0], r3[1] - r2[1], r3[2] - r2[2], r3[3] - r2[3]],
-  ].map((p) => {
-    const len = Math.hypot(p[0], p[1], p[2]) || 1
-    return new Float32Array([p[0] / len, p[1] / len, p[2] / len, p[3] / len])
-  })
+export function frustumPlanes(m, out) {
+  const planes = out ?? [new Float32Array(4), new Float32Array(4), new Float32Array(4), new Float32Array(4), new Float32Array(4), new Float32Array(4)]
+  // row 3 plus and minus rows 0, 1 and 2 - nothing made on the way: a shadowed frame asks for a set
+  // for the camera, each spot light and each face of a point light's cube
+  for (let i = 0; i < 6; i++) {
+    const row = i >> 1, sign = i & 1 ? -1 : 1
+    const x = m[3] + sign * m[row], y = m[7] + sign * m[4 + row], z = m[11] + sign * m[8 + row], w = m[15] + sign * m[12 + row]
+    const len = Math.sqrt(x * x + y * y + z * z) || 1
+    const p = planes[i]
+    p[0] = x / len
+    p[1] = y / len
+    p[2] = z / len
+    p[3] = w / len
+  }
+  return planes
 }
+// a set of planes for the shadows' culls, which nothing keeps
+const SHADOW_PLANES = frustumPlanes(new Float32Array(16))
+// and lists the shadows' fitting fills and drops: which casters are a light's own fitting, the boxes
+// of the rest, and the casters a map draws - copied out at its true length (taken)
+/** @type {boolean[]} */ const OWN = []
+/** @type {Box3[]} */ const CASTING = []
+/** @type {DrawItem[]} */ const SEEN = []
+/** The first n of a list, as a list of its own: one array made, where pushing makes several as it grows. @template T @param {T[]} list @param {number} n @returns {T[]} */
+const firstOf = (list, n) => list.slice(0, n)
 
 /** @internal Is a sphere at least partly inside them? @param {Float32Array[]} planes @param {ArrayLike<number>} c @param {number} radius */
 export function sphereInFrustum(planes, c, radius) {

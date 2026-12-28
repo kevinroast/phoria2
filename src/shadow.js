@@ -121,23 +121,30 @@ export const SPOT_TILES = 4
  * @returns {{ viewProjection: Mat4, texelAngle: number, near: number, far: number } | null} texelAngle: a shadow map texel's size at a distance of 1
  */
 export function fitSpotShadow(position, direction, angle, range, casters, receivers, size = SPOT_ATLAS_SIZE / 2) {
-  const boxes = casters.filter((b) => !b.isEmpty())
-  if (!boxes.length) return null
+  let any = false
+  for (let i = 0; i < casters.length && !any; i++) any = !casters[i].isEmpty()
+  if (!any) return null
   const d = normalized(direction)
   const up = Math.abs(d[1]) > 0.99 ? [0, 0, 1] : [0, 1, 0]
   const eye = Float32Array.from(position), at = Float32Array.from([position[0] + d[0], position[1] + d[1], position[2] + d[2]])
   const view = mat4.lookAt(mat4.create(), eye, at, Float32Array.from(up))
+  // how far along the light's view each box's corners are - in loops of their own, not a function
+  // shared by both: one that writes near and far from inside makes a number at every write
   let near = Infinity, far = 0
-  const depths = (/** @type {Box3} */ b, /** @type {boolean} */ caster) => {
-    for (let i = 0; i < 8; i++) {
-      const px = i & 1 ? b.max[0] : b.min[0], py = i & 2 ? b.max[1] : b.min[1], pz = i & 4 ? b.max[2] : b.min[2]
-      const z = -(view[2] * px + view[6] * py + view[10] * pz + view[14])
-      if (caster && z < near) near = z
-      if (z > far) far = z
+  for (let k = 0; k < 2; k++) {
+    const list = k ? receivers : casters
+    for (let j = 0; j < list.length; j++) {
+      const b = list[j]
+      if (b.isEmpty()) continue
+      const lo = b.min, hi = b.max
+      for (let i = 0; i < 8; i++) {
+        const px = i & 1 ? hi[0] : lo[0], py = i & 2 ? hi[1] : lo[1], pz = i & 4 ? hi[2] : lo[2]
+        const z = -(view[2] * px + view[6] * py + view[10] * pz + view[14])
+        if (!k && z < near) near = z
+        if (z > far) far = z
+      }
     }
   }
-  for (const b of boxes) depths(b, true)
-  for (const b of receivers) if (!b.isEmpty()) depths(b, false)
   near = Math.max(0.05, near * 0.9)
   if (range > 0) far = Math.min(far, range)
   far = Math.max(far * 1.02, near * 2)
