@@ -269,7 +269,7 @@ export class Programs {
       if (target && info.size > 1) throw new Error(`phoria2: shader '${key}' has an array of samplers ('${name}'), which nothing binds`)
       // a uniform that differs at every draw (EVERY_DRAW) is sent as it is: remembering it would compare
       // and copy for nothing
-      const setter = target ? bindTo(gl, target, loc, unit++) : EVERY_DRAW.has(name) ? sendFor(gl, info.type, loc) : setterFor(gl, info.type, loc)
+      const setter = target ? bindTo(gl, target, loc, unit++) : EVERY_DRAW.has(name) ? sendFor(gl, info.type, loc) : setterFor(gl, info.type, loc, info.size)
       if (!setter) throw new Error(`phoria2: shader '${key}' has uniform '${name}' of a type nothing sets (0x${info.type.toString(16)})`)
       setters.set(name, setter)
     }
@@ -309,19 +309,28 @@ const NOTHING = () => {}
  * change - most of a draw's uniforms (a material's colour, surface and the rest) are what the last
  * draw with the program sent.
  * @param {WebGL2RenderingContext} gl @param {number} type @param {WebGLUniformLocation | null} loc
+ * @param {number} [count] how many of them the uniform is - more than 1 for an array
  * @returns {((value: any) => void) | null}
  */
-function setterFor(gl, type, loc) {
+function setterFor(gl, type, loc, count = 1) {
   const send = sendFor(gl, type, loc)
   if (!send) return null
   if (type === gl.FLOAT_MAT2 || type === gl.FLOAT_MAT3 || type === gl.FLOAT_MAT4) return matrixSetter(send, type === gl.FLOAT_MAT4 ? 16 : type === gl.FLOAT_MAT3 ? 9 : 4)
-  /** @type {number | Float64Array | null} */
+  const parts = vectorParts(gl, type)
+  if (parts) return vectorSetter(send, parts * count)
+  /** @type {Float64Array | null} */
   let last = null
+  // a number last sent is kept in an array of its own: kept in a variable, each new one is made anew
+  const number = new Float64Array(1)
+  let numbered = false
   return (v) => {
     if (typeof v === 'number' || typeof v === 'boolean') {
-      if (+v === last) return
-      last = +v
+      if (numbered && +v === number[0]) return
+      number[0] = +v
+      numbered = true
+      last = null
     } else if (v != null) {
+      numbered = false
       const n = v.length
       if (last instanceof Float64Array && last.length === n) {
         let same = true
@@ -334,7 +343,61 @@ function setterFor(gl, type, loc) {
         if (same) return
         last.set(v)
       } else last = Float64Array.from(v)
-    } else last = null
+    } else {
+      last = null
+      numbered = false
+    }
+    send(v)
+  }
+}
+
+/**
+ * How many numbers a vector type holds, or 0 for a type that isn't one.
+ * @param {WebGL2RenderingContext} gl @param {number} type
+ */
+function vectorParts(gl, type) {
+  switch (type) {
+    case gl.FLOAT_VEC2: case gl.INT_VEC2: case gl.BOOL_VEC2: case gl.UNSIGNED_INT_VEC2: return 2
+    case gl.FLOAT_VEC3: case gl.INT_VEC3: case gl.BOOL_VEC3: case gl.UNSIGNED_INT_VEC3: return 3
+    case gl.FLOAT_VEC4: case gl.INT_VEC4: case gl.BOOL_VEC4: case gl.UNSIGNED_INT_VEC4: return 4
+    default: return 0
+  }
+}
+
+/**
+ * A vector's setter (or an array of vectors'): as setterFor's, in a function of its own, for the
+ * reason matrixSetter is. A material's colour is a vector, and differs at every draw of a scene with
+ * a material a mesh: compared in the function every scalar shares, its numbers were read the slow way -
+ * 125 bytes of garbage a draw. And a function of its own is not enough: what it is given is a Color,
+ * a Vec3, a Vec2, a plain array or a Float32Array - more kinds than an engine keeps a fast read for,
+ * and read the slow way each number of a typed array is made anew. So the value is copied whole into
+ * an array of this setter's own (set() reads any of them without that), and that is what is compared.
+ * 64-bit numbers, as a plain array gives them, so [0.1, 0.2, 0.3] sent twice is sent once.
+ * @param {(value: any) => void} send @param {number} size how many numbers
+ * @returns {(value: any) => void}
+ */
+function vectorSetter(send, size) {
+  const last = new Float64Array(size), next = new Float64Array(size)
+  let sent = false
+  return (v) => {
+    // something of another length is sent every time
+    if (v == null || v.length !== size) {
+      sent = false
+      return void send(v)
+    }
+    next.set(v)
+    if (sent) {
+      let same = true
+      for (let i = 0; i < size; i++) {
+        if (last[i] !== next[i]) {
+          same = false
+          break
+        }
+      }
+      if (same) return
+    }
+    sent = true
+    last.set(next)
     send(v)
   }
 }

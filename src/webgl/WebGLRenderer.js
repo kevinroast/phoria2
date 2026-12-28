@@ -706,8 +706,14 @@ export class WebGLRenderer {
   #renderTextures(frame, wait) {
     /** @type {Set<RenderTexture>} */
     const shown = new Set()
-    for (const item of frame.opaque) for (const [, t] of item.material.allTextures) if (/** @type {any} */ (t).isRenderTexture) shown.add(/** @type {RenderTexture} */ (t))
-    for (const item of frame.transparent) for (const [, t] of item.material.allTextures) if (/** @type {any} */ (t).isRenderTexture) shown.add(/** @type {RenderTexture} */ (t))
+    // counted loops, here and over a frame's draws below: these functions run once a frame, too seldom
+    // to be compiled, and there a for-of makes an object for every item - 20 bytes a draw
+    for (const list of [frame.opaque, frame.transparent]) {
+      for (let i = 0; i < list.length; i++) {
+        const textures = list[i].material.allTextures
+        for (let j = 0; j < textures.length; j++) if (/** @type {any} */ (textures[j][1]).isRenderTexture) shown.add(/** @type {RenderTexture} */ (textures[j][1]))
+      }
+    }
     if (!shown.size) return
     const gl = this.gl
     const samples = this.#samples
@@ -925,7 +931,7 @@ export class WebGLRenderer {
 
     gl.disable(gl.BLEND)
     this.#beginDraws()
-    for (const item of frame.opaque) this.#draw(item, frame, false, state)
+    for (let i = 0; i < frame.opaque.length; i++) this.#draw(frame.opaque[i], frame, false, state)
     this.#endDraws()
     // section planes' caps fill the cut faces of the solids just drawn, before anything see-through
     for (const cap of frame.caps) this.#cap(cap, frame, state)

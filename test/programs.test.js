@@ -72,6 +72,36 @@ describe('a program\'s uniforms', () => {
     expect(program.values).toEqual({ uA: [1, 2, 3], uB: [4, 5, 6], uC: [7, 8], uD: [1, 0, 0, 1], uCube: 0, uLayers: 1 })
   })
 
+  it('sends a vector, an array of vectors and a number only when they change - whatever kind of value brings them', () => {
+    const fake = fakeGL()
+    /** @type {Record<string, number>} */
+    const sent = {}
+    const gl = new Proxy(fake.gl, { get: (target, key) => (typeof key === 'string' && /^uniform\d/.test(key) ? (/** @type {any[]} */ ...args) => { sent[key] = (sent[key] ?? 0) + 1; return target[key](...args) } : target[key]) })
+    const p = new Programs(gl).ready('vectors', [], fragment('uniform vec3 uTint;\nuniform vec3 uLamps[2];\nuniform vec2 uSize;\nuniform float uAmount;'))
+    const values = () => [...fake.live].find((o) => o.kind === 'program').values
+    // the same three numbers as a plain array, a Float32Array, a Float64Array and a Color-like subclass
+    class Tint extends Float32Array {}
+    for (const v of [[0.5, 0.25, 1], new Float32Array([0.5, 0.25, 1]), new Float64Array([0.5, 0.25, 1]), Tint.from([0.5, 0.25, 1])]) p.set('uTint', v)
+    expect(sent.uniform3fv).toBe(1)
+    // numbers a 32-bit float can't hold exactly: still the same the second time
+    p.set('uTint', [0.1, 0.2, 0.3])
+    p.set('uTint', [0.1, 0.2, 0.3])
+    expect(sent.uniform3fv).toBe(2)
+    p.set('uTint', [0.1, 0.2, 0.31])
+    expect([sent.uniform3fv, [...values().uTint]]).toEqual([3, [0.1, 0.2, 0.31]])
+    // an array of vectors is one value, all its numbers compared
+    p.set('uLamps', [1, 2, 3, 4, 5, 6])
+    p.set('uLamps', new Float32Array([1, 2, 3, 4, 5, 6]))
+    p.set('uLamps', [1, 2, 3, 4, 5, 7])
+    expect([sent.uniform3fv, [...values().uLamps]]).toEqual([5, [1, 2, 3, 4, 5, 7]])
+    // a number: the same one isn't sent again, back and forth is
+    for (const v of [0.5, 0.5, 0.75, 0.5, 0.5, 0]) p.set('uAmount', v)
+    expect([sent.uniform1f, values().uAmount]).toEqual([4, 0])
+    p.set('uSize', [10, 20])
+    p.set('uSize', [10, 20])
+    expect(sent.uniform2fv).toBe(1)
+  })
+
   it('says at once when a uniform has a type nothing sets, or is an array of samplers', () => {
     const programs = new Programs(fakeGL().gl)
     expect(() => programs.ready('odd', [], fragment('uniform dvec2 uOdd;'))).toThrow("has uniform 'uOdd' of a type nothing sets")
