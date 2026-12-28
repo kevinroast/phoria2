@@ -954,25 +954,33 @@ export class WebGLRenderer {
     /** @type {number[][]} */
     const since = []
     let layers = 1
-    /** The solid glass from here to the next layer: their back surfaces, for bending twice. @param {number} start */
+    /**
+     * The solid glass from here to the first that is in front of another of them: their back surfaces,
+     * for bending twice. Answers where it stopped - the glass from there on needs its own found, which
+     * is not the same as a new layer: layers run out (GLASS_LAYERS), and glass past the last still
+     * bends twice by its own back, never by those of the pieces behind it.
+     * @param {number} start
+     */
     const backs = (start) => {
       state.glassBack = null
-      if (!passes || !float) return
+      if (!passes || !float) return Infinity
       const solid = []
       /** @type {number[][]} */
       const seen = []
-      for (let i = start; i < frame.transparent.length; i++) {
-        const item = frame.transparent[i]
+      let end = start
+      for (; end < frame.transparent.length; end++) {
+        const item = frame.transparent[end]
         if (!refracts(item)) continue
         const rect = screenRect(item, vp)
-        // the next layer's, or one of these in front of another: each back surface found alone
+        // one of these in front of another: each back surface found alone
         if (seen.some((s) => overlaps(s, rect))) break
         seen.push(rect)
         if (backGlass(item)) solid.push(item)
       }
       if (solid.length) state.glassBack = this.#glassBack(passes, solid, frame, drawingInto, width, height)
+      return end
     }
-    if (glassy) backs(0)
+    let backsEnd = glassy ? backs(0) : Infinity
     this.#beginDraws()
     for (let index = 0; index < frame.transparent.length; index++) {
       const item = frame.transparent[index]
@@ -982,10 +990,15 @@ export class WebGLRenderer {
           this.#endDraws()
           state.behind = this.#behind(drawingInto, width, height, behindColor)
           gl.enable(gl.BLEND)
-          backs(index)
+          backsEnd = backs(index)
           this.#beginDraws()
           since.length = 0
           layers++
+        } else if (index >= backsEnd) {
+          this.#endDraws()
+          backsEnd = backs(index)
+          gl.enable(gl.BLEND)
+          this.#beginDraws()
         }
         since.push(rect)
       }

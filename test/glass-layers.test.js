@@ -114,6 +114,21 @@ describe('solid glass bends twice', () => {
     expect([backs[0], glass[0], backs[1], glass[1]].map((d) => stacked.indexOf(d))).toEqual([...[backs[0], glass[0], backs[1], glass[1]].map((d) => stacked.indexOf(d))].sort((a, b) => a - b))
   })
 
+  it('past the last layer too: every piece in a long row of glass still has its own back surface found', async () => {
+    // twelve in a row, each in front of the last: the picture behind is taken again only so many
+    // times, but a piece that bends twice must not read the back surfaces of the pieces before it
+    const row = Array.from({ length: 12 }, (_, i) => [`g${i}`, 1, [0, 0, -6 + i], SOLID])
+    const log = await drawn(sceneOf(...row), true)
+    const backs = backDraws(log), glass = glassDraws(log)
+    expect([backs.length, glass.length]).toEqual([12, 12])
+    // each one's back is drawn after the piece before it and before itself
+    for (let i = 0; i < 12; i++) {
+      expect(log.indexOf(backs[i])).toBeLessThan(log.indexOf(glass[i]))
+      if (i) expect(log.indexOf(backs[i])).toBeGreaterThan(log.indexOf(glass[i - 1]))
+    }
+    expect(copies(log)).toBeLessThanOrEqual(8)
+  })
+
   it('not a thin wall, a shell, glass with no thickness - nor glass with something solid in it', async () => {
     for (const material of [{ ...SOLID, thinWalled: true }, SHELL, { transmission: 1 }]) {
       const log = await drawn(sceneOf(['glass', 1, [0, 0, 2], material]), true)
