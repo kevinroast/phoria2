@@ -328,7 +328,11 @@ async function hdrEnvironment() {
 // --- materials and effects ---
 
 // 30 clear glass spheres in front of a brick wall: phoria2's copy of the picture behind against
-// three.js's transmission pass
+// three.js's transmission pass. phoria2's solid glass bends twice - in at its front, out at its back
+// surface, found by drawing it - and has no single-bend solid to set against three.js's default, which
+// bends once by its front faces alone. So three.js is timed twice: as it comes, and with
+// side: DoubleSide, where it draws the back faces first and bends through both - its nearest to the
+// same picture ('both surfaces'). phoria2's figures are the same in both rows.
 async function glass() {
   const camera = [0, 2, 16], target = [0, 0, -2]
   const at = (i) => [((i % 6) - 2.5) * 2.4, ((Math.floor(i / 6)) - 2) * 2.2, 0]
@@ -342,7 +346,7 @@ async function glass() {
     for (let i = 0; i < 30; i++) view.scene.add(new P.Mesh({ geometry, material, position: at(i) }))
     return view
   }, { moving: phoriaOrbit(16, 2) })
-  const t = await timeThree('glass', async (c) => {
+  const three = (/** @type {string} */ key, /** @type {any} */ side) => timeThree(key, async (c) => {
     const t = threeBare(c, camera, target)
     threeLights(t)
     const wall = await new THREE.TextureLoader().loadAsync(texturesOf('red_brick_03').map)
@@ -353,7 +357,7 @@ async function glass() {
     const back = new THREE.Mesh(new THREE.PlaneGeometry(40, 30), new THREE.MeshStandardMaterial({ map: wall, roughness: 0.9 }))
     back.position.set(0, 0, -6)
     t.scene.add(back)
-    const geometry = new THREE.SphereGeometry(0.9, 32, 16), material = new THREE.MeshPhysicalMaterial({ transmission: 1, roughness: 0.05, thickness: 0.6, ior: 1.5 })
+    const geometry = new THREE.SphereGeometry(0.9, 32, 16), material = new THREE.MeshPhysicalMaterial({ transmission: 1, roughness: 0.05, thickness: 0.6, ior: 1.5, side })
     for (let i = 0; i < 30; i++) {
       const m = new THREE.Mesh(geometry, material)
       m.position.set(...at(i))
@@ -361,7 +365,8 @@ async function glass() {
     }
     return t
   }, { moving: threeOrbit(16, 2, target) })
-  recordAll('30 glass spheres', p, t, { moving: 'frame, camera moving' })
+  recordAll('30 glass spheres', p, await three('glass', THREE.FrontSide), { moving: 'frame, camera moving' })
+  recordAll('30 glass spheres, both surfaces', p, await three('glass-both', THREE.DoubleSide), { moving: 'frame, camera moving' })
 }
 
 // a sphere of each kind of material - each its own shader: the first frame is mostly compiling them

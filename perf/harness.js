@@ -21,6 +21,29 @@ window.__perf = perf
 const params = new URLSearchParams(location.search)
 const wantPictures = params.has('pictures')
 
+// ?cold: every fragment shader made new to the graphics driver, for both libraries. A driver keeps
+// the shaders it has compiled on disk, across browser profiles, so a "build + first frame" is quick
+// for shaders it has met and slow for those it hasn't - a library whose shaders changed since the
+// last run is timed cold against one timed warm. Here each shader gets a test no compiler can fold
+// away, with a number of this run's own, so nothing is in any cache. It is never true, but a discard
+// in every shader can cost a frame a little: use it for first-frame times, not frame times.
+export const cold = params.has('cold')
+// ?warm: the pass perf/run.mjs makes before the timed one - every scene built, by both libraries, so
+// the driver has compiled every shader; nothing it measures is kept, so frames are drawn only briefly
+export const warming = params.has('warm')
+// ?nonce=n gives the shaders a number of your choosing: new to the driver the first time, met after -
+// how the warm pass is checked (run.mjs --nonce)
+const nonce = params.get('nonce') ?? (cold ? (Math.random() * 1e6 + 1).toFixed(3) : null)
+if (nonce) {
+  const proto = WebGL2RenderingContext.prototype, source = proto.shaderSource
+  proto.shaderSource = function (shader, text) {
+    if (this.getShaderParameter(shader, this.SHADER_TYPE) === this.FRAGMENT_SHADER) {
+      text = text.replace(/void\s+main\s*\(\s*\)\s*\{/, (m) => `${m} if (gl_FragCoord.x < -${nonce}) discard;`)
+    }
+    return source.call(this, shader, text)
+  }
+}
+
 const pixel = new Uint8Array(4)
 /** Wait for the GPU: reading a pixel back can't finish before the drawing has. @param {WebGL2RenderingContext} gl */
 export const sync = (gl) => gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel)
@@ -36,10 +59,10 @@ export const nextFrame = () => new Promise((r) => setTimeout(r, 0))
 // how they were timed. What it reads is frames a second turned upside down: the JavaScript of one
 // frame may run while the GPU draws the one before, as in an app, so a frame of 2 ms of each reads
 // nearer 2 ms than 4.
-const STEADY_MS = 1000
+const STEADY_MS = warming ? 150 : 1000
 const PER_WAIT = 10
 // and at least this many tens, however long the frame
-const LEAST = 4
+const LEAST = warming ? 1 : 4
 
 /**
  * Median ms of fn(), drawn flat out with the GPU waited for after every ten.
@@ -78,7 +101,7 @@ export async function frames(fn, contexts) {
  * @returns {Promise<number | null>}
  */
 export async function garbage(fn, n = 90) {
-  if (!preciseHeap()) return null
+  if (!preciseHeap() || warming) return null
   for (let i = 0; i < 5; i++) fn()
   // reading the heap's size makes a little garbage itself: taken off
   const reading = heapGrowth(() => {}, 30)
