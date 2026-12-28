@@ -1520,6 +1520,8 @@ export class WebGLRenderer {
           program.set(shadow.soft.sampler, shadow.soft.value)
           program.set('uBlueNoise', shadow.soft.noise)
           program.set('uBlueNoiseShift', frame.noiseShift ?? NO_SHIFT)
+          // SOFT_FOURS in the shader: sent, so that the search's loops stay loops (parts-shadows.js)
+          program.set('uSoftFours', 8)
         }
       }
     }

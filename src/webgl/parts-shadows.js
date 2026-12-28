@@ -15,6 +15,15 @@ export const SHADOW_PARTS = {
 // down a long shadow; the filter turns them by a random angle at each pixel, so its few samples blur
 // to an even grain rather than banding.
 const int SOFT_SEARCH = 32;
+// The search goes in fours: the loop over them counted to a uniform (always SOFT_FOURS), each four's
+// gaps kept in a vec4. Counted to a constant, Direct3D's compiler copies a loop's body out for each
+// time round - 33 times here, in every place a shadow is used, a spot or rect light's in four - and a
+// program with soft spot shadows took 3 to 4.5 seconds to compile, where it takes two thirds of one
+// so. Not one loop of 32 writing a float each: an array written at a place counted at run time,
+// Direct3D rewrites whole, and a frame of spot shadows took twice as long. A point light's search
+// stays counted to the constant - on a cube, a third slower otherwise - and is used in few places.
+const int SOFT_FOURS = SOFT_SEARCH / 4;
+uniform int uSoftFours;
 // the filter's taps: more the wider it is, so a wide edge - a big light's - is as smooth as a narrow
 // one, up to SOFT_FILTER_MAX; and how wide it may get, in texels
 const int SOFT_FILTER_MAX = 64;
@@ -45,28 +54,34 @@ vec2 softSearchTap(int i, float reach, float spin) {
 // casts it. The pixel's own spot only says whether
 // a caster is there - counted in the average, its depth (read a whole texel at a time) would step the
 // edge's width from texel to texel - and gives the gap only when the spiral missed a thin caster
-// altogether. 0 when nothing was found.
-float softGap(float gaps[SOFT_SEARCH + 1]) {
+// altogether (own). 0 when nothing was found.
+float softGap(vec4 gaps[SOFT_FOURS], float own) {
   float sum = 0.0, weight = 0.0;
-  for (int i = 0; i < SOFT_SEARCH; i++) {
-    if (gaps[i] > 0.0) {
-      float k = softWeight(i);
-      sum += gaps[i] * k;
-      weight += k;
+  for (int j = 0; j < uSoftFours; j++) {
+    vec4 g = gaps[j];
+    for (int k = 0; k < 4; k++) {
+      if (g[k] > 0.0) {
+        float w = softWeight(j * 4 + k);
+        sum += g[k] * w;
+        weight += w;
+      }
     }
   }
-  if (weight == 0.0) return gaps[SOFT_SEARCH];
+  if (weight == 0.0) return own;
   // again, the nearer casters counting more: one over their gap plus a quarter of the plain average.
   // Not one over the gap alone - where a high caster's shadow crosses a low one (slats over a post's
   // foot, a vine over a rock) the few samples on the low one outweighed all the rest a hundred to one,
   // and whether a pixel's turned search caught them made its edge sharp or soft, pixel to pixel
   float soften = 0.25 * sum / weight;
   float near = 0.0, nearWeight = 0.0;
-  for (int i = 0; i < SOFT_SEARCH; i++) {
-    if (gaps[i] > 0.0) {
-      float k = softWeight(i) / (gaps[i] + soften);
-      near += gaps[i] * k;
-      nearWeight += k;
+  for (int j = 0; j < uSoftFours; j++) {
+    vec4 g = gaps[j];
+    for (int k = 0; k < 4; k++) {
+      if (g[k] > 0.0) {
+        float w = softWeight(j * 4 + k) / (g[k] + soften);
+        near += g[k] * w;
+        nearWeight += w;
+      }
     }
   }
   return near / nearWeight;
@@ -133,15 +148,19 @@ float shadowAt(vec3 n, vec3 l, float turned) {
   // how far above the surface what it finds is, in world units: under a couple of texels is the
   // surface's own relief, not a caster
   float tiny = 2.5 * uShadowTexel / uShadowSoft.z;
-  float gaps[SOFT_SEARCH + 1];
-  for (int i = 0; i <= SOFT_SEARCH; i++) {
-    vec2 o = softSearchTap(i, reach, spin);
-    float z = c.z + dot(slope, o);
-    float gi = (z - textureLod(uShadowDepth, c.xy + o, 0.0).r) * uShadowSoft.y;
-    gaps[i] = gi > tiny ? gi : 0.0;
+  vec4 gaps[SOFT_FOURS];
+  for (int j = 0; j < uSoftFours; j++) {
+    vec4 four;
+    for (int k = 0; k < 4; k++) {
+      vec2 o = softSearchTap(j * 4 + k, reach, spin);
+      float gi = (c.z + dot(slope, o) - textureLod(uShadowDepth, c.xy + o, 0.0).r) * uShadowSoft.y;
+      four[k] = gi > tiny ? gi : 0.0;
+    }
+    gaps[j] = four;
   }
+  float own = (c.z - textureLod(uShadowDepth, c.xy, 0.0).r) * uShadowSoft.y;
   // the edge as wide as the nearest casters are far - or, finding none, the plain lookup below
-  float gap = softGap(gaps);
+  float gap = softGap(gaps, own > tiny ? own : 0.0);
   if (gap > 0.0) {
     float radius = clamp(gap * uShadowSoft.x * uShadowSoft.z, uShadowTexel * 1.5, uShadowTexel * SOFT_RADIUS_MAX);
     int taps = softTaps(radius / uShadowTexel);
@@ -200,15 +219,21 @@ float spotShadowAt(int k, vec3 n, float distance, float turned) {
     float before = max(here - softness.y, 0.0);
     float reach = clamp((softness.x > 0.0 ? softness.x : -softness.x / softness.y) * before * softness.w / here, uSpotShadowTexel * 1.5, uSpotShadowTexel * SOFT_RADIUS_MAX);
     float tiny = 2.5 * uSpotShadowTexel * here / softness.w;
-    float gaps[SOFT_SEARCH + 1];
-    for (int i = 0; i <= SOFT_SEARCH; i++) {
-      vec2 o = shaped * softSearchTap(i, reach, spin);
-      float z = c.z + dot(slope, o);
-      float d = textureLod(uSpotShadowDepth, clamp(c.xy + o, lo, hi), 0.0).r;
-      float gi = d < z ? softDistance(z, softness.y, softness.z) - softDistance(d, softness.y, softness.z) : 0.0;
-      gaps[i] = gi > tiny ? gi : 0.0;
+    vec4 gaps[SOFT_FOURS];
+    for (int j = 0; j < uSoftFours; j++) {
+      vec4 four;
+      for (int k = 0; k < 4; k++) {
+        vec2 o = shaped * softSearchTap(j * 4 + k, reach, spin);
+        float z = c.z + dot(slope, o);
+        float d = textureLod(uSpotShadowDepth, clamp(c.xy + o, lo, hi), 0.0).r;
+        float gi = d < z ? softDistance(z, softness.y, softness.z) - softDistance(d, softness.y, softness.z) : 0.0;
+        four[k] = gi > tiny ? gi : 0.0;
+      }
+      gaps[j] = four;
     }
-    float gap = softGap(gaps);
+    float own = textureLod(uSpotShadowDepth, clamp(c.xy, lo, hi), 0.0).r;
+    own = own < c.z ? softDistance(c.z, softness.y, softness.z) - softDistance(own, softness.y, softness.z) : 0.0;
+    float gap = softGap(gaps, own > tiny ? own : 0.0);
     if (gap > 0.0) {
     // a rect light's edge as wide as its size makes it: the gap over the distance from the light to what casts
     float spread = softness.x > 0.0 ? softness.x : -softness.x / max(here - gap, 1e-3);
@@ -264,15 +289,21 @@ float pointShadowAt(vec3 light, vec3 n, float distance, float turned) {
     // the widest edge it could have, from a caster as near the light as the cube's near plane
     float reach = clamp(uPointShadowSoft * max(z - near, 0.0) / z, uPointShadowTexel * 1.5, uPointShadowTexel * SOFT_RADIUS_MAX);
     float tiny = 2.5 * uPointShadowTexel * z;
-    float gaps[SOFT_SEARCH + 1];
-    for (int i = 0; i <= SOFT_SEARCH; i++) {
-      vec2 t = softSearchTap(i, reach, spin);
-      vec3 ray = dir + u * t.x + w * t.y;
-      float zt = z * clamp(facing / dot(n, normalize(ray)), 0.5, 2.0);
-      float gi = zt - softDistance(textureLod(uPointShadowDepth, ray, 0.0).r, near, far);
-      gaps[i] = gi > tiny ? gi : 0.0;
+    vec4 gaps[SOFT_FOURS];
+    for (int j = 0; j < SOFT_FOURS; j++) {
+      vec4 four;
+      for (int k = 0; k < 4; k++) {
+        vec2 t = softSearchTap(j * 4 + k, reach, spin);
+        vec3 ray = dir + u * t.x + w * t.y;
+        float zt = z * clamp(facing / dot(n, normalize(ray)), 0.5, 2.0);
+        float gi = zt - softDistance(textureLod(uPointShadowDepth, ray, 0.0).r, near, far);
+        four[k] = gi > tiny ? gi : 0.0;
+      }
+      gaps[j] = four;
     }
-    float gap = softGap(gaps);
+    // the pixel's own spot: straight along the way from the light, where zt is z
+    float own = z - softDistance(textureLod(uPointShadowDepth, dir, 0.0).r, near, far);
+    float gap = softGap(gaps, own > tiny ? own : 0.0);
     if (gap > 0.0) {
     float radius = clamp(gap * uPointShadowSoft / z, uPointShadowTexel * 1.5, uPointShadowTexel * SOFT_RADIUS_MAX);
     int taps = softTaps(radius / uPointShadowTexel);
