@@ -98,6 +98,37 @@ describe('Quat and Euler', () => {
     expect(() => new Quat().setFromEuler(0, 0, 0, /** @type {any} */ ('yxz'))).toThrow("'order'")
   })
 
+  it("follows a quaternion: its angles are that quaternion's when next asked for, however it is asked", () => {
+    const q = new Quat(), at = (x, y, z) => new Quat().setFromEuler(x, y, z)
+    const e = new Euler(1, 2, 3)
+    let changes = 0
+    e.onChange = () => changes++
+    e.follow(q)
+    // not worked out until asked for - and then from what the quaternion holds by then
+    q.copy(at(0.1, 0.2, 0.3))
+    close(e.toArray(), [0.1, 0.2, 0.3])
+    q.copy(at(0.4, 0.5, 0.6))
+    close(e.toArray(), [0.1, 0.2, 0.3])
+    // each way of reading
+    for (const read of [(/** @type {Euler} */ v) => [v.x, v.y, v.z], (/** @type {Euler} */ v) => [...v], (/** @type {Euler} */ v) => v.clone().toArray(), (/** @type {Euler} */ v) => v.toJSON(), (/** @type {Euler} */ v) => [v.z, v.y, v.x].reverse()]) {
+      e.follow(q)
+      close(read(e), [0.4, 0.5, 0.6])
+    }
+    expect(changes).toBe(0)
+    // setting one angle keeps the other two the quaternion's
+    e.follow(at(0.7, 0.8, 0.9))
+    e.y = 1
+    close(e.toArray(), [0.7, 1, 0.9])
+    // and setting all three, or reading another quaternion, forgets the one followed
+    e.follow(q)
+    e.set(1, 1, 1)
+    close(e.toArray(), [1, 1, 1])
+    e.follow(q)
+    e.setFromQuat(at(0.2, 0.2, 0.2))
+    close(e.toArray(), [0.2, 0.2, 0.2])
+    expect(changes).toBe(2)
+  })
+
   it('handles gimbal lock without NaN', () => {
     const e = new Euler().setFromQuat(new Quat().setFromEuler(0.5, Math.PI / 2, 0))
     expect(e.y).toBeCloseTo(Math.PI / 2)

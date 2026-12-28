@@ -266,7 +266,7 @@ function screenRect(item, vp) {
   const near = vp[3] === 0 && vp[7] === 0 && vp[11] === 0 ? w : w - r
   if (near <= 1e-6) return WHOLE
   const cx = (vp[0] * x + vp[4] * y + vp[8] * z + vp[12]) / w, cy = (vp[1] * x + vp[5] * y + vp[9] * z + vp[13]) / w
-  const rx = r * Math.hypot(vp[0], vp[4], vp[8]) / near, ry = r * Math.hypot(vp[1], vp[5], vp[9]) / near
+  const rx = r * Math.sqrt(vp[0] * vp[0] + vp[4] * vp[4] + vp[8] * vp[8]) / near, ry = r * Math.sqrt(vp[1] * vp[1] + vp[5] * vp[5] + vp[9] * vp[9]) / near
   return [cx - rx, cy - ry, cx + rx, cy + ry]
 }
 const overlaps = (/** @type {number[]} */ a, /** @type {number[]} */ b) => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3]

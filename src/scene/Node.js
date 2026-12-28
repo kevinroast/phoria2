@@ -222,7 +222,8 @@ export class Node {
     const Class = /** @type {typeof Node & { OPTIONS?: string[], HINTS?: Record<string, string> }} */ (new.target)
     checkOptions(Class.name, options, Class.OPTIONS, { ...NODE_HINTS, ...Class.HINTS })
     this.rotation.onChange = () => quat.fromEulerXYZ(this.quaternion, this.rotation.x, this.rotation.y, this.rotation.z)
-    this.quaternion.onChange = () => this.rotation.setFromQuat(this.quaternion)
+    // the angles follow the quaternion, worked out when next asked for (Euler.follow)
+    this.quaternion.onChange = () => this.rotation.follow(this.quaternion)
 
     const owner = Class.name
     if (options.name !== undefined) this.name = String(options.name)

@@ -8,6 +8,14 @@ export class Euler {
   #x = 0
   #y = 0
   #z = 0
+  /**
+   * The quaternion these angles are still to be read from (follow), or null. A node that turns by its
+   * quaternion - rotateY each frame, an animation, a physics body - turns thousands of times for
+   * each time anyone reads its angles: three atan2 a turn, for nothing. So they are worked out when
+   * asked for.
+   * @type {ArrayLike<number> | null}
+   */
+  #from = null
 
   /** Only XYZ is supported. */
   get order() { return 'XYZ' }
@@ -22,15 +30,29 @@ export class Euler {
     this.#z = z
   }
 
-  get x() { return this.#x }
-  set x(v) { this.#x = v; this.onChange?.() }
-  get y() { return this.#y }
-  set y(v) { this.#y = v; this.onChange?.() }
-  get z() { return this.#z }
-  set z(v) { this.#z = v; this.onChange?.() }
+  get x() { if (this.#from) this.#read(); return this.#x }
+  set x(v) { if (this.#from) this.#read(); this.#x = v; this.onChange?.() }
+  get y() { if (this.#from) this.#read(); return this.#y }
+  set y(v) { if (this.#from) this.#read(); this.#y = v; this.onChange?.() }
+  get z() { if (this.#from) this.#read(); return this.#z }
+  set z(v) { if (this.#from) this.#read(); this.#z = v; this.onChange?.() }
+
+  /**
+   * @internal These angles are now a quaternion's, whatever it holds when they are next asked for -
+   * without firing onChange (how a node's rotation follows its quaternion).
+   * @param {ArrayLike<number>} q
+   */
+  follow(q) { this.#from = q }
+
+  #read() {
+    const q = /** @type {ArrayLike<number>} */ (this.#from)
+    this.#from = null
+    this.setFromQuat(q)
+  }
 
   /** @param {number} x @param {number} y @param {number} z @returns {this} */
   set(x, y, z) {
+    this.#from = null
     this.#x = x
     this.#y = y
     this.#z = z
@@ -50,7 +72,7 @@ export class Euler {
 
   /** @returns {Euler} */
   clone() {
-    return new Euler(this.#x, this.#y, this.#z)
+    return new Euler(this.x, this.#y, this.#z)
   }
 
   /**
@@ -59,13 +81,15 @@ export class Euler {
    * @returns {this}
    */
   setFromQuat(q) {
+    this.#from = null
     const x = q[0], y = q[1], z = q[2], w = q[3]
     // elements of the rotation matrix the angles are read from
     const m11 = 1 - 2 * (y * y + z * z), m12 = 2 * (x * y - z * w), m13 = 2 * (x * z + y * w)
     const m22 = 1 - 2 * (x * x + z * z), m23 = 2 * (y * z - x * w)
     const m32 = 2 * (y * z + x * w), m33 = 1 - 2 * (x * x + y * y)
-    // y from atan2 rather than asin(m13), which loses precision near 90 degrees (asin's slope runs away there)
-    this.#y = Math.atan2(m13, Math.hypot(m11, m12))
+    // y from atan2 rather than asin(m13), which loses precision near 90 degrees (asin's slope runs away there);
+    // the length by hand: Math.hypot is slow, and makes garbage each call (60 bytes a node a turn)
+    this.#y = Math.atan2(m13, Math.sqrt(m11 * m11 + m12 * m12))
     if (Math.abs(m13) < 0.9999999) {
       this.#x = Math.atan2(-m23, m33)
       this.#z = Math.atan2(-m12, m11)
@@ -79,7 +103,7 @@ export class Euler {
 
   /** @returns {[number, number, number]} */
   toArray() {
-    return [this.#x, this.#y, this.#z]
+    return [this.x, this.#y, this.#z]
   }
 
   toJSON() {
@@ -87,7 +111,7 @@ export class Euler {
   }
 
   *[Symbol.iterator]() {
-    yield this.#x
+    yield this.x
     yield this.#y
     yield this.#z
   }

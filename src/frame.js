@@ -349,7 +349,7 @@ function worldBox(i) {
  *   while any is, no later frame takes its draw items over
  * @property {boolean} [passed] internal: a later frame was collected in this one's place while it was held -
  *   so it is no longer the latest, and gives its draw items up when let go
- * @property {{ spare: { records: DrawItem[], opaque: DrawItem[], transparent: DrawItem[] }[] }} [chain] internal:
+ * @property {{ spare: FrameLists[] }} [chain] internal:
  *   shared by the frames that take each other over: the draw items held frames gave up when let go, for
  *   later frames to use
  * @property {number} [stamp] @internal this frame's number: its materials' features (frameMask) are
@@ -417,6 +417,8 @@ export function holdFrame(frame) {
     if (!frame.held && frame.passed && !frame.stale && frame.records && frame.chain) {
       const used = frame.used ?? 0, lists = retire(frame)
       for (let i = 0; i < used; i++) blank(lists.records[i])
+      // kept aside, perhaps for long: nothing it listed is held on to
+      lists.opaque.length = lists.transparent.length = lists.solids.length = lists.glassy.length = 0
       // (a few sets at most are kept: as many as frames are ever held at once)
       if (frame.chain.spare.length < SPARE_SETS) frame.chain.spare.push(lists)
     }
@@ -502,8 +504,8 @@ export function collect(scene, camera, { display = true, labels = display, light
     outlines: [],
     silhouettes: [],
     tooltips: false,
-    solids: [],
-    glassy: [],
+    solids: lists ? lists.solids : [],
+    glassy: lists ? lists.glassy : [],
     cuts: new Map(),
     scene,
     stale: false,
@@ -527,6 +529,17 @@ export function collect(scene, camera, { display = true, labels = display, light
    * @param {number} left how much of this subtree is left, 1-0, by the dissolve of the nodes above
    * @param {FrameSilhouette | null} through the silhouette this subtree is shown through cover by, from above
    */
+  // The lists taken over are filled from their start and cut to length once the scene is walked
+  // (lengths): emptied first, an array gives its room up and grows again push by push - 150 KB of
+  // garbage a frame for 5,000 meshes.
+  const opaque = frame.opaque, transparent = frame.transparent, solids = frame.solids, glassy = frame.glassy
+  let nOpaque = 0, nTransparent = 0, nSolids = 0, nGlassy = 0
+  const lengths = () => {
+    opaque.length = nOpaque
+    transparent.length = nTransparent
+    solids.length = nSolids
+    glassy.length = nGlassy
+  }
   const visit = (node, clip, outline, left, through) => {
     if (without && without.includes(node)) return
     // per-camera visibility decides what this frame draws, without touching the scene
@@ -572,7 +585,8 @@ export function collect(scene, camera, { display = true, labels = display, light
         const solid = !node.material.transparent
         // glass casts one too, if lighter: a glass on a table is seen to stand on it
         if (solid || node.material.transmission > 0) {
-          ;(solid ? frame.solids : frame.glassy).push(node)
+          if (solid) solids[nSolids++] = node
+          else glassy[nGlassy++] = node
           if (clip || left < 1) frame.cuts.set(node, [clip, 1 - left])
         }
       }
@@ -584,7 +598,8 @@ export function collect(scene, camera, { display = true, labels = display, light
       if (item) {
         // point sprites with a map nearly always have soft alpha edges, so they blend too
         const blended = node.material.transparent || (node.drawMode === 'points' && node.material.map)
-        ;(blended ? frame.transparent : frame.opaque).push(item)
+        if (blended) transparent[nTransparent++] = item
+        else opaque[nOpaque++] = item
         if (outline && node.drawMode === 'triangles') outline.items.push(item)
         if (through && node.drawMode === 'triangles') through.items.push(item)
         if (item.clip?.cap && !blended) {
@@ -632,6 +647,7 @@ export function collect(scene, camera, { display = true, labels = display, light
       visit(scene, null, null, rehearse?.dissolve === true ? 0.5 : 1, null)
     } finally {
       rehearsing = wasRehearsing
+      lengths()
     }
     if (frame.probes) placeInProbes(frame, frame.probes)
     frame.outlines = frame.outlines.filter((o) => o.items.length)
@@ -1170,21 +1186,26 @@ function drawItem(node, view, planes, clip, dissolve) {
   return item
 }
 
+/** @typedef {{ records: DrawItem[], opaque: DrawItem[], transparent: DrawItem[], solids: any[], glassy: any[] }} FrameLists a frame's lists, handed to the next */
+
 /**
  * A frame given up to the one that replaces it: marked stale, its lists of draw items emptied and
  * frozen, and those lists - with every item it made - handed over.
  * @param {FrameDescription} old
- * @returns {{ records: DrawItem[], opaque: DrawItem[], transparent: DrawItem[] }}
+ * The lists keep what they held - and so their room: the frame that takes them writes over it from
+ * the start and cuts them to length (collect's lengths).
+ * @returns {FrameLists}
  */
 function retire(old) {
-  const lists = { records: /** @type {DrawItem[]} */ (old.records), opaque: old.opaque, transparent: old.transparent }
+  /** @type {FrameLists} */
+  const lists = { records: /** @type {DrawItem[]} */ (old.records), opaque: old.opaque, transparent: old.transparent, solids: old.solids, glassy: old.glassy }
   // a list that isn't the frame's own to give - frozen, or swapped for another - isn't taken
   if (Object.isFrozen(lists.opaque)) lists.opaque = []
   if (Object.isFrozen(lists.transparent)) lists.transparent = []
-  lists.opaque.length = 0
-  lists.transparent.length = 0
+  if (Object.isFrozen(lists.solids)) lists.solids = []
+  if (Object.isFrozen(lists.glassy)) lists.glassy = []
   old.stale = true
-  old.records = old.opaque = old.transparent = old.spotShadows = old.outlines = old.silhouettes = old.caps = GONE
+  old.records = old.opaque = old.transparent = old.solids = old.glassy = old.spotShadows = old.outlines = old.silhouettes = old.caps = GONE
   old.shadow = old.pointShadow = old.caustics = null
   return lists
 }

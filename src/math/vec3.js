@@ -62,10 +62,14 @@ export function cross(out, a, b) {
 }
 
 /** @param {Vec3Like} a @returns {number} */
-export const length = (a) => Math.hypot(a[0], a[1], a[2])
+// by hand: Math.hypot is slow, and makes garbage each call
+export const length = (a) => Math.sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2])
 
 /** @param {Vec3Like} a @param {Vec3Like} b @returns {number} */
-export const distance = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2])
+export const distance = (a, b) => {
+  const x = b[0] - a[0], y = b[1] - a[1], z = b[2] - a[2]
+  return Math.sqrt(x * x + y * y + z * z)
+}
 
 // A zero vector normalises to zero rather than NaN.
 /** @template {Vec3Like} T @param {T} out @param {Vec3Like} a @returns {T} */

@@ -54,9 +54,9 @@ export class Mat4 extends Float32Array {
   /** The length of each basis vector. @param {Vec3} [out] @returns {Vec3} */
   getScale(out = new Vec3()) {
     return out.set(
-      Math.hypot(this[0], this[1], this[2]),
-      Math.hypot(this[4], this[5], this[6]),
-      Math.hypot(this[8], this[9], this[10]))
+      Math.sqrt(this[0] * this[0] + this[1] * this[1] + this[2] * this[2]),
+      Math.sqrt(this[4] * this[4] + this[5] * this[5] + this[6] * this[6]),
+      Math.sqrt(this[8] * this[8] + this[9] * this[9] + this[10] * this[10]))
   }
 
   /** @returns {number[]} */
