@@ -1,4 +1,4 @@
-# phoria2
+﻿# phoria2
 
 Small, friendly 3D for the web. A WebGL 2 renderer with PBR materials, shadows, instancing, points,
 lines, labels, picking, glTF models and particles, behind an API small enough to learn in an
@@ -87,14 +87,14 @@ own). Pin the version so a new release can't change your page:
 <script type="importmap">
 {
   "imports": {
-    "phoria2": "https://cdn.jsdelivr.net/npm/phoria2@1.17.0/dist/phoria2.js",
-    "phoria2/charts": "https://cdn.jsdelivr.net/npm/phoria2@1.17.0/dist/charts.js",
-    "phoria2/particles": "https://cdn.jsdelivr.net/npm/phoria2@1.17.0/dist/particles.js",
-    "phoria2/gltf": "https://cdn.jsdelivr.net/npm/phoria2@1.17.0/dist/gltf.js",
-    "phoria2/models": "https://cdn.jsdelivr.net/npm/phoria2@1.17.0/dist/models.js",
-    "phoria2/splat": "https://cdn.jsdelivr.net/npm/phoria2@1.17.0/dist/splat.js",
-    "phoria2/motion": "https://cdn.jsdelivr.net/npm/phoria2@1.17.0/dist/motion.js",
-    "phoria2/edit": "https://cdn.jsdelivr.net/npm/phoria2@1.17.0/dist/edit.js"
+    "phoria2": "https://cdn.jsdelivr.net/npm/phoria2@1.18.0/dist/phoria2.js",
+    "phoria2/charts": "https://cdn.jsdelivr.net/npm/phoria2@1.18.0/dist/charts.js",
+    "phoria2/particles": "https://cdn.jsdelivr.net/npm/phoria2@1.18.0/dist/particles.js",
+    "phoria2/gltf": "https://cdn.jsdelivr.net/npm/phoria2@1.18.0/dist/gltf.js",
+    "phoria2/models": "https://cdn.jsdelivr.net/npm/phoria2@1.18.0/dist/models.js",
+    "phoria2/splat": "https://cdn.jsdelivr.net/npm/phoria2@1.18.0/dist/splat.js",
+    "phoria2/motion": "https://cdn.jsdelivr.net/npm/phoria2@1.18.0/dist/motion.js",
+    "phoria2/edit": "https://cdn.jsdelivr.net/npm/phoria2@1.18.0/dist/edit.js"
   }
 }
 </script>
