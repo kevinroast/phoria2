@@ -94,6 +94,7 @@
     "build:demos": "vite build --mode demos && node scripts/check-dist.mjs dist-demos/assets",
     "preview": "vite preview --outDir dist-demos",
     "test": "vitest run",
+    "pack-check": "npm run build && node scripts/pack-check.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.demos.json",
     "lint": "eslint .",
     "size": "node scripts/size.mjs",

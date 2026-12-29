@@ -28,6 +28,15 @@ commit and its tag, and GitHub publishes it.** Nothing is published from your ma
   ```sh
   npm run shaders
   ```
+- The **package check** passes. It builds, packs the package as npm would, installs the tarball into
+  an empty folder and uses it from there by name: every entry point imports with the exports the
+  source has, the classes keep their names, a scene builds and an error reads right. The tests and
+  demos run on the source, so this is what catches a file left out of the tarball or an export that
+  points at nothing. About half a minute; the publish workflow runs it too, before uploading:
+
+  ```sh
+  npm run pack-check
+  ```
 - You're in the phoria2 folder, with nothing uncommitted (`npm version` refuses to run otherwise):
 
   ```sh

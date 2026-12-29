@@ -35,6 +35,9 @@ jobs:
             exit 1
           fi
       - run: npm ci
+      # the package as it would ship: packed, installed into an empty folder and used from there by
+      # name - a file left out of the tarball or an export pointing at nothing stops here
+      - run: npm run pack-check
       # prepublishOnly runs lint, typecheck, tests and the build before anything is uploaded.
       # Release candidates (versions with a '-', like 1.0.0-rc.2) go out as 'next', so
       # `npm install phoria2` keeps the last full release; full releases go out as 'latest'.
