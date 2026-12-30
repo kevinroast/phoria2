@@ -9,6 +9,12 @@
 //     chart({ mark: 'area', fn: (x) => Math.sin(x), x: [0, Math.PI] })      // or [y, y2]: between two curves
 //     chart({ mark: 'bar', fn: (x) => x * x, x: [0, 2], samples: 8 })       // a Riemann sum
 //
+// fn can be text instead - a formula, a list of them or an object of them - so that such a chart is
+// JSON (expression.js): its names are the arguments the function would take, and the chart's params
+//
+//     chart({ mark: 'surface', fn: 'sin(a * x) * cos(z)', x: [-3, 3], z: [-3, 3], params: { a: 2 } })
+//     chart({ mark: 'curve', fn: ['cos(t)', 't / 4', 'sin(t)'], t: [0, '12 * pi'] })
+//
 // and in curved coordinates, where fn gives a radius (or a height) over angles:
 //
 //     chart({ mark: 'surface', coords: 'spherical', fn: (theta, phi) => 1 + 0.3 * Math.cos(3 * theta) })
@@ -20,6 +26,7 @@
 //
 //     chart({ mark: 'surface', coords: 'spherical', data, theta: 'azimuth', phi: 'polar', r: 'gain', angles: 'degrees' })
 import { describe, fail } from '../validate.js'
+import { formula } from './expression.js'
 
 // the options a chart of a function adds: its function, how finely to sample it, its parameters,
 // and the ranges of the parameters that aren't axes
@@ -98,16 +105,20 @@ const MAX_SAMPLES = 250_000
  * @returns {Sampled}
  */
 export function sampleFunction(input) {
-  const { fn, samples, params, t, u, v, coords, theta, phi, r, angles: units, rule, ...rest } = input
+  const { fn: given, samples, params, t, u, v, coords, theta, phi, r, angles: units, rule, ...rest } = input
   const mark = typeof input.mark === 'object' && input.mark ? input.mark.type : input.mark
-  if (typeof fn !== 'function') {
-    fail('chart()', `'fn' is a function to plot, such as (x, z) => Math.sin(x) * Math.cos(z), got ${describe(fn)}`)
+  const text = isText(given)
+  if (typeof given !== 'function' && !text) {
+    fail('chart()', `'fn' is a function to plot, such as (x, z) => Math.sin(x) * Math.cos(z), or its formula as text, such as "sin(x) * cos(z)" (a list of them for a point: ["cos(t)", "t / 4", "sin(t)"]), got ${describe(given)}`)
   }
   if (input.data !== undefined) fail('chart()', "a chart of a function has no 'data' - its rows are sampled from fn; leave data out")
   if (params !== undefined && (!params || typeof params !== 'object' || Array.isArray(params))) {
     fail('chart()', `'params' is an object of values handed to fn as its last argument, such as { a: 2 }, got ${describe(params)}`)
   }
   const p = params ?? {}
+  // text is read against the names this kind of chart calls fn with; a kind that takes no fn fails below
+  const names = text ? argumentsOf(mark, coords, u !== undefined || v !== undefined) : null
+  const fn = /** @type {(...v: any[]) => any} */ (names ? fromText(given, names, p) : text ? () => 0 : given)
   // fn called directly, with its params last - nothing is allocated for a call, as a surface makes
   // thousands of calls a frame when it moves with time
   const call1 = (/** @type {number} */ a) => fn(a, p)
@@ -156,6 +167,84 @@ export function sampleFunction(input) {
   }
   if (mark === 'vector') return field(rest, call3, samples)
   return fail('chart()', `'fn' is plotted as mark: 'surface', 'curve', 'vector', 'line', 'area' or 'bar', not ${describe(mark)}`)
+}
+
+const NO_NAMES = new Float64Array(0)
+
+/** Is fn given as text: a formula, a list of formulas or an object of them? @param {any} fn */
+function isText(fn) {
+  if (typeof fn === 'string') return true
+  if (!fn || typeof fn !== 'object') return false
+  const parts = Array.isArray(fn) ? fn : Object.values(fn)
+  return parts.length > 0 && parts.every((part) => typeof part === 'string')
+}
+
+/**
+ * The names of the arguments a chart of this kind calls fn with, in order - what a formula can use,
+ * beside the chart's params. Null for a kind that takes no fn.
+ * @param {any} mark @param {any} coords @param {boolean} uv @returns {string[] | null}
+ */
+function argumentsOf(mark, coords, uv) {
+  const curved = coords !== undefined && coords !== 'cartesian' ? coords : null
+  if (curved) return mark === 'curve' ? ['theta'] : mark === 'surface' && CURVED[curved] ? [CURVED[curved].along, CURVED[curved].across] : null
+  if (mark === 'surface') return uv ? ['u', 'v'] : ['x', 'z']
+  if (mark === 'curve') return ['t']
+  if (mark === 'line' || mark === 'area' || mark === 'bar') return ['x']
+  return mark === 'vector' ? ['x', 'y', 'z'] : null
+}
+
+/**
+ * fn given as text, as the function it stands for. Its names are fn's arguments, then the chart's
+ * params - an argument hiding a param of its name - and 'time' for the clock of time: true (params.t,
+ * which a curve's own t hides). The params' values are read here, once: the function made is for
+ * this sampling, and is made again (from trees already read) for the next.
+ * @param {string | string[] | Record<string, string>} given @param {string[]} args @param {Record<string, any>} params
+ * @returns {(a: number, b: number, c: number) => any}
+ */
+function fromText(given, args, params) {
+  const extra = Object.keys(params).filter((k) => !args.includes(k))
+  const clock = params.t !== undefined && params.time === undefined && !args.includes('time')
+  const names = [...args, ...extra, ...(clock ? ['time'] : [])]
+  const about = `${args.join(', ')}${extra.length ? `, and the params ${extra.join(', ')}` : " (and no params - give others in params: { a: 2 })"}, the constants pi, tau and e`
+  const env = new Float64Array(names.length)
+  /** @param {string} source */
+  const one = (source) => {
+    const { step, used } = formula(source, names, 'chart()', about)
+    for (let i = args.length; i < names.length; i++) {
+      if (!used[i]) continue
+      const value = names[i] === 'time' && clock ? params.t : params[names[i]]
+      if (typeof value !== 'number') fail('chart()', `formula "${source}" uses the param '${names[i]}' as a number, got ${describe(value)}`)
+      env[i] = value
+    }
+    return step
+  }
+  /** @param {number} a @param {number} b @param {number} c */
+  const set = (a, b, c) => {
+    env[0] = a
+    if (args.length > 1) env[1] = b
+    if (args.length > 2) env[2] = c
+  }
+  if (typeof given === 'string') {
+    const step = one(given)
+    return (a, b, c) => (set(a, b, c), step(env))
+  }
+  if (Array.isArray(given)) {
+    const steps = given.map(one)
+    return (a, b, c) => {
+      set(a, b, c)
+      const out = Array(steps.length)
+      for (let i = 0; i < steps.length; i++) out[i] = steps[i](env)
+      return out
+    }
+  }
+  const keys = Object.keys(given), steps = keys.map((k) => one(given[k]))
+  return (a, b, c) => {
+    set(a, b, c)
+    /** @type {Record<string, number>} */
+    const out = {}
+    for (let i = 0; i < keys.length; i++) out[keys[i]] = steps[i](env)
+    return out
+  }
 }
 
 // y = fn(x, z): a height over the x-z grid - or { y, ...fields }, the fields kept on the row to colour
@@ -683,10 +772,17 @@ function paramRange(name, r) {
   return pair(name, r)
 }
 
-/** @param {string} name @param {any} r @returns {[number, number]} */
+/**
+ * A range's two ends - each a number, or a formula of numbers and constants as text ("2 * pi"), so
+ * that a range in JSON needn't spell π out.
+ * @param {string} name @param {any} r @returns {[number, number]}
+ */
 function pair(name, r) {
+  if (Array.isArray(r) && r.some((n) => typeof n === 'string')) {
+    r = r.map((n) => (typeof n === 'string' ? formula(n, [], 'chart()', `numbers and the constants pi, tau and e, in ${name}'s range`).step(NO_NAMES) : n))
+  }
   if (!Array.isArray(r) || r.length !== 2 || !r.every((n) => typeof n === 'number' && Number.isFinite(n)) || r[0] === r[1]) {
-    fail('chart()', `${name}'s range is two different numbers, such as [-3, 3], got ${describe(r)}`)
+    fail('chart()', `${name}'s range is two different numbers, such as [-3, 3] or [0, "2 * pi"], got ${describe(r)}`)
   }
   return /** @type {[number, number]} */ (r)
 }

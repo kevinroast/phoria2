@@ -1239,8 +1239,8 @@ A chart is a node with axes, ticks, grid walls, a legend and tooltips built in. 
   height; colour follows `y` unless `color` says otherwise:
   `chart({ mark: 'surface', data: rows, x: 'hour', z: 'day', y: 'load', color: { field: 'load', scale: { scheme: 'heat' } } })`.
 - **Charts of a function** - `fn` and the ranges to sample it over, in place of data; sampled into rows
-  (`hit.datum` is one), then drawn, coloured, tooltipped and tweened as any chart. JavaScript only - a
-  function isn't JSON.
+  (`hit.datum` is one), then drawn, coloured, tooltipped and tweened as any chart. `fn` is a
+  JavaScript function, or its formula as text (below) - which makes the chart JSON.
 
   ```js
   // a surface y = fn(x, z): ranges for x and z (x: [-3, 3], or { domain, title, axis }); y: [-1, 1] pins the value axis
@@ -1268,6 +1268,34 @@ A chart is a node with axes, ticks, grid walls, a legend and tooltips built in. 
   // time: true - fn gets the chart's clock as t, and only the mark is sampled again each frame (pin y)
   chart({ mark: 'surface', fn: (x, z, { t }) => Math.sin(Math.hypot(x, z) * 3 - t * 2), x: [-3, 3], z: [-3, 3], y: [-1, 1], time: true })
   ```
+
+  **`fn` as text** - a formula in place of the function, for a chart held as JSON (a saved spec, a
+  `<phoria-view>` description, a box a user types into). It is parsed, never run as code: safe from
+  any source, and fine under a content security policy that forbids eval.
+
+  ```js
+  chart({ mark: 'surface', fn: 'sin(a * x) * cos(z)', x: [-3, 3], z: [-3, 3], params: { a: 2 } })
+  chart({ mark: 'curve', fn: ['cos(t)', 't / 4', 'sin(t)'], t: [0, '12 * pi'] })     // a list: a point or a vector
+  chart({ mark: 'surface', fn: { y: 'hypot(x, z)', phase: 'atan2(z, x)' }, x: [-2, 2], z: [-2, 2], color: 'phase' })   // an object: fields
+  chart({ mark: 'surface', fn: 'sin(hypot(x, z) * 3 - t * 2)', x: [-3, 3], z: [-3, 3], y: [-1, 1], time: true })
+  ```
+
+  Its names are the arguments the function would take for that mark - `x`, `z` (a surface), `u`, `v`
+  (parametric), `t` (a curve), `x` (line, area, bar), `x`, `y`, `z` (vectors), `theta`, `phi`, `r`,
+  `y` (with `coords`) - then the names in `params`, and the constants `pi`, `tau`, `e`, `inf`.
+  With `time: true` the clock is `t` - `time` on a curve, whose own `t` is its range. A range's end
+  may be a formula of constants too: `u: [0, '2 * pi']`.
+  It knows `+ - * / %`, `^` for powers (`-x^2` is `-(x^2)`), `2x` for `2 * x`, comparisons and
+  `and` `or` `not` (giving 1 or 0), `test ? a : b`, and the functions `sin cos tan asin acos atan
+  atan2 sinh cosh tanh exp log ln log10 log2 sqrt cbrt pow abs sign floor ceil round trunc fract mod
+  min max hypot clamp mix step smoothstep if` (`log` is the natural logarithm). No `Math.`, no
+  strings, no statements. A mistake fails with its place and the fix:
+  `formula "sin(x) * cos(y)" at 14: 'y' isn't a name it knows - it knows x, z ...`.
+
+  `expression(text, args = ['x'])` (from `phoria2/charts`) is the same reader on its own, for a
+  page's own formula box: `const f = expression('a * sin(x) + z^2', ['x', 'z'])`, then
+  `f(1, 2, { a: 3 })` - its arguments in order, then its parameters by name - and `f.params`
+  (`['a']`) lists the names it needs, for a slider each. Wrap it in try/catch while the user types.
 
   `samples`: a number for every range or one each (`[64, 32]`); defaults 48 a side (surfaces), 64
   (parametric), 256 (curves), 9 (vector fields). Rows: surfaces `{ x, z, y }`, parametric

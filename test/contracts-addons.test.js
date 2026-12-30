@@ -89,7 +89,7 @@ contract('chart()', {
     frame: { value: false, read: (c) => c.children.some((n) => n.name === 'axes'), expect: false, bad: 'none', error: "'frame' is true (walls), false (none) or 'origin'" },
     time: { value: true, read: opt('time'), bad: 'yes', error: "'time' is true or false" },
     contours: { value: 6, read: (c) => c.spec.options.contours.count, expect: 6, bad: 'lots', error: "'contours' is true, a count" },
-    fn: { value: (x, z) => x + z, read: (c) => c.marks[0].geometry.vertexCount, expect: 48 * 48, bad: 'sin(x)', error: "'fn' is a function to plot", keep: false },
+    fn: { value: (x, z) => x + z, read: (c) => c.marks[0].geometry.vertexCount, expect: 48 * 48, bad: 5, error: "'fn' is a function to plot", keep: false },
     samples: { value: 9, read: (c) => c.marks[0].geometry.vertexCount, expect: 81, bad: 1, error: "'samples' is how many points" },
     params: { value: { a: 1 }, only: 'handed to fn - test/chart-functions.test.js', bad: 2, error: "'params' is an object", keep: false },
     t: { value: [0, 2], read: (c) => c.marks[0].data.at(-1).t, expect: 2, bad: [1, 1], error: "t's range is two different numbers" },

@@ -92,7 +92,7 @@ describe('function surfaces', () => {
     expect(() => normalise({ mark: 'surface', fn: wave, x: [0, 1], z: [0, 1], params: 2 })).toThrow("'params' is an object")
     expect(() => normalise({ mark: 'surface', fn: wave, x: [0, 1], z: [0, 1], y: 'height' })).toThrow('y on a chart of a function is its value')
     expect(() => normalise({ mark: 'point', fn: wave, x: [0, 1] })).toThrow("'fn' is plotted as mark: 'surface', 'curve', 'vector', 'line', 'area' or 'bar'")
-    expect(() => normalise({ mark: 'surface', fn: 'sin(x)', x: [0, 1], z: [0, 1] })).toThrow("'fn' is a function to plot")
+    expect(() => normalise({ mark: 'surface', fn: 5, x: [0, 1], z: [0, 1] })).toThrow("'fn' is a function to plot")
     expect(() => normalise({ mark: 'bar', data: [{ a: 1 }], x: 'a', y: 'a', samples: 9 })).toThrow("'samples' is for charts of a function")
   })
 })

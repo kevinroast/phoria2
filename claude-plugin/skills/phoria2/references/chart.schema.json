@@ -50,9 +50,9 @@
         "tooltip": { "$ref": "#/$defs/tooltip" }
       }
     },
-    "x": { "$ref": "#/$defs/channel", "description": "Position across the floor: categories (bands), numbers or dates." },
-    "y": { "$ref": "#/$defs/channel", "description": "Position up: the value axis for bars, lines, areas and surfaces. On a candle or box chart, a y without a field styles the value axis: { title, format, scale, axis }." },
-    "z": { "$ref": "#/$defs/channel", "description": "Position into the depth; leave out for a 2.5D chart in one row." },
+    "x": { "oneOf": [{ "$ref": "#/$defs/channel" }, { "$ref": "#/$defs/range" }], "description": "Position across the floor: categories (bands), numbers or dates. On a chart of a function (fn): the range to sample or show, [-3, 3]." },
+    "y": { "oneOf": [{ "$ref": "#/$defs/channel" }, { "$ref": "#/$defs/range" }], "description": "Position up: the value axis for bars, lines, areas and surfaces. On a candle or box chart, a y without a field styles the value axis: { title, format, scale, axis }. On a chart of a function (fn): the range to sample or show, [-3, 3]." },
+    "z": { "oneOf": [{ "$ref": "#/$defs/channel" }, { "$ref": "#/$defs/range" }], "description": "Position into the depth; leave out for a 2.5D chart in one row. On a chart of a function (fn): the range to sample or show, [-3, 3]." },
     "x2": { "$ref": "#/$defs/channel", "description": "Where a bar ends along x, x where it starts - bars span x to x2 on a number axis: a histogram's bins." },
     "y2": { "$ref": "#/$defs/channel", "description": "The other edge of an area (a band between y and y2 - a confidence interval), or where a bar starts (a bar floating from y2 to y)." },
     "color": {
@@ -109,9 +109,9 @@
     },
     "flat": { "type": "boolean", "description": "Lay a force-directed network out in a plane." },
     "coords": { "enum": ["cartesian", "polar", "cylindrical", "spherical"], "description": "Rows measured by angle, placed in curved coordinates: theta, phi and r (and y, for a cylinder's height or a polar surface's) name their fields. theta turns from +x towards +z, phi runs down from +y. A surface needs a full grid of its two directions; a polar curve is one path per series." },
-    "theta": { "$ref": "#/$defs/channel", "description": "The field of the angle round (azimuth), with coords." },
-    "phi": { "$ref": "#/$defs/channel", "description": "The field of the angle down from the top (polar angle), with coords: 'spherical'." },
-    "r": { "$ref": "#/$defs/channel", "description": "The field of the radius, with coords - scale: { domain: [lo, hi] } puts lo at the centre and hi on the outer ring (a dB floor)." },
+    "theta": { "oneOf": [{ "$ref": "#/$defs/channel" }, { "$ref": "#/$defs/range" }], "description": "The field of the angle round (azimuth), with coords. With fn: the range it is sampled over." },
+    "phi": { "oneOf": [{ "$ref": "#/$defs/channel" }, { "$ref": "#/$defs/range" }], "description": "The field of the angle down from the top (polar angle), with coords: 'spherical'. With fn: the range it is sampled over." },
+    "r": { "oneOf": [{ "$ref": "#/$defs/channel" }, { "$ref": "#/$defs/range" }], "description": "The field of the radius, with coords - scale: { domain: [lo, hi] } puts lo at the centre and hi on the outer ring (a dB floor). With fn: the range it is sampled over." },
     "angles": {
       "description": "The units of theta and phi (default radians) - or { units, zero, clockwise }: also where theta 0 points (right, the default; top, left or bottom) and whether theta turns clockwise, as a datasheet draws it.",
       "oneOf": [
@@ -119,6 +119,21 @@
         { "type": "object", "additionalProperties": false, "properties": { "units": { "enum": ["radians", "degrees"] }, "zero": { "enum": ["right", "top", "left", "bottom"] }, "clockwise": { "type": "boolean" } } }
       ]
     },
+    "fn": {
+      "description": "A function to plot in place of data, as a formula in text: its names are the arguments for the mark - x and z for a surface (y = fn), u and v for a parametric surface, t for a curve, x for a line, area or bar, x, y and z for a vector field, the angles with coords - then the names in params, the constants pi, tau and e, and time (with time: true). It knows + - * / % ^, 2x for 2 * x, comparisons, and / or / not, test ? a : b, and sin cos tan asin acos atan atan2 sinh cosh tanh exp log (natural) ln log10 log2 sqrt cbrt pow abs sign floor ceil round trunc fract mod min max hypot clamp mix step smoothstep if. A list of formulas is a point or a vector, [x, y, z]; an object of them is fields on each row, { y, phase }.",
+      "oneOf": [
+        { "type": "string", "examples": ["sin(a * x) * cos(z)"] },
+        { "type": "array", "items": { "type": "string" }, "minItems": 1, "examples": [["cos(t)", "t / 4", "sin(t)"]] },
+        { "type": "object", "additionalProperties": { "type": "string" }, "minProperties": 1 }
+      ]
+    },
+    "samples": { "description": "With fn: how many samples along each range - one number for all, or one each.", "oneOf": [{ "type": "integer", "minimum": 1 }, { "type": "array", "items": { "type": "integer", "minimum": 1 } }] },
+    "params": { "type": "object", "description": "With fn: named numbers the formula can use, such as { \"a\": 2 } - a change of them tweens the chart to its new shape." },
+    "t": { "$ref": "#/$defs/range", "description": "With fn: the range a curve is sampled over." },
+    "u": { "$ref": "#/$defs/range", "description": "With fn: a parametric surface's first range." },
+    "v": { "$ref": "#/$defs/range", "description": "With fn: a parametric surface's second range." },
+    "rule": { "enum": ["left", "mid", "right"], "description": "With fn and mark: 'bar' (a Riemann sum): where each rectangle takes its height." },
+    "time": { "type": "boolean", "description": "With fn: the chart's clock is the param t (and the name time), and the mark is sampled again each frame." },
     "equal": { "type": "boolean", "description": "The same units on x, y and z, so shapes keep their proportions (a sphere stays round). Default: on for curves, parametric surfaces and vector fields." },
     "frame": { "description": "true: grid walls and tick labels (default); false: none - a shape on its own; \"origin\": axes through zero with arrowheads, as on a blackboard.", "oneOf": [{ "type": "boolean" }, { "const": "origin" }] },
     "contours": {
@@ -183,6 +198,11 @@
     "pickable": { "type": "boolean" }
   },
   "$defs": {
+    "range": {
+      "type": "array", "minItems": 2, "maxItems": 2,
+      "items": { "oneOf": [{ "type": "number" }, { "type": "string", "description": "A formula of numbers and constants, such as \"2 * pi\"." }] },
+      "description": "Two different ends, such as [-3, 3] or [0, \"2 * pi\"]."
+    },
     "markName": { "enum": ["bar", "point", "line", "area", "surface", "curve", "vector", "network", "candle", "box"] },
     "vec3": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
     "ruleValue": {
