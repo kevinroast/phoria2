@@ -429,16 +429,26 @@ describe('a View reusing its draw items', () => {
     /** @type {Set<any>} */
     const known = new Set()
     let fresh = 0, picks = 0
+    // the pick that is out: its answer is waited for before the next frame, whatever the machine's
+    // timers do - left to them, a slow run holds a pick across more frames than any before it, and a
+    // new set of items is rightly made then (frames held by a pick: the test above)
+    /** @type {Promise<any> | null} */
+    let out = null
     const pickAsync = view.renderer.pickAsync.bind(view.renderer)
     view.renderer.pickAsync = (frame, x, y) => {
       const request = pickAsync(frame, x, y)
-      if (request) picks++
+      if (request) { picks++; out = request }
       return request
     }
     for (let i = 0; i < 60; i++) {
       view.canvas.dispatch('pointermove', { clientX: 100 + (i % 20) * 5, clientY: 75 })
       page.frame((clock += 16))
       await new Promise((r) => setTimeout(r, 4))
+      if (out) {
+        await out
+        await Promise.resolve()
+        out = null
+      }
       // once it has settled: every item drawn is one seen before
       for (const item of /** @type {any} */ (view.lastFrame).opaque) {
         if (i >= 20 && !known.has(item)) fresh++
