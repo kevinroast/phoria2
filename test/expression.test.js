@@ -191,3 +191,41 @@ describe('a chart of a function given as text', () => {
     expect(() => plot.update({ fn: 'x^' })).toThrow(/formula "x\^" at 3 \(the end\)/)
   })
 })
+
+describe('a formula sampled fast', () => {
+  it('gives the same numbers by its quick steps as by the plain ones', async () => {
+    const { formula } = await import('../src/charts/expression.js')
+    const names = ['x', 'y', 'a']
+    const cases = ['x^2', 'x^3', 'x^4', 'x^2.5', '(x + y)^2', '(x - y)^3', 'x + 2', '2 + x', 'x - 2', '2 - x', 'x * 3', '3 * x', 'x / 4', '4 / x',
+      'sin(x) + y', 'y + sin(x)', 'sin(x) - y', 'y - sin(x)', 'sin(x) * y', 'y * sin(x)', 'sin(x) / y', 'y / sin(x)',
+      'a * sin(x) + a^2 * y', '1 / ((x - a * sin(a))^2 + y^2) - a', '-x^2', '2^x', '(x > y) + a']
+    const js = [(x) => x * x, (x) => x * x * x, (x) => x * x * x * x, (x) => Math.pow(x, 2.5), (x, y) => (x + y) ** 2, (x, y) => (x - y) ** 3, (x) => x + 2, (x) => 2 + x, (x) => x - 2,
+      (x) => 2 - x, (x) => x * 3, (x) => 3 * x, (x) => x / 4, (x) => 4 / x,
+      (x, y) => Math.sin(x) + y, (x, y) => y + Math.sin(x), (x, y) => Math.sin(x) - y, (x, y) => y - Math.sin(x), (x, y) => Math.sin(x) * y, (x, y) => y * Math.sin(x),
+      (x, y) => Math.sin(x) / y, (x, y) => y / Math.sin(x),
+      (x, y, a) => a * Math.sin(x) + a * a * y, (x, y, a) => 1 / ((x - a * Math.sin(a)) ** 2 + y * y) - a, (x) => -(x * x), (x) => 2 ** x, (x, y, a) => +(x > y) + a]
+    for (const [n, source] of cases.entries()) {
+      // the param read each time, and fixed ahead as a chart's are: the same either way
+      const free = formula(source, names, 'test').step, held = formula(source, names, 'test', undefined, (i) => (i === 2 ? 1.7 : undefined)).step
+      for (const [x, y] of [[0.3, 1.9], [-2.5, 0.4], [7, -3], [1.1, 1.1]]) {
+        const env = Float64Array.of(x, y, 1.7), want = js[n](x, y, 1.7)
+        // no value (a negative number to a fractional power) is no value both ways
+        if (Number.isNaN(want)) {
+          expect([free(env), held(env)], source).toEqual([NaN, NaN])
+          continue
+        }
+        expect(free(env), source).toBeCloseTo(want, 10)
+        expect(held(env), source).toBeCloseTo(want, 10)
+      }
+    }
+  })
+
+  it('reads a fixed param once: a later change to the array is not seen, and one not fixed still is', async () => {
+    const { formula } = await import('../src/charts/expression.js')
+    const { step } = formula('a * x + b', ['x', 'a', 'b'], 'test', undefined, (i) => (i === 1 ? 3 : undefined))
+    const env = Float64Array.of(2, 100, 5)
+    expect(step(env)).toBe(11)
+    env[2] = 6
+    expect(step(env)).toBe(12)
+  })
+})

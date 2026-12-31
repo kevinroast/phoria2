@@ -629,6 +629,7 @@ export class Chart extends Group {
       // the new normals go with the new rows (the mark reads them from the spec, in the rows' order)
       const spec = /** @type {ReturnType<typeof normalise>} */ (this.#spec)
       spec.normals = sampled.normals
+      spec.mesh = sampled.mesh ?? null
       const target = this.#mark.layout(this.#visible(sampled.input.data), sampled.input.data)
       this.#tween = null
       this.#draw(target.state, target, target)

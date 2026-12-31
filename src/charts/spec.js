@@ -76,7 +76,7 @@ export const CHANNEL_HINTS = {
  * @param {Record<string, any>} input the spec as written
  * @returns {{ mark: Mark, rows: any[], links: any[], fields: string[], channels: Record<string, Channel>,
  *   tooltip: Channel[] | ((hit: any) => any) | null, link: Record<string, Channel>, options: Record<string, any>,
- *   grid: { nx: number, nz: number } | null, normals: Float32Array | null, coords: string | null,
+ *   grid: { nx: number, nz: number } | null, mesh: { indices: Uint32Array } | null, normals: Float32Array | null, coords: string | null,
  *   rings: import('./functions.js').Rings | null, about: string | null }}
  */
 export function normalise(input) {
@@ -209,7 +209,7 @@ export function normalise(input) {
   if (options.stack && summary) {
     fail('chart()', mark === 'candle' ? "candles don't stack - each is drawn from its own open, high, low and close" : "box plots don't stack - each is drawn from its own min, q1, median, q3 and max")
   }
-  return { mark, rows, links, fields, channels, tooltip, link, options, grid: sampled?.grid ?? null, normals: sampled?.normals ?? null, coords: sampled?.coords ?? null, rings: sampled?.rings ?? null, about: sampled?.about ?? null }
+  return { mark, rows, links, fields, channels, tooltip, link, options, grid: sampled?.grid ?? null, mesh: sampled?.mesh ?? null, normals: sampled?.normals ?? null, coords: sampled?.coords ?? null, rings: sampled?.rings ?? null, about: sampled?.about ?? null }
 }
 
 /**

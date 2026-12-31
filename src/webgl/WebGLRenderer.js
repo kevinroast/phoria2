@@ -1646,7 +1646,10 @@ export class WebGLRenderer {
     // drawing's outline - shows whole rather than fighting it pixel by pixel (off again after the run
     // of draws - #endDraws)
     gs.set(gl.POLYGON_OFFSET_FILL, true)
-    gs.polygonOffset(1, 2)
+    // a two-sided surface by a fixed amount only, not by its slope as well: where it turns away from
+    // the eye its near and far sides meet edge-on at different slopes, and the steeper - often the
+    // near one - would be put behind the other: specks of the far side, lit as an inside, along the rim
+    gs.polygonOffset(material.doubleSided && !side ? 0 : 1, 2)
     // a mirroring transform (negative scale), the node's or an instance's own, reverses the winding -
     // which also says which side is the back, for double-sided materials
     this.info.triangles += this.#gpu.resources.drawWound(program, geometry, instances, worldMatrix, this.#setFront, material.anisotropy > 0 && !material.unlit)

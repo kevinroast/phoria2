@@ -8,6 +8,7 @@
 //     chart({ mark: 'vector', fn: (x, y, z) => [-z, 0, x], x: [-2, 2], z: [-2, 2] })
 //     chart({ mark: 'area', fn: (x) => Math.sin(x), x: [0, Math.PI] })      // or [y, y2]: between two curves
 //     chart({ mark: 'bar', fn: (x) => x * x, x: [0, 2], samples: 8 })       // a Riemann sum
+//     chart({ mark: 'surface', fn: (x, y, z) => x * x + y * y + z * z, level: 1, x: [-1.5, 1.5] })   // where fn is 1: a sphere
 //
 // fn can be text instead - a formula, a list of them or an object of them - so that such a chart is
 // JSON (expression.js): its names are the arguments the function would take, and the chart's params
@@ -27,10 +28,11 @@
 //     chart({ mark: 'surface', coords: 'spherical', data, theta: 'azimuth', phi: 'polar', r: 'gain', angles: 'degrees' })
 import { describe, fail } from '../validate.js'
 import { formula } from './expression.js'
+import { cutGrid, sampleGrid } from './isosurface.js'
 
 // the options a chart of a function adds: its function, how finely to sample it, its parameters,
 // and the ranges of the parameters that aren't axes
-export const FUNCTION_OPTIONS = ['fn', 'samples', 'params', 't', 'u', 'v', 'coords', 'theta', 'phi', 'r', 'angles', 'rule']
+export const FUNCTION_OPTIONS = ['fn', 'samples', 'params', 't', 'u', 'v', 'coords', 'theta', 'phi', 'r', 'angles', 'rule', 'level']
 // those a chart of data takes too, in curved coordinates - theta, phi and r name its fields
 export const CURVED_OPTIONS = ['coords', 'theta', 'phi', 'r', 'angles']
 
@@ -61,7 +63,7 @@ const CURVED = {
 }
 
 // enough for smooth plots at a steady frame rate - the normals come from fn, so shading stays smooth at these
-const DEFAULT_SAMPLES = { surface: 48, parametric: 64, curve: 256, vector: 9, graph: 200, bar: 10 }
+const DEFAULT_SAMPLES = { surface: 48, parametric: 64, curve: 256, vector: 9, graph: 200, bar: 10, level: 40 }
 // where a Riemann sum's rectangle takes its height: its left end, its middle or its right end
 const RULES = { left: 0, mid: 0.5, right: 1 }
 
@@ -73,6 +75,8 @@ const MAX_SAMPLES = 250_000
  * @typedef {object} Sampled
  * @property {Record<string, any>} input
  * @property {{ nx: number, nz: number } | null} grid rows in grid order, z (or v) across and x (or u) along
+ * @property {{ indices: Uint32Array } | null} [mesh] the triangles between the rows, three a triangle, for a
+ *   surface that isn't a grid: the surface where fn is at a level
  * @property {Float32Array | null} normals a surface's normals, three numbers a row in the rows' order
  *   and in data units, from fn by central differences - so shading follows the function rather than
  *   the triangles between samples. Each faces the way the grid's triangles do: across x along, in
@@ -105,7 +109,7 @@ const MAX_SAMPLES = 250_000
  * @returns {Sampled}
  */
 export function sampleFunction(input) {
-  const { fn: given, samples, params, t, u, v, coords, theta, phi, r, angles: units, rule, ...rest } = input
+  const { fn: given, samples, params, t, u, v, coords, theta, phi, r, angles: units, rule, level, ...rest } = input
   const mark = typeof input.mark === 'object' && input.mark ? input.mark.type : input.mark
   const text = isText(given)
   if (typeof given !== 'function' && !text) {
@@ -117,8 +121,8 @@ export function sampleFunction(input) {
   }
   const p = params ?? {}
   // text is read against the names this kind of chart calls fn with; a kind that takes no fn fails below
-  const names = text ? argumentsOf(mark, coords, u !== undefined || v !== undefined) : null
-  const fn = /** @type {(...v: any[]) => any} */ (names ? fromText(given, names, p) : text ? () => 0 : given)
+  const names = text ? argumentsOf(mark, coords, u !== undefined || v !== undefined, level !== undefined) : null
+  const fn = /** @type {(...v: any[]) => any} */ (names ? fromText(given, names, p, mark === 'surface' && level === undefined && names[0] === 'x' ? " (a surface's height is y = fn(x, z) - for the surface where fn(x, y, z) is one value, add level: 0)" : '') : text ? () => 0 : given)
   // fn called directly, with its params last - nothing is allocated for a call, as a surface makes
   // thousands of calls a frame when it moves with time
   const call1 = (/** @type {number} */ a) => fn(a, p)
@@ -128,6 +132,12 @@ export function sampleFunction(input) {
     fail('chart()', `'coords' is 'cartesian' (the default), 'polar', 'cylindrical' or 'spherical', got ${describe(coords)}`)
   }
   const curved = coords !== undefined && coords !== 'cartesian' ? coords : null
+  if (level !== undefined) {
+    if (mark !== 'surface' || curved) fail('chart()', `'level' is the value a surface is drawn at - fn(x, y, z) = level, with mark: 'surface'${curved ? ' and no coords' : `, not ${describe(mark)}`}`)
+    const other = ['t', 'u', 'v'].filter((k) => input[k] !== undefined)
+    if (other.length) fail('chart()', `a surface at a level is over x, y and z - fn(x, y, z) = level - not ${other.join(' or ')}`)
+    return levelSurface(rest, call3, samples, level)
+  }
   const angles = { theta, phi, r }
   const turns = anglesOf(units)
   if (!curved) {
@@ -182,10 +192,11 @@ function isText(fn) {
 /**
  * The names of the arguments a chart of this kind calls fn with, in order - what a formula can use,
  * beside the chart's params. Null for a kind that takes no fn.
- * @param {any} mark @param {any} coords @param {boolean} uv @returns {string[] | null}
+ * @param {any} mark @param {any} coords @param {boolean} uv @param {boolean} level @returns {string[] | null}
  */
-function argumentsOf(mark, coords, uv) {
+function argumentsOf(mark, coords, uv, level) {
   const curved = coords !== undefined && coords !== 'cartesian' ? coords : null
+  if (level) return mark === 'surface' && !curved ? ['x', 'y', 'z'] : null
   if (curved) return mark === 'curve' ? ['theta'] : mark === 'surface' && CURVED[curved] ? [CURVED[curved].along, CURVED[curved].across] : null
   if (mark === 'surface') return uv ? ['u', 'v'] : ['x', 'z']
   if (mark === 'curve') return ['t']
@@ -199,17 +210,24 @@ function argumentsOf(mark, coords, uv) {
  * which a curve's own t hides). The params' values are read here, once: the function made is for
  * this sampling, and is made again (from trees already read) for the next.
  * @param {string | string[] | Record<string, string>} given @param {string[]} args @param {Record<string, any>} params
+ * @param {string} [more] more to say about the names, where a formula uses one that isn't there
  * @returns {(a: number, b: number, c: number) => any}
  */
-function fromText(given, args, params) {
+function fromText(given, args, params, more = '') {
   const extra = Object.keys(params).filter((k) => !args.includes(k))
   const clock = params.t !== undefined && params.time === undefined && !args.includes('time')
   const names = [...args, ...extra, ...(clock ? ['time'] : [])]
-  const about = `${args.join(', ')}${extra.length ? `, and the params ${extra.join(', ')}` : " (and no params - give others in params: { a: 2 })"}, the constants pi, tau and e`
+  const about = `${args.join(', ')}${extra.length ? `, and the params ${extra.join(', ')}` : " (and no params - give others in params: { a: 2 })"}, the constants pi, tau and e${more}`
   const env = new Float64Array(names.length)
   /** @param {string} source */
   const one = (source) => {
-    const { step, used } = formula(source, names, 'chart()', about)
+    // the params are numbers that stay as they are while this samples: every part made of them alone
+    // (a * sin(t)) is worked out once, here, not at each of thousands of samples
+    const { step, used } = formula(source, names, 'chart()', about, (i) => {
+      if (i < args.length) return undefined
+      const value = names[i] === 'time' && clock ? params.t : params[names[i]]
+      return typeof value === 'number' ? value : undefined
+    })
     for (let i = args.length; i < names.length; i++) {
       if (!used[i]) continue
       const value = names[i] === 'time' && clock ? params.t : params[names[i]]
@@ -316,6 +334,42 @@ function parametric(spec, call, samples, u, v) {
     }
   }
   return { input: { ...spec, data: rows, ...pointChannels(spec) }, grid: { nx: nu, nz: nv }, normals, coords: null, about: `a parametric surface, ${nu} × ${nv} samples`, equal: true }
+}
+
+// fn(x, y, z) = level: the surface where a function of space takes one value - a sphere, blobs that
+// merge, an orbital. Its rows are the corners of its triangles, which aren't a grid: mesh says how
+// they join. x's range is needed; y's and z's are x's where left out, the box a cube.
+/** @param {Record<string, any>} spec @param {(a: number, b: number, c: number) => any} call @param {any} samples @param {any} level @returns {Sampled} */
+function levelSurface(spec, call, samples, level) {
+  if (typeof level !== 'number' || !Number.isFinite(level)) fail('chart()', `'level' is the value the surface is drawn at - fn(x, y, z) = level - a number such as 0, got ${describe(level)}`)
+  const xr = /** @type {[number, number]} */ (axisRange(spec, 'x', true))
+  const yr = axisRange(spec, 'y', false) ?? xr, zr = axisRange(spec, 'z', false) ?? xr
+  const n = counts(samples, 3, DEFAULT_SAMPLES.level)
+  const grid = sampleGrid(call, [xr, yr, zr], n, (v, x, y, z) => {
+    // not a number where fn has no value (a root of a negative) leaves the surface open there; anything else is a mistake
+    if (typeof v !== 'number') fail('chart()', `fn gave ${describe(v)} at x ${round(x)}, y ${round(y)}, z ${round(z)} - with a level, fn(x, y, z) returns one number`)
+    return v
+  })
+  const cut = cutGrid(grid.values, grid.nx, grid.ny, grid.nz, level, grid.from, grid.step)
+  const rows = Array(cut.positions.length / 3)
+  for (let i = 0; i < rows.length; i++) rows[i] = { x: cut.positions[i * 3], y: cut.positions[i * 3 + 1], z: cut.positions[i * 3 + 2] }
+  if (!rows.length) fail('chart()', `fn is never ${level} in the box sampled (x ${xr.join(' to ')}, y ${yr.join(' to ')}, z ${zr.join(' to ')}) - it runs from ${round(least(grid.values))} to ${round(most(grid.values))} there: give a level between those, or other ranges`)
+  // every axis pinned to the box sampled, so a change of level or params shows as the shape changing in a box that stays put
+  const pinned = { ...spec, x: spec.x, y: spec.y ?? [...yr], z: spec.z ?? [...zr] }
+  return { input: { ...spec, data: rows, ...pointChannels(pinned) }, grid: null, mesh: { indices: cut.indices }, normals: cut.normals, coords: null, about: `the surface where fn(x, y, z) = ${level}, ${n.join(' × ')} samples, ${cut.indices.length / 3} triangles`, equal: true }
+}
+
+/** @param {ArrayLike<number>} values */
+function least(values) {
+  let low = Infinity
+  for (let i = 0; i < values.length; i++) if (values[i] < low) low = values[i]
+  return low
+}
+/** @param {ArrayLike<number>} values */
+function most(values) {
+  let high = -Infinity
+  for (let i = 0; i < values.length; i++) if (values[i] > high) high = values[i]
+  return high
 }
 
 // [x, y, z] = fn(t): a path through space, in order of t

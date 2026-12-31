@@ -120,7 +120,7 @@
       ]
     },
     "fn": {
-      "description": "A function to plot in place of data, as a formula in text: its names are the arguments for the mark - x and z for a surface (y = fn), u and v for a parametric surface, t for a curve, x for a line, area or bar, x, y and z for a vector field, the angles with coords - then the names in params, the constants pi, tau and e, and time (with time: true). It knows + - * / % ^, 2x for 2 * x, comparisons, and / or / not, test ? a : b, and sin cos tan asin acos atan atan2 sinh cosh tanh exp log (natural) ln log10 log2 sqrt cbrt pow abs sign floor ceil round trunc fract mod min max hypot clamp mix step smoothstep if. A list of formulas is a point or a vector, [x, y, z]; an object of them is fields on each row, { y, phase }.",
+      "description": "A function to plot in place of data, as a formula in text: its names are the arguments for the mark - x and z for a surface (y = fn), x, y and z for a surface at a level, u and v for a parametric surface, t for a curve, x for a line, area or bar, x, y and z for a vector field, the angles with coords - then the names in params, the constants pi, tau and e, and time (with time: true). It knows + - * / % ^, 2x for 2 * x, comparisons, and / or / not, test ? a : b, and sin cos tan asin acos atan atan2 sinh cosh tanh exp log (natural) ln log10 log2 sqrt cbrt pow abs sign floor ceil round trunc fract mod min max hypot clamp mix step smoothstep if. A list of formulas is a point or a vector, [x, y, z]; an object of them is fields on each row, { y, phase }.",
       "oneOf": [
         { "type": "string", "examples": ["sin(a * x) * cos(z)"] },
         { "type": "array", "items": { "type": "string" }, "minItems": 1, "examples": [["cos(t)", "t / 4", "sin(t)"]] },
@@ -132,6 +132,7 @@
     "t": { "$ref": "#/$defs/range", "description": "With fn: the range a curve is sampled over." },
     "u": { "$ref": "#/$defs/range", "description": "With fn: a parametric surface's first range." },
     "v": { "$ref": "#/$defs/range", "description": "With fn: a parametric surface's second range." },
+    "level": { "type": "number", "description": "With fn and mark: 'surface': draw the surface where fn(x, y, z) is this value (an isosurface) - x^2 + y^2 + z^2 at level 1 is a sphere. Needs x's range; y's and z's are x's where left out. samples (default 40) is a side of the grid it is found on." },
     "rule": { "enum": ["left", "mid", "right"], "description": "With fn and mark: 'bar' (a Riemann sum): where each rectangle takes its height." },
     "time": { "type": "boolean", "description": "With fn: the chart's clock is the param t (and the name time), and the mark is sampled again each frame." },
     "equal": { "type": "boolean", "description": "The same units on x, y and z, so shapes keep their proportions (a sphere stays round). Default: on for curves, parametric surfaces and vector fields." },

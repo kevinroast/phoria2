@@ -236,35 +236,47 @@ const BINARY = {
  * @param {Tree} tree
  * @param {(name: string, at: number) => number} slot where a name's value is in that array - it fails for a name it doesn't know
  * @param {(at: number, problem: string) => never} wrong
- * @returns {{ step: Step, constant: boolean }}
+ * @param {(i: number) => number | undefined} [fixed] the value of a name that won't change while the
+ *   step is in use (a chart's params while it samples): read here, once, as a number is
+ * @returns {{ step: Step, constant: boolean, value?: number, slot?: number }} value: what a constant
+ *   part comes to; slot: the place of a part that is one name alone
  */
-function compile(tree, slot, wrong) {
-  /** @param {Step} step @param {boolean} constant */
+function compile(tree, slot, wrong, fixed) {
+  /** @param {Step} step @param {boolean} constant @returns {{ step: Step, constant: boolean, value?: number }} */
   const made = (step, constant) => {
     if (!constant) return { step, constant }
     const value = step(NONE)
-    return { step: () => value, constant }
+    return { step: () => value, constant, value }
   }
   switch (tree.type) {
     case 'number': {
       const { value } = tree
-      return { step: () => value, constant: true }
+      return { step: () => value, constant: true, value }
     }
     case 'name': {
       const i = slot(tree.name, tree.at)
       if (i < 0) {
         const value = CONSTANTS[tree.name]
-        return { step: () => value, constant: true }
+        return { step: () => value, constant: true, value }
       }
-      return { step: (env) => env[i], constant: false }
+      const value = fixed?.(i)
+      if (value !== undefined) return { step: () => value, constant: true, value }
+      return { step: (env) => env[i], constant: false, slot: i }
     }
     case 'unary': {
-      const { step: arg, constant } = compile(tree.arg, slot, wrong)
+      const { step: arg, constant } = compile(tree.arg, slot, wrong, fixed)
       return made(tree.op === '-' ? (env) => -arg(env) : (env) => +!arg(env), constant)
     }
     case 'binary': {
-      const { step: a, constant: ca } = compile(tree.left, slot, wrong), { step: b, constant: cb } = compile(tree.right, slot, wrong)
+      const left = compile(tree.left, slot, wrong, fixed), right = compile(tree.right, slot, wrong, fixed)
+      const { step: a, constant: ca } = left, { step: b, constant: cb } = right
       const constant = ca && cb
+      // a formula is sampled thousands of times a frame, a call for every part each time: the commonest
+      // shapes - a part and a number, a part and a name, a small whole power - are one call, not two or three
+      if (!constant) {
+        const quick = quickly(tree.op, left, right)
+        if (quick) return { step: quick, constant: false }
+      }
       // and, or: 1 or 0, the right side only worked out if it is needed
       if (tree.op === '&&') return made((env) => +(a(env) !== 0 && b(env) !== 0), constant)
       if (tree.op === '||') return made((env) => +(a(env) !== 0 || b(env) !== 0), constant)
@@ -277,7 +289,7 @@ function compile(tree, slot, wrong) {
       return made((env) => op(a(env), b(env)), constant)
     }
     case 'if': {
-      const test = compile(tree.test, slot, wrong), then = compile(tree.then, slot, wrong), otherwise = compile(tree.otherwise, slot, wrong)
+      const test = compile(tree.test, slot, wrong, fixed), then = compile(tree.then, slot, wrong, fixed), otherwise = compile(tree.otherwise, slot, wrong, fixed)
       const t = test.step, a = then.step, b = otherwise.step
       return made((env) => (t(env) !== 0 ? a(env) : b(env)), test.constant && then.constant && otherwise.constant)
     }
@@ -290,7 +302,7 @@ function compile(tree, slot, wrong) {
       const [least, most, fn] = entry
       const n = tree.args.length
       if (n < least || n > most) wrong(tree.at, `${tree.name}() takes ${least === most ? least : `${least} to ${most}`} value${most === 1 ? '' : 's'}, got ${n}`)
-      const parts = tree.args.map((arg) => compile(arg, slot, wrong))
+      const parts = tree.args.map((arg) => compile(arg, slot, wrong, fixed))
       const constant = parts.every((p) => p.constant)
       const [a, b, c] = parts.map((p) => p.step)
       // if() works out only the side it takes, as ? : does
@@ -308,6 +320,43 @@ function compile(tree, slot, wrong) {
 }
 const NONE = new Float64Array(0)
 
+/**
+ * One step for a + - * / or ^ whose side is a number or a single name, where there is one - else null.
+ * @param {string} op
+ * @param {{ step: Step, constant: boolean, value?: number, slot?: number }} left
+ * @param {{ step: Step, constant: boolean, value?: number, slot?: number }} right
+ * @returns {Step | null}
+ */
+function quickly(op, left, right) {
+  const a = left.step, b = right.step
+  if (op === '^') {
+    if (!right.constant) return null
+    const k = /** @type {number} */ (right.value)
+    if (k === 2) return left.slot !== undefined ? ((i) => (/** @type {Float64Array} */ env) => env[i] * env[i])(left.slot) : (env) => { const v = a(env); return v * v }
+    if (k === 3) return (env) => { const v = a(env); return v * v * v }
+    if (k === 4) return (env) => { const v = a(env), w = v * v; return w * w }
+    return (env) => Math.pow(a(env), k)
+  }
+  if (op !== '+' && op !== '-' && op !== '*' && op !== '/') return null
+  if (right.constant) {
+    const k = /** @type {number} */ (right.value)
+    return op === '+' ? (env) => a(env) + k : op === '-' ? (env) => a(env) - k : op === '*' ? (env) => a(env) * k : (env) => a(env) / k
+  }
+  if (left.constant) {
+    const k = /** @type {number} */ (left.value)
+    return op === '+' ? (env) => k + b(env) : op === '-' ? (env) => k - b(env) : op === '*' ? (env) => k * b(env) : (env) => k / b(env)
+  }
+  if (right.slot !== undefined) {
+    const i = right.slot
+    return op === '+' ? (env) => a(env) + env[i] : op === '-' ? (env) => a(env) - env[i] : op === '*' ? (env) => a(env) * env[i] : (env) => a(env) / env[i]
+  }
+  if (left.slot !== undefined) {
+    const i = left.slot
+    return op === '+' ? (env) => env[i] + b(env) : op === '-' ? (env) => env[i] - b(env) : op === '*' ? (env) => env[i] * b(env) : (env) => env[i] / b(env)
+  }
+  return null
+}
+
 // trees already read, by their text: a chart that moves with time asks for its formula again every
 // frame. Emptied when it fills, which a page's handful of formulas never reaches - text typed into a
 // box, a new one at each key, does
@@ -324,9 +373,12 @@ const MAX_TREES = 200
  *   name here hides a constant of the same name (e, pi)
  * @param {string} owner whose error it is
  * @param {string} [about] what the names are, for the error on one it doesn't know: 'x and z, and the chart's params'
+ * @param {(i: number) => number | undefined} [fixed] the value of the i-th name, where it is a number
+ *   that won't change while the step is used - a chart's params, set before it samples. Every part
+ *   made of those and numbers is then worked out once, here, and not at each sample
  * @returns {{ step: Step, used: boolean[] }} used: which of the names the formula reads
  */
-export function formula(source, names, owner, about) {
+export function formula(source, names, owner, about, fixed) {
   if (typeof source !== 'string') fail(owner, `a formula is a string, such as "sin(x) * cos(z)", got ${describe(source)}`)
   if (source.length > MAX_LENGTH) fail(owner, `a formula is at most ${MAX_LENGTH} characters, got ${source.length}`)
   if (!source.trim()) fail(owner, 'a formula is empty - give it a value, such as "sin(x)"')
@@ -351,7 +403,7 @@ export function formula(source, names, owner, about) {
       : Object.hasOwn(FUNCTIONS, name) ? ` - ${name} is a function: ${name}(${names[0] ?? 'x'})`
         : name.length > 2 ? didYouMean(name, known) : ''
     return wrong(at, `'${name}' isn't a name it knows${hint || ` - it knows ${about ?? known.join(', ')}`}`)
-  }, wrong)
+  }, wrong, fixed)
   return { step, used }
 }
 

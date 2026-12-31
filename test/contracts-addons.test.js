@@ -39,6 +39,8 @@ const makeChart = (o) => {
   if (keys.some((k) => k in FIVE)) return chart({ mark: 'box', data: spreads, x: 's', ...FIVE, transition: false, ...o })
   if (keys.includes('x2')) return chart({ mark: 'bar', data: bins, x: 'from', y: 'n', transition: false, ...o })
   if (keys.includes('y2')) return chart({ mark: 'area', data: band, x: 'day', y: 'high', transition: false, ...o })
+  // the surface where a function of x, y and z is at a level
+  if (keys.includes('level')) return chart({ mark: 'surface', fn: (x, y, z) => x * x + y * y + z * z, x: [-1.5, 1.5], samples: 10, transition: false, ...o })
   if (keys.includes('rule')) return chart({ mark: 'bar', fn: (x) => x, x: [0, 1], samples: 4, transition: false, ...o })
   // curved coordinates: a sphere, or a polar surface for r
   if (keys.includes('r')) return chart({ mark: 'surface', coords: 'polar', fn: (r) => r, samples: 8, transition: false, ...o })
@@ -105,6 +107,7 @@ contract('chart()', {
     z: { value: 'region', read: channel('z'), bad: 'nofield', error: "isn't in the data" },
     x2: { value: 'to', read: (c) => c.marks[0].count && c.scales.x?.domain, expect: [0, 4], bad: 'nofield', error: "isn't in the data" },
     y2: { value: 'low', read: (c) => c.scales.y?.domain[0], expect: 2, bad: 'nofield', error: "isn't in the data" },
+    level: { value: 1, only: 'the surface it cuts - test/isosurface.test.js', bad: '1', error: "'level' is the value the surface is drawn at" },
     rule: { value: 'left', read: (c) => c.marks[0].data.map((r) => r.at), expect: [0, 0.25, 0.5, 0.75], bad: 'trapezoid', error: "'rule' is 'left', 'mid' (the default) or 'right'" },
     color: { value: 'region', read: channel('color'), bad: 'nofield', error: "isn't in the data" },
     size: { value: 'sales', read: channel('size'), bad: 'nofield', error: "isn't in the data" },

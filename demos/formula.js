@@ -51,6 +51,20 @@ const KINDS = {
       'torus knot': { fn: ['(2 + cos(b * t)) * cos(a * t)', 'sin(b * t)', '(2 + cos(b * t)) * sin(a * t)'], params: { a: 2, b: 7 } },
     },
   },
+  isosurface: {
+    // the surface where the formula is 0: x's range is the box, a cube
+    args: ['x', 'y', 'z'], parts: ['0'], clock: 't',
+    ranges: { x: ['-2', '2'] },
+    spec: { mark: 'surface', level: 0, samples: 44, frame: false, color: { field: 'y', scale: { scheme: 'cool' } } },
+    presets: {
+      blobs: { fn: ['1 / ((x - a * sin(t))^2 + y^2 + z^2) + 1 / ((x + a * sin(t))^2 + (y - cos(t * 0.7) / 2)^2 + z^2) + 1 / (x^2 + (y + 0.8)^2 + (z - a * cos(t * 1.3))^2) - 4'], params: { a: 1 }, spec: { samples: 30 } },
+      gyroid: { fn: ['sin(a * x) * cos(a * y) + sin(a * y) * cos(a * z) + sin(a * z) * cos(a * x)'], params: { a: 2 }, ranges: { x: ['-pi', 'pi'] } },
+      ring: { fn: ['(hypot(x, z) - a)^2 + y^2 - b^2'], params: { a: 1.2, b: 0.45 } },
+      heart: { fn: ['(x^2 + 2.25z^2 + y^2 - 1)^3 - x^2 * y^3 - 0.1125z^2 * y^3'], params: {}, ranges: { x: ['-1.5', '1.5'] }, spec: { samples: 56 } },
+      tangle: { fn: ['x^4 - 5x^2 + y^4 - 5y^2 + z^4 - 5z^2 + a'], params: { a: 11.8 }, ranges: { x: ['-3', '3'] } },
+      'rounded cube': { fn: ['abs(x)^a + abs(y)^a + abs(z)^a - 1'], params: { a: 6 }, ranges: { x: ['-1.3', '1.3'] } },
+    },
+  },
   'spherical surface': {
     args: ['theta', 'phi'], parts: ['r'], clock: 't',
     ranges: {},
@@ -73,6 +87,8 @@ export default function run({ canvas, gui, info }) {
   let shown = ''
   /** @type {Record<string, [number, number]>} the axes pinned, for a shape that moves */
   let pinned = {}
+  /** @type {Record<string, any>} a preset's own options, over its kind's */
+  let extra = {}
 
   // the box: a line for each formula, one for each range, and what is wrong with them, if anything
   const box = document.createElement('form')
@@ -132,7 +148,14 @@ export default function run({ canvas, gui, info }) {
   let fitting = 0
   const fit = () => {
     clearTimeout(fitting)
-    fitting = setTimeout(() => plot && view.frame(plot, { padding: 0.3, duration: 0.6 }), 600)
+    fitting = setTimeout(() => {
+      if (!plot) return
+      // the formula's panel covers the foot of the page: frame the plot with as much empty space under
+      // it as the panel takes of the page's height, and the plot sits in what is left above
+      const around = plot.bounds, covered = Math.min(0.6, Math.max(0, 1 - box.getBoundingClientRect().top / innerHeight))
+      around.min.y -= (around.max.y - around.min.y) * covered / (1 - covered)
+      view.frame(around, { padding: 0.3, duration: 0.6 })
+    }, 600)
   }
 
   /** Read the box, and draw what it says - or say what is wrong, and leave the last plot up. */
@@ -146,13 +169,13 @@ export default function run({ canvas, gui, info }) {
       const wanted = names.filter((n) => n !== kind.clock)
       if (wanted.join() !== Object.keys(params).join()) showParams(wanted)
       const spec = {
-        ...kind.spec, ...pinned, time,
+        ...kind.spec, ...extra, ...pinned, time,
         fn: fn.length === 1 ? fn[0] : fn,
         params: { ...params },
         ...Object.fromEntries(Object.entries(ends).map(([name, [from, to]]) => [name, [from.value, to.value]])),
       }
       // a new kind of plot is a new chart; a new formula on the same one tweens to its shape
-      const key = `${state.kind} ${Object.keys(pinned)}`
+      const key = `${state.kind} ${Object.keys(pinned)} ${JSON.stringify(extra)}`
       if (plot && shown === key) plot.update(spec)
       else {
         const made = chart({ ...spec, transition: { duration: 0.5 } })
@@ -186,6 +209,7 @@ export default function run({ canvas, gui, info }) {
     params = { ...preset.params }
     showParams(Object.keys(preset.params))
     pinned = preset.pin ? { x: [-preset.pin, preset.pin], y: [-preset.pin, preset.pin], z: [-preset.pin, preset.pin] } : {}
+    extra = preset.spec ?? {}
     const was = plot
     draw()
     if (was === plot) fit()

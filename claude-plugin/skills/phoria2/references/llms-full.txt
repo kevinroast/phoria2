@@ -1262,6 +1262,10 @@ A chart is a node with axes, ticks, grid walls, a legend and tooltips built in. 
   // a Riemann sum: samples rectangles across the x range (10 by default), each as high as fn at its
   // middle - rule: 'left' | 'mid' | 'right'; rows { x, x2, at, y }
   chart({ mark: 'bar', fn: (x) => x * x, x: [0, 2], samples: 8, rule: 'left' })
+  // level: the surface where fn(x, y, z) is that value - an isosurface: a sphere, blobs that merge, a
+  // gyroid. x's range is the box (y's and z's are x's unless given); samples is a side of the grid it
+  // is found on (40; the work goes by its cube). Smooth-shaded from fn's gradient; open at the box
+  chart({ mark: 'surface', fn: (x, y, z) => x * x + y * y + z * z, level: 1, x: [-1.5, 1.5] })
   // params: handed to fn as its last argument - change them and the chart tweens to the new shape
   const plot = chart({ mark: 'surface', fn: (x, z, { a }) => Math.sin(a * x), x: [-3, 3], z: [-1, 1], y: [-1, 1], params: { a: 1 } })
   plot.update({ params: { a: 2 } })      // or update({ fn }) - a new function on the same samples tweens too
@@ -1280,7 +1284,8 @@ A chart is a node with axes, ticks, grid walls, a legend and tooltips built in. 
   chart({ mark: 'surface', fn: 'sin(hypot(x, z) * 3 - t * 2)', x: [-3, 3], z: [-3, 3], y: [-1, 1], time: true })
   ```
 
-  Its names are the arguments the function would take for that mark - `x`, `z` (a surface), `u`, `v`
+  Its names are the arguments the function would take for that mark - `x`, `z` (a surface), `x`, `y`,
+  `z` (a surface at a `level`: `fn: 'cos(x) + cos(y) + cos(z)', level: 0`), `u`, `v`
   (parametric), `t` (a curve), `x` (line, area, bar), `x`, `y`, `z` (vectors), `theta`, `phi`, `r`,
   `y` (with `coords`) - then the names in `params`, and the constants `pi`, `tau`, `e`, `inf`.
   With `time: true` the clock is `t` - `time` on a curve, whose own `t` is its range. A range's end
@@ -1296,6 +1301,16 @@ A chart is a node with axes, ticks, grid walls, a legend and tooltips built in. 
   page's own formula box: `const f = expression('a * sin(x) + z^2', ['x', 'z'])`, then
   `f(1, 2, { a: 3 })` - its arguments in order, then its parameters by name - and `f.params`
   (`['a']`) lists the names it needs, for a slider each. Wrap it in try/catch while the user types.
+
+  `isosurface(field, { level = 0, x = [-1, 1], y = x, z = x, samples = 40, params })` (from
+  `phoria2/charts`) is the level surface as a `Geometry`, for a `Mesh` of your own - any material,
+  shadows, glass: `new Mesh({ geometry: isosurface((x, y, z) => x * x + y * y + z * z, { level: 1, x: [-1.2, 1.2] }), material })`.
+  `field` is a function of x, y and z, its formula as text, or measured values on a grid -
+  `{ values, size: [nx, ny, nz] }`, x fastest and z slowest (a scan's density, a simulation's field).
+  Its normals are the field's gradient and its triangles face the way the value rises; where the
+  value falls outwards (blobs: `1 / r²`) set `doubleSided: true` or negate the field and the level.
+  To move it, make it again each frame at modest `samples` (24-32), set `mesh.geometry` and
+  `dispose()` of the old one.
 
   `samples`: a number for every range or one each (`[64, 32]`); defaults 48 a side (surfaces), 64
   (parametric), 256 (curves), 9 (vector fields). Rows: surfaces `{ x, z, y }`, parametric

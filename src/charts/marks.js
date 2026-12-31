@@ -991,6 +991,17 @@ export function surfaceMark(ctx) {
     const holes = shown ? Uint8Array.from(rows, (r) => (shown.has(r) ? 0 : 1)) : null
     return { rows, keys: null, state, stride, shape: { nx, nz, holes } }
   }
+  /** Position, colour and normal a row into the mesh's arrays. @param {Float32Array} state @param {number} stride @param {number} n */
+  const unpack = (state, stride, n) => {
+    const positions = new Float32Array(n * 3), colors = new Float32Array(n * 3), normals = stride === 9 ? new Float32Array(n * 3) : null
+    for (let i = 0; i < n; i++) {
+      const o = i * stride, q = i * 3
+      positions[q] = state[o]; positions[q + 1] = state[o + 1]; positions[q + 2] = state[o + 2]
+      colors[q] = state[o + 3]; colors[q + 1] = state[o + 4]; colors[q + 2] = state[o + 5]
+      if (normals) { normals[q] = state[o + 6]; normals[q + 1] = state[o + 7]; normals[q + 2] = state[o + 8] }
+    }
+    return { positions, colors, normals }
+  }
   return {
     nodes: lines ? [mesh, lines] : [mesh],
     layout(shownRows, rows = shownRows) {
@@ -1000,6 +1011,15 @@ export function surfaceMark(ctx) {
       // a function's rows - heights or a parametric surface - come in grid order already, z across
       // and x along (for a parametric one its x and z are where the points are, not the grid's lines)
       const sampled = ctx.spec.grid
+      // the surface where a function is at a level: its rows are its triangles' corners, joined as
+      // its mesh says - as a grid of none across, so that it only tweens to one of as many corners
+      // joined the same way (a change of colour), and otherwise is replaced
+      const joined = ctx.spec.mesh
+      if (joined) {
+        const target = gridTarget(rows, rows.length, 0, ctx.spec.normals, null)
+        target.shape = { nx: rows.length, nz: joined.indices.length, holes: null, indices: joined.indices }
+        return target
+      }
       if (sampled && rows.length === sampled.nx * sampled.nz) return gridTarget(rows, sampled.nx, sampled.nz, ctx.spec.normals, shown)
       const xs = distinct(rows.map((r) => ch.x.get(r))), zs = distinct(rows.map((r) => ch.z.get(r)))
       const grid = new Map(rows.map((r) => [`${+ch.x.get(r)}|${+ch.z.get(r)}|${ch.x.get(r)}|${ch.z.get(r)}`, r]))
@@ -1014,14 +1034,14 @@ export function surfaceMark(ctx) {
       return gridTarget(ordered, xs.length, zs.length, null, shown)
     },
     apply(state, target) {
-      const { nx, nz, holes } = target.shape, stride = target.stride, n = nx * nz
-      const positions = new Float32Array(n * 3), colors = new Float32Array(n * 3), normals = stride === 9 ? new Float32Array(n * 3) : null
-      for (let i = 0; i < n; i++) {
-        const o = i * stride, q = i * 3
-        positions[q] = state[o]; positions[q + 1] = state[o + 1]; positions[q + 2] = state[o + 2]
-        colors[q] = state[o + 3]; colors[q + 1] = state[o + 4]; colors[q + 2] = state[o + 5]
-        if (normals) { normals[q] = state[o + 6]; normals[q + 1] = state[o + 7]; normals[q + 2] = state[o + 8] }
+      if (target.shape.indices) {
+        const cut = unpack(state, target.stride, target.rows.length)
+        mesh.geometry = refill(mesh.geometry, cut.normals ? { ...cut, indices: target.shape.indices } : { positions: cut.positions, colors: cut.colors, indices: target.shape.indices })
+        mesh.data = target.rows
+        return
       }
+      const { nx, nz, holes } = target.shape, stride = target.stride, n = nx * nz
+      const { positions, colors, normals } = unpack(state, stride, n)
       // each cell split along its shorter diagonal, in 3D: the triangles follow a ridge or a
       // valley running across the grid, where one diagonal everywhere cuts it into a sawtooth
       const gap = (/** @type {number} */ p, /** @type {number} */ q) => {
