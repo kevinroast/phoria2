@@ -18,7 +18,7 @@ export const DEMOS = [
   { name: 'surface', title: 'latency by hour and day as heat-coloured surface, tweens to new data' },
   { name: 'maths', title: 'beautiful function plots - surfaces, contours, gradients, parametric and polar curves, linear maps', hint: 'Drag to orbit any plot · the sliders change them live' },
   { name: 'science', title: 'maths at work - waves, fields, orbitals, antenna and microphone patterns, gradient descent', hint: 'Drag to orbit any plot · the sliders change them live' },
-  { name: 'formula', title: 'a function as text - surfaces, parametric shapes and curves from formulas, chart as pure JSON', hint: 'Type a formula · a var name adds a slider · t is time' },
+  { name: 'formula', title: 'a function as text - surfaces, parametric and isosurface shapes, curves from formulas', hint: 'Type a formula · a var name adds a slider · t is time' },
   { name: 'network', title: 'a service dependency map - force or tiered layout, flowing traffic, failures' },
   { name: 'topology', title: 'a network topology - status colours, hover to trace links, live traffic' },
   { name: 'graph', title: 'a memory graph of points and thousands of additive links - hover to light a neighbourhood' },

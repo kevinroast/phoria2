@@ -1309,6 +1309,9 @@ A chart is a node with axes, ticks, grid walls, a legend and tooltips built in. 
   `{ values, size: [nx, ny, nz] }`, x fastest and z slowest (a scan's density, a simulation's field).
   Its normals are the field's gradient and its triangles face the way the value rises; where the
   value falls outwards (blobs: `1 / r²`) set `doubleSided: true` or negate the field and the level.
+  A field that is flat where it crosses the level - something cubed, as `(g)^3 - h^3` - comes out banded
+  and rough: write it without the power (`g - h`, the same surface). One that only touches the level
+  (`g^2`) has no crossing to find.
   To move it, make it again each frame at modest `samples` (24-32), set `mesh.geometry` and
   `dispose()` of the old one.
 

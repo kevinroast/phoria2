@@ -60,7 +60,7 @@ const KINDS = {
       blobs: { fn: ['1 / ((x - a * sin(t))^2 + y^2 + z^2) + 1 / ((x + a * sin(t))^2 + (y - cos(t * 0.7) / 2)^2 + z^2) + 1 / (x^2 + (y + 0.8)^2 + (z - a * cos(t * 1.3))^2) - 4'], params: { a: 1 }, spec: { samples: 30 } },
       gyroid: { fn: ['sin(a * x) * cos(a * y) + sin(a * y) * cos(a * z) + sin(a * z) * cos(a * x)'], params: { a: 2 }, ranges: { x: ['-pi', 'pi'] } },
       ring: { fn: ['(hypot(x, z) - a)^2 + y^2 - b^2'], params: { a: 1.2, b: 0.45 } },
-      heart: { fn: ['(x^2 + 2.25z^2 + y^2 - 1)^3 - x^2 * y^3 - 0.1125z^2 * y^3'], params: {}, ranges: { x: ['-1.5', '1.5'] }, spec: { samples: 56 } },
+      heart: { fn: ['x^2 + 2.25z^2 + y^2 - 1 - y * cbrt(x^2 + 0.1125z^2)'], params: {}, ranges: { x: ['-1.5', '1.5'] }, spec: { samples: 56 } },
       tangle: { fn: ['x^4 - 5x^2 + y^4 - 5y^2 + z^4 - 5z^2 + a'], params: { a: 11.8 }, ranges: { x: ['-3', '3'] } },
       'rounded cube': { fn: ['abs(x)^a + abs(y)^a + abs(z)^a - 1'], params: { a: 6 }, ranges: { x: ['-1.3', '1.3'] } },
     },
