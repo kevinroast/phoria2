@@ -434,10 +434,15 @@ describe('a View reusing its draw items', () => {
     // new set of items is rightly made then (frames held by a pick: the test above)
     /** @type {Promise<any> | null} */
     let out = null
+    // and the frame it holds: let go of in a task after the answer (WebGLRenderer pickAsync), which a
+    // slow machine's timers can bring a frame or two late - two frames held at once, and a new set
+    // is rightly made for the next. So that is waited for too
+    /** @type {any} */
+    let held = null
     const pickAsync = view.renderer.pickAsync.bind(view.renderer)
     view.renderer.pickAsync = (frame, x, y) => {
       const request = pickAsync(frame, x, y)
-      if (request) { picks++; out = request }
+      if (request) { picks++; out = request; held = frame }
       return request
     }
     for (let i = 0; i < 60; i++) {
@@ -449,6 +454,7 @@ describe('a View reusing its draw items', () => {
         await Promise.resolve()
         out = null
       }
+      while (held?.held) await new Promise((r) => setTimeout(r, 0))
       // once it has settled: every item drawn is one seen before
       for (const item of /** @type {any} */ (view.lastFrame).opaque) {
         if (i >= 20 && !known.has(item)) fresh++
