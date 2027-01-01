@@ -142,6 +142,64 @@ describe('GPU resources', () => {
     }
   })
 
+  it('asks for a context back that is taken while its page is on show - not while away or hidden, and only so often', () => {
+    vi.useFakeTimers()
+    /** @type {Record<string, (e: any) => void>} */
+    const page = {}, on = {}, doc = {}
+    const shownAs = { visibilityState: 'visible', addEventListener: (/** @type {string} */ type, /** @type {any} */ fn) => { doc[type] = fn }, removeEventListener: (/** @type {string} */ type) => { delete doc[type] } }
+    vi.stubGlobal('addEventListener', (/** @type {string} */ type, /** @type {any} */ fn) => { page[type] = fn })
+    vi.stubGlobal('removeEventListener', (/** @type {string} */ type, /** @type {any} */ fn) => { if (page[type] === fn) delete page[type] })
+    vi.stubGlobal('document', shownAs)
+    try {
+      const { gl, lost } = fakeGL()
+      const canvas = { ...fakeCanvas(gl), addEventListener: (/** @type {string} */ type, /** @type {any} */ fn) => { on[type] = fn } }
+      const renderer = new WebGLRenderer({ canvas })
+      renderer.setSize(10, 10)
+      const scene = new Scene()
+      scene.add(new Mesh({ geometry: box(1) }))
+      renderer.render(scene, camera())
+      const take = () => {
+        lost.now = true
+        on.webglcontextlost({ preventDefault() {} })
+        vi.runAllTimers()
+      }
+      // pushed out by another canvas on a page that is showing (a page of many frames, each a view): asked for
+      take()
+      expect(lost.restores).toBe(1)
+      // put away in the back/forward cache: its contexts are the ones to give up
+      page.pagehide({ persisted: true })
+      take()
+      expect(lost.restores).toBe(1)
+      // and back: asked for then
+      page.pageshow({ persisted: true })
+      vi.runAllTimers()
+      expect(lost.restores).toBe(2)
+      // a tab not being looked at leaves it, until it is
+      shownAs.visibilityState = 'hidden'
+      take()
+      expect(lost.restores).toBe(2)
+      shownAs.visibilityState = 'visible'
+      doc.visibilitychange()
+      vi.runAllTimers()
+      expect(lost.restores).toBe(3)
+      // taken again and again (more views on show than the browser allows): four times in ten seconds, then left
+      take()
+      take()
+      take()
+      expect(lost.restores).toBe(4)
+      // and asked for again later
+      vi.advanceTimersByTime(11000)
+      take()
+      expect(lost.restores).toBe(5)
+      renderer.dispose(scene)
+      vi.runAllTimers()
+      expect([page.pagehide, doc.visibilitychange]).toEqual([undefined, undefined])
+    } finally {
+      vi.unstubAllGlobals()
+      vi.useRealTimers()
+    }
+  })
+
   it('frees nothing of a lost context when a geometry drawn before the loss is disposed', () => {
     /** @type {Record<string, (e: any) => void>} */
     const on = {}

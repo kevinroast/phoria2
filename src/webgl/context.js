@@ -62,6 +62,10 @@ export function forgetModules() {
 /** @type {GLContext | null} */
 let shared = null
 
+// a lost context is asked for back at most this many times in this long (ms)
+const RESTORES = 4
+const RESTORE_WINDOW = 10000
+
 export class GLContext {
   /** @type {HTMLCanvasElement | OffscreenCanvas} */ canvas
   /** @type {WebGL2RenderingContext} */ gl
@@ -125,6 +129,7 @@ export class GLContext {
     const lost = (/** @type {Event} */ e) => {
       e.preventDefault()
       this.lost = true
+      ask()
     }
     const restored = () => {
       this.lost = false
@@ -134,23 +139,52 @@ export class GLContext {
       for (const module of this.#loaded()) module.reset()
       for (const user of this.users) user.onReady?.()
     }
-    // Back to a page kept in the browser's back/forward cache: its contexts stayed live while it was
-    // away, so the pages after it may have gone past the browser's limit (about 16) and had the
-    // oldest - this page's - taken. A context taken that way is never given back unless asked for.
+    // A context the browser took because there were too many (about 16 live at once, across every
+    // page it still holds - those in its back/forward cache too) is never given back unless asked
+    // for. So it is asked for, while the page is the one on show: when it is lost, when the page comes
+    // back from that cache (its contexts stayed live while it was away, and the pages after it may
+    // have pushed them out), and when a hidden tab is looked at again. Asking takes the oldest
+    // context from some other canvas, which may ask in its turn - on one page of many frames, each
+    // with a view, until the ones on show have theirs and those of pages put away don't. Only so
+    // often, then: pages that between them show more than the browser allows must not take from
+    // each other for ever.
     // Asked a task later: the loss itself is told (webglcontextlost) just after pageshow, and a
     // context can't be restored before its loss has been told and its default prevented
-    const shown = (/** @type {PageTransitionEvent} */ e) => {
-      if (e.persisted) setTimeout(() => { if (gl.isContextLost()) this.#lose?.restoreContext() })
+    let away = false, asking = false
+    /** @type {number[]} */
+    const asked = []
+    const ask = () => {
+      if (asking) return
+      asking = true
+      setTimeout(() => {
+        asking = false
+        if (away || globalThis.document?.visibilityState === 'hidden' || !gl.isContextLost()) return
+        const now = Date.now()
+        while (asked.length && now - asked[0] > RESTORE_WINDOW) asked.shift()
+        if (asked.length >= RESTORES) return
+        asked.push(now)
+        this.#lose?.restoreContext()
+      })
     }
+    const shown = (/** @type {PageTransitionEvent} */ e) => {
+      away = false
+      if (e.persisted) ask()
+    }
+    const hidden = () => { away = true }
+    const seen = () => ask()
     canvas.addEventListener('webglcontextlost', lost)
     canvas.addEventListener('webglcontextrestored', restored)
     globalThis.addEventListener?.('pageshow', /** @type {EventListener} */ (shown))
+    globalThis.addEventListener?.('pagehide', hidden)
+    globalThis.document?.addEventListener?.('visibilitychange', seen)
     // GLSL a material waited for has loaded (parts.js): every renderer draws it now
     const stopHearing = onParts(() => this.#ready())
     this.#removeListeners = () => {
       canvas.removeEventListener('webglcontextlost', lost)
       canvas.removeEventListener('webglcontextrestored', restored)
       globalThis.removeEventListener?.('pageshow', /** @type {EventListener} */ (shown))
+      globalThis.removeEventListener?.('pagehide', hidden)
+      globalThis.document?.removeEventListener?.('visibilitychange', seen)
       stopHearing()
     }
     // a canvas let go of long enough ago that its context was lost asks for it back: drawing waits

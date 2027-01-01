@@ -124,8 +124,24 @@
         <figure class="step" data-step="plots-6"></figure>
         <aside class="tutorial-aside">
           <b>Have a go with your own.</b> <code>[x, 0, z]</code> points everything outwards, and
-          <code>[-z, 0, x - z / 2]</code> spirals inwards. The <a href="demo.html?name=maths">maths demo</a>
-          has ten more to explore, including gradients, gradient descent, an electric field and a linear map.
+          <code>[-z, 0, x - z / 2]</code> spirals inwards.
+        </aside>
+
+        <h3>7. A formula as text</h3>
+        <p>Every <code>fn</code> so far has been a JavaScript function, but it can be the formula itself, as
+          text: <code>fn: 'sin(x) * cos(z)'</code>. That makes the whole chart plain data - something a user
+          can type into a box, you can save, or the server can send in a response. The text is read by phoria2's
+          own built-in parser and never runs as code. It's written the way maths typically is: <code>x^2</code> is a power, <code>2x</code>
+          multiplies and <code>pi</code> is there already. A parametric surface or a curve takes a list of three
+          formulas, and a name the formula doesn't know is looked up in <code>params</code>.</p>
+        <p>Type a formula of your own into the box - try <code>sin(x^2 + z^2) / 2</code>. A mistake doesn't break
+          anything: the chart keeps its shape and the error says where the formula went wrong.</p>
+        <figure class="step" data-step="plots-7"></figure>
+        <aside class="tutorial-aside">
+          <b>There's more.</b> The <a href="demo.html?name=formula">formula demo</a> is this last step grown up,
+          with a slider for every name you type. The <a href="demo.html?name=maths">maths</a> and
+          <a href="demo.html?name=science">science</a> demos have contour maps, gradients, a linear map, gradient
+          descent and an electric field to explore.
         </aside>
       </section>
 
@@ -135,7 +151,7 @@
       <section id="next">
         <h2>Where next</h2>
         <ul class="next-links">
-          <li><a href="./"><b>The demos</b></a> - there are over 40! From network maps and floor
+          <li><a href="./"><b>The demos</b></a> - there are over 60! From network maps and floor
             plans to product viewers and real-time 3D posters - each one has the source code on GitHub. The
             <a href="demo.html?name=maths">maths</a> and <a href="demo.html?name=custom-element">custom
             element</a> demos follow on from Parts 3 and 4.</li>
@@ -151,7 +167,7 @@
       </section>
 
       <div class="credits">
-        <p>Copyright &copy; Kevin Roast 2013-2026 &middot; <a href="https://github.com/kevinroast/phoria2">GitHub</a> &middot;
+        <p>Copyright &copy; Kevin Roast 2013-2027 &middot; <a href="https://github.com/kevinroast/phoria2">GitHub</a> &middot;
           <a href="https://www.npmjs.com/package/phoria2">npm</a></p>
       </div>
     </main>
